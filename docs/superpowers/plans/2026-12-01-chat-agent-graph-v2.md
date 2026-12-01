@@ -751,6 +751,7 @@ describe('summarizeView', () => {
 import { describe, it, expect } from 'vitest'
 import { buildView, pageContext } from './view'
 import { parseGraph } from '../graph/load'
+import { surfacesOn } from '../graph/lookup'
 
 describe('buildView', () => {
   it('fills to on elements and drops to that cannot be filled', () => {
@@ -765,6 +766,17 @@ describe('buildView', () => {
     const view = buildView(graph, { url: 'https://a.com/projects/7' })
     expect(view.graph.pages[0].elements![0].to).toBe('/projects/7/settings')
     expect(view.graph.surfaces[0].elements[0].to).toBeUndefined()
+  })
+
+  it('keeps a surface whose only opener is on a page the user cannot see out of every page', () => {
+    const graph = parseGraph({
+      version: '2',
+      pages: [{ path: '/a' }, { path: '/paywall', hidden: true, elements: [{ id: 'up', label: 'Upgrade', role: 'button', opens: 'upsell' }] }],
+      surfaces: [{ id: 'upsell', elements: [{ id: 'buy', label: 'Buy', role: 'button' }] }],
+    })
+    const view = buildView(graph, {})
+    expect(view.opened.has('upsell')).toBe(true)
+    expect(surfacesOn(pageContext(view, view.graph.pages[0])).map(s => s.id)).toEqual([])
   })
 
   it('gives a page context with its pattern', () => {
@@ -783,10 +795,12 @@ Run `npx vitest run src/agent` and expect FAIL.
 // The per-request view: pages the host's filter allows, with params filled from the current page.
 // Pages it can't fill are left out. Spec: "Routes with params" in docs/graph-format.md.
 import { currentPathname, fillPattern, isDynamic, paramsFromPath } from '../graph/paths'
-import type { PageContext } from '../graph/lookup'
+import { openedSurfaces, type PageContext } from '../graph/lookup'
 import type { Graph, GraphElement, Page } from '../graph/schema'
 
-export type View = { graph: Graph; patternOf: Map<string, string> }
+// `opened` holds the ids of surfaces some element opens, worked out on the full graph, so a surface
+// whose opener sits on a page this user can't see is not mistaken for one shown on every page.
+export type View = { graph: Graph; patternOf: Map<string, string>; opened: Set<string> }
 export type ViewOptions = { url?: string; allow?: (page: Page) => boolean }
 
 type Concrete = (path: string) => string | null
@@ -830,11 +844,11 @@ export function buildView(graph: Graph, options: ViewOptions = {}): View {
     pages.push(concretePage(page, path, concrete))
   }
   const surfaces = graph.surfaces.map(s => ({ ...s, elements: s.elements.map(e => fillTo(e, concrete)) }))
-  return { graph: { ...graph, pages, surfaces }, patternOf }
+  return { graph: { ...graph, pages, surfaces }, patternOf, opened: openedSurfaces(graph) }
 }
 
 export function pageContext(view: View, page: Page): PageContext {
-  return { graph: view.graph, page, pattern: view.patternOf.get(page.path) ?? page.path }
+  return { graph: view.graph, page, pattern: view.patternOf.get(page.path) ?? page.path, opened: view.opened }
 }
 ```
 
@@ -905,7 +919,7 @@ function appLine(view: View): string {
 export function summarizeView(view: View, actions: GraphAction[]): string {
   const { pages, surfaces } = view.graph
   const pagePaths = new Set(pages.map(p => p.path))
-  const opened = new Set([...pages.flatMap(p => p.elements ?? []), ...surfaces.flatMap(s => s.elements)].flatMap(e => (e.opens ? [e.opens] : [])))
+  const opened = view.opened
   const pageText = pages.flatMap(p => pageLines(p, pagePaths)).join('\n') || '  (none)'
   const surfaceText = surfaces.filter(s => s.elements.length > 0).flatMap(s => surfaceLines(s, opened, pagePaths))
   const shared = surfaceText.length ? `Shared controls:\n${surfaceText.join('\n')}\n\n` : ''
@@ -2568,10 +2582,10 @@ git add -A && git commit -m "feat(analyze): link targets, reveal hints and app s
 - Create: `src/cli/analyze/elements.ts`, test `src/cli/analyze/elements.test.ts`
 - Modify: `src/cli/analyze/enrich.ts`, `src/cli/analyze/enrich.test.ts`, `src/cli/analyze/config-writer.ts`, `src/cli/analyze/config-writer.test.ts`, `src/cli/analyze/analyze.ts`, `src/types.ts` (remove the v1 re-export)
 
-- [ ] **Step 1: `src/cli/analyze/elements.ts`** (the single place ids are made, so enrich and the writer agree):
+- [ ] **Step 1: `src/cli/analyze/elements.ts`** (the single place analyzer ids are made, so enrich and the writer agree; ids come from `elementId` in `src/graph/upgrade.ts`, the same rule the v1 upgrade uses):
 
 ```ts
-import { snakeCase, uniqueId } from '../../graph/upgrade'
+import { elementId, uniqueId } from '../../graph/upgrade'
 import { placeholderDescription } from './enrich'
 import type { GraphElement, Page } from '../../graph/schema'
 import type { Control } from './analyzers/extract'
@@ -2581,7 +2595,7 @@ const SUMMARY_LABELS = 5
 export function toElements(controls: Control[], descriptions: Record<string, string> = {}): GraphElement[] {
   const taken = new Set<string>()
   return controls.map(c => {
-    const id = uniqueId(snakeCase(c.key) || 'control', taken)
+    const id = uniqueId(elementId(c.key), taken)
     return {
       id,
       label: c.label,
@@ -2706,6 +2720,16 @@ git add -A && git commit -m "feat(analyze): write graph v2 with elements, links 
 - Leave the existing modules (`types.py`, `view.py`, `site_map.py`, `navigate_steps.py`, `proxy.py`) untouched in this task.
 
 Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,summary,actions}.ts`. The shared fixtures are the spec. Use snake_case function names and pydantic models with `alias_generator=to_camel` (as in `types.py`), so `hiddenReason` round-trips. Dump with `model_dump(by_alias=True, exclude_none=True)` when comparing to fixtures.
+
+**Python porting traps (from the Task 1 review):**
+- Use `re.fullmatch` where the TypeScript regex is anchored with `^...$`. Python's `$` also matches before a trailing newline.
+- Write replacement groups as `r'\1_\2'`.
+- Capitalize with `s[:1].upper() + s[1:]`, never `str.capitalize()`, which lowercases the rest.
+- Upgrade must leave `elements` unset (`None`) when there are none, not `[]`. The fixture checks this.
+- Models use `extra='allow'`, so unknown and `x-*` fields survive a load and dump, matching the TypeScript passthrough schemas.
+- `opened_surfaces(graph)` is worked out on the full graph and carried on the view, as in `src/graph/lookup.ts` and `src/agent/view.ts`.
+- `on` entries match by equality, or by `match_pattern` only when the entry contains `*`. When `on` is set, openers don't add the surface.
+- Raise a `ValueError("Unsupported graph version <v>")` for unknown versions.
 
 - [ ] **Step 1: `paths.py`.** Move the pattern helpers from `view.py` into `paths.py`: `_segments`, `_parse`, `is_dynamic`, `current_pathname`, `match_pattern`, `_specificity`, `fill_pattern` and helpers. Add `params_from_path(paths: list[str], pathname: str)` (takes paths). Make `view.py` import them from `paths.py`, keeping its old `params_from_path(routes, pathname)` as a wrapper so existing tests pass.
 

@@ -75,7 +75,7 @@ The file is still `spotter.config.json`, now with `"version": "2"`. A v1 file is
 }
 ```
 
-Readers ignore fields they don't know. `x-*` fields are reserved for extensions and kept by `analyze`.
+Readers ignore fields they don't know, and keep them when they read and write the file. `x-*` fields are reserved for extensions. An unsupported `version` fails with "Unsupported graph version <v>".
 
 ### Page
 
@@ -116,7 +116,7 @@ UI that many pages share: the app shell, a user menu, a drawer.
 |---|---|---|
 | `id` | yes | snake_case |
 | `description` | no | Where it appears and what it holds |
-| `on` | no | Page path patterns where it is present. Default: every page, except a surface some element `opens`, which is present only where that element is |
+| `on` | no | Pages where it is present. An entry matches a page whose pattern equals it, or a page under a splat entry (`/settings/*`). When `on` is set, it alone decides. Without `on`: every page, except a surface that some element in the graph `opens` (even on a page this user can't see), which is present only where that opener is |
 | `elements` | yes | As above |
 
 An element is looked up by `id` among the target page's elements first, then the elements of the surfaces present on that page.
@@ -245,8 +245,8 @@ The message is "Taking you to <breadcrumb>." The breadcrumb is the titles of up 
 | `routes` | `pages` |
 | `reachableFrom[0]` | `parent` |
 | `navigable: false`, `note` | `hidden: true`, `hiddenReason` |
-| `selectors: { key: sel }` | `elements`: `{ id: snake(key), label, role, selector: sel }`. Label and role come from a role selector; otherwise the label is the key in words |
-| route `actions[]` | The element with the same selector gets `description`. With no such element, a new element `{ id: name, label: name in words, selector, description }` is added |
+| `selectors: { key: sel }` | `elements`: `{ id: snake(key), label, role, selector: sel }`. Label and role come from a role selector; otherwise the label is the key in words. A key with no letters or digits gets the id `control`. Ids are made unique with `_2`, `_3`, ... |
+| route `actions[]` | The element with the same selector gets `description`, and takes the action's name as its id when that id is free (so v1 page-action names still score in `eval`). With no such element, a new element `{ id: name, label, selector, description }` is added, with label and role read as above |
 | top-level `actions` (API) | dropped |
 | `role`, `mcpServers` | dropped |
 
