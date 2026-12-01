@@ -4,6 +4,7 @@ import { readConformanceJson, loadConformanceGraph, readConformanceText } from '
 import { buildView } from './view'
 import { summarizeView } from './summary'
 import { runnableActions } from './actions'
+import { buildAgentPrompt } from './prompt'
 import type { ActionManifest } from './types'
 
 type ViewCase = {
@@ -48,4 +49,10 @@ describe('summary conformance', () => {
       expect(summarizeView(view, runnableActions(graph, c.manifest))).toBe(c.expected)
     })
   }
+})
+
+describe('prompt conformance', () => {
+  it('matches agent-prompt.txt', () => {
+    expect(buildAgentPrompt(readConformanceText('graph-summary.txt'))).toBe(readConformanceText('agent-prompt.txt'))
+  })
 })
