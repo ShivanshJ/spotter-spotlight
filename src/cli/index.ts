@@ -6,7 +6,7 @@ import { devCommand } from './dev/command'
 import { evalCommand } from './eval/command'
 import { reportCommand } from './report/command'
 import { errorMessage } from '../errors'
-import { DEFAULT_MODEL } from '../proxy/llm-client'
+import { DEFAULT_MODEL } from '../llm/client'
 
 const COMMANDS: Command[] = [analyzeCommand, devCommand, evalCommand, reportCommand]
 

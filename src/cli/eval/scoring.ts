@@ -2,7 +2,7 @@ import { answerQuery } from '../../proxy/answer'
 import { currentPathname } from '../../graph/paths'
 import { mapLimit } from '../util'
 import { isDecline, type Question } from './questions'
-import type { ChatClient } from '../../proxy/llm-client'
+import type { ChatClient } from '../../llm/client'
 import type { SpotterConfig } from '../../types'
 
 export type Got = {

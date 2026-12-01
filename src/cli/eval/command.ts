@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { createLLMClient, DEFAULT_MODEL } from '../../proxy/llm-client'
+import { createLLMClient, DEFAULT_MODEL } from '../../llm/client'
 import { CONFIG_FILE, configPathOf, displayPath, requireConfig, type Command } from '../command'
 import { requireLLMSettings } from '../llm/setup'
 import { plural } from '../util'

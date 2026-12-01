@@ -1,10 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SpotterConfig } from '../types'
 
-vi.mock('./llm-client', () => ({
-  createLLMClient: vi.fn(() => ({})),
-  routeQuery: vi.fn(),
-}))
+vi.mock('../llm/client', () => ({ createLLMClient: vi.fn(() => ({})) }))
+vi.mock('./llm-client', () => ({ routeQuery: vi.fn() }))
 
 import { routeQuery } from './llm-client'
 import { createSpotterProxy } from './index'

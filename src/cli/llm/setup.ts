@@ -5,7 +5,7 @@ import { Writable } from 'stream'
 import { appendLines, findRepoRoot } from '../files'
 import { CliError } from '../command'
 import { ENV_FILE, providerFromKey, resolveLLMSettings, type LLMSettings, type Provider } from './settings'
-import type { LLMConfig } from '../../proxy/llm-client'
+import type { LLMConfig } from '../../llm/client'
 
 export type PromptIO = {
   interactive: boolean

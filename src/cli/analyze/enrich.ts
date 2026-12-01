@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { askForJson, createLLMClient, DEFAULT_MODEL, type ChatClient, type LLMConfig } from '../../proxy/llm-client'
+import { completeJson, createLLMClient, DEFAULT_MODEL, type ChatClient, type LLMConfig } from '../../llm/client'
 import { errorMessage } from '../../errors'
 import type { PageAction } from '../../types'
 import type { InspectedRoute, SourceReader } from './page-inspect'
@@ -152,7 +152,13 @@ export async function enrichRoutes(
   await mapLimit(needsModel, options.concurrency ?? 6, async route => {
     try {
       if (accessError) throw accessError
-      const reply = await askForJson(client, model, SYSTEM_PROMPT, buildPagePrompt(route, allPaths, options))
+      const reply = await completeJson(client, {
+        model,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: buildPagePrompt(route, allPaths, options) },
+        ],
+      })
       insights.set(route.path, toInsight(reply, route))
     } catch (err) {
       if (isAccessError(err)) accessError ??= err

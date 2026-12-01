@@ -1,4 +1,4 @@
-import { jsonRequest, parseModelJson, type ChatClient } from '../proxy/llm-client'
+import { completeJson, type ChatClient } from '../llm/client'
 import { errorMessage } from '../errors'
 import { parseDecision, type Decision } from './decide'
 import type { Turn } from './types'
@@ -9,18 +9,15 @@ export type AgentRequest = { model: string; system: string; history: Turn[]; mes
 
 export async function askAgent(client: ChatClient, request: AgentRequest): Promise<Decision> {
   try {
-    const response = await client.chat.completions.create({
+    const raw = await completeJson(client, {
       model: request.model,
-      ...jsonRequest(client),
       messages: [
         { role: 'system', content: request.system },
         ...request.history.slice(-MAX_TURNS).map(t => ({ role: t.role, content: t.text })),
         { role: 'user', content: request.message },
       ],
     })
-    const content = response.choices[0]?.message.content
-    if (!content) throw new Error('empty response from the model')
-    return parseDecision(parseModelJson(content))
+    return parseDecision(raw)
   } catch (err) {
     return { type: 'failed', error: errorMessage(err) }
   }

@@ -1,5 +1,5 @@
-import { createLLMClient } from './llm-client'
-import type { LLMConfig } from './llm-client'
+import { createLLMClient } from '../llm/client'
+import type { LLMConfig } from '../llm/client'
 import { emitEvent, noopAnalytics } from './analytics'
 import type { AnalyticsHandler } from './analytics'
 import { answerQuery } from './answer'

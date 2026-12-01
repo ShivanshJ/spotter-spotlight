@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { ancestorsToRepoRoot, readText } from '../files'
 import { displayPath } from '../command'
-import type { LLMConfig } from '../../proxy/llm-client'
+import type { LLMConfig } from '../../llm/client'
 
 const KEYS = ['SPOTTER_LLM_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'SPOTTER_LLM_BASE_URL', 'SPOTTER_LLM_MODEL'] as const
 type Key = typeof KEYS[number]

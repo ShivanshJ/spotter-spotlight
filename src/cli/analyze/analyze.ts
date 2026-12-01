@@ -8,7 +8,7 @@ import { nameVerdict, ruleVerdict } from './navigable'
 import { writeConfig, type RouteWithDescription } from './config-writer'
 import { listWithMore, plural, relativeTo } from '../util'
 import { displayPath } from '../command'
-import { DEFAULT_MODEL, type LLMConfig } from '../../proxy/llm-client'
+import { DEFAULT_MODEL, type LLMConfig } from '../../llm/client'
 import type { DiscoveredRoute } from './analyzers/types'
 import type { SpotterConfig } from '../../types'
 

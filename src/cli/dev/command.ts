@@ -1,5 +1,5 @@
 import path from 'path'
-import { DEFAULT_MODEL } from '../../proxy/llm-client'
+import { DEFAULT_MODEL } from '../../llm/client'
 import { CONFIG_FILE, configPathOf, type Command } from '../command'
 import { requireLLMSettings } from '../llm/setup'
 import { startDevServer } from './server'

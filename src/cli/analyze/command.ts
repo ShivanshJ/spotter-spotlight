@@ -1,5 +1,5 @@
 import path from 'path'
-import { DEFAULT_MODEL } from '../../proxy/llm-client'
+import { DEFAULT_MODEL } from '../../llm/client'
 import { CliError, CONFIG_FILE, type Command } from '../command'
 import { ensureLLMSettings, terminalIO } from '../llm/setup'
 import { analyze } from './analyze'

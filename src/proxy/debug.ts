@@ -1,4 +1,4 @@
-import type { ChatClient } from './llm-client'
+import type { ChatClient } from '../llm/client'
 import { errorMessage } from '../errors'
 
 type Params = Parameters<ChatClient['chat']['completions']['create']>[0] & { messages?: { role: string; content?: unknown }[] }
