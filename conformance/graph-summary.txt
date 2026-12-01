@@ -1,0 +1,20 @@
+App: Acme. Invoicing for small agencies
+
+Pages:
+  - /settings: "Settings" Account settings hub
+      controls: billing_tab "Billing" (tab → /settings/billing)
+  - /settings/billing: "Billing" Manage subscription and payment (also: pay, upgrade) [in: /settings]
+      controls: change_plan "Change plan" (button): Upgrade or downgrade the subscription plan; cancel_subscription "Cancel subscription" (button)
+  - /settings/appearance: "Appearance" Theme and display preferences [in: /settings]
+      controls: theme_toggle "Dark mode" (switch)
+  - /projects: "Projects" All your projects
+  - /projects/new: "New project" Create a project [in: /projects]
+
+Shared controls:
+  app_shell (every page): Sidebar
+      controls: projects_link "Projects" (link → /projects); account "Account" (button, opens account_menu)
+  account_menu:
+      controls: billing_item "Billing" (menuitem → /settings/billing); log_out "Log out" (menuitem)
+
+Actions:
+  - change_theme(theme: "light" | "dark"): Change the application theme [in the UI: /settings/appearance]

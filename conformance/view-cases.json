@@ -1,0 +1,30 @@
+[
+  {
+    "name": "no record context leaves out pages with params, splats and hidden pages",
+    "url": "https://app.com/settings",
+    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new"]
+  },
+  {
+    "name": "fills params by name and fills parents",
+    "url": "https://app.com/projects/42",
+    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new", "/projects/42", "/projects/42/settings"],
+    "expectedPatterns": { "/projects/42/settings": "/projects/:projectId/settings" },
+    "expectedParents": { "/projects/42/settings": "/projects/42" }
+  },
+  {
+    "name": "fills params by position from a page not in the graph",
+    "url": "https://app.com/projects/42/files/9",
+    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new", "/projects/42", "/projects/42/settings"]
+  },
+  {
+    "name": "a static page is never read as a param",
+    "url": "https://app.com/projects/new",
+    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new"]
+  },
+  {
+    "name": "the host filter removes pages",
+    "url": "https://app.com/settings",
+    "deny": ["/settings/billing"],
+    "expectedPaths": ["/settings", "/settings/appearance", "/projects", "/projects/new"]
+  }
+]
