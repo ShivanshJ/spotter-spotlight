@@ -75,7 +75,9 @@ The file is `spotter.config.json`, with `"version": "1"`. This is the first publ
 }
 ```
 
-Readers ignore fields they don't know, and keep them when they read and write the file. `x-*` fields are reserved for extensions. An unsupported `version` fails with "Unsupported graph version <v>".
+Readers ignore fields they don't know, and keep them when they read and write the file. `x-*` fields are reserved for extensions. An unsupported `version` fails with "Unsupported graph version <v>". A file with a top-level `routes` (written by a pre-release) fails with "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it."
+
+**Identifiers and paths.** Element and surface `id`, `opens`, action `name` and `element`, param names and `required` entries are identifiers: letters, digits and `_` (`[A-Za-z0-9_]+`). The analyzer writes them in snake_case. `role` is lowercase letters. Page `path` and `parent`, action `page`, and `on` entries start with `/` and contain no whitespace. Everything else is free text.
 
 ### Page
 
@@ -97,7 +99,7 @@ A control the user can see, on a page or in a surface.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `id` | yes | snake_case, unique within its page or surface |
+| `id` | yes | Identifier, unique within its page or surface |
 | `label` | yes | Visible text or accessible name. What the model sees |
 | `role` | no | `button`, `link`, `menuitem`, `tab`, `switch`, `checkbox`, `textbox`, `combobox`, or any ARIA role |
 | `selector` | no | CSS (`[data-testid="x"]`, `#x`) or a role selector `role=<role>[name="<label>"]`, matched by ARIA role and accessible name. Default: `role=<role>[name="<label>"]`. With no role, the element can't be located |
@@ -114,7 +116,7 @@ UI that many pages share: the app shell, a user menu, a drawer.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `id` | yes | snake_case |
+| `id` | yes | Identifier |
 | `description` | no | Where it appears and what it holds |
 | `on` | no | Pages where it is present. An entry matches a page whose pattern equals it, or a page under a splat entry (`/settings/*`). When `on` is set, it alone decides. Without `on`: every page, except a surface that some element in the graph `opens` (even on a page this user can't see), which is present only where that opener is |
 | `elements` | yes | As above |
@@ -127,7 +129,7 @@ Something that can be done without visiting a page.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `name` | yes | snake_case, unique |
+| `name` | yes | Identifier, unique |
 | `description` | yes | What it does |
 | `keywords` | no | As for pages |
 | `params` | no | `{ "<name>": { "type"?: "string" \| "number" \| "boolean", "enum"?: [...], "description"?: "..." } }` |
@@ -137,6 +139,17 @@ Something that can be done without visiting a page.
 | `confirm` | no | Ask before running |
 
 **Implementations.** In this build, an action runs only if the page registers a browser implementation with the same name (`Spotter.action`, below). The next build adds `request` (the HTTP request the UI would make, sent from the browser with the user's session) and server actions. A file action with no implementation is never offered as Do. It still helps the agent Go to its `page` and `element`.
+
+### The per-request view
+
+Each request is answered from a view of the graph built for that user and their current URL. The view is the only thing the model sees and the only thing replies are checked against.
+
+- **Which pages.** Hidden pages are left out. The host's `allow` filter, if set, receives each page as written in the file (with its pattern path, before filling) and can drop it.
+- **Filling params.** A page with params is filled from the current URL: on `/projects/42/settings`, `/projects/:projectId` becomes `/projects/42`. A page whose params can't all be filled is left out. A control's `to` that can't be filled loses its `to`. Surface controls are filled the same way.
+- **One page per path.** When two pages fill to the same path, the first in file order is kept, and a static page always wins over a filled dynamic one, even when the static page is hidden or filtered out (it is never replaced by a dynamic page the user may not be meant to reach).
+- **Parents.** A `parent` that isn't in the view is dropped, so breadcrumbs and `[in: …]` only name reachable pages.
+- **Opened surfaces.** Which surfaces some element `opens` is worked out on the full graph, so a surface whose opener sits on a page this user can't see is not mistaken for one present on every page.
+- **The current page.** The page the user is on is found in the full graph, even when it is hidden or filtered out, because navigation starts from it: its controls and surfaces count as the first step. With no matching page, it is a bare page at the URL's path; with no URL, the path is empty.
 
 ## Browser actions (the hackable part)
 
@@ -180,7 +193,7 @@ Actions:
 - **Only what the user can reach.**
   - Pages are listed in config order, and each lists at most 20 controls, then `+N more`.
   - `[in: <parent>]` appears only when the parent is in the view, and `→ <path>` only when the target is.
-  - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. An opened surface has no header note.
+  - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. A surface with no `on` that some element opens has no header note: it is shown where its opener is.
   - `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.
 - **Free text is made safe.** Titles, labels, descriptions, keywords and messages have runs of spaces, tabs and newlines collapsed to one space. Titles and labels are written as JSON strings (`"Say \"hi\""`).
 - `Actions:` lists only runnable actions (registered in the browser). With none, it reads `Actions:\n  (none)`.

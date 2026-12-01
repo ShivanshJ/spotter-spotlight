@@ -35,6 +35,7 @@ The product is unreleased. This is the code we hand to the open-source community
 
 - Work on branch `feat/chat-agent`. Never touch anything outside this repo, especially `/Users/shivansh/repos/monorepo/`.
 - **Code style:** no semicolons, single quotes, 2-space indent, small functions, at most 3 parameters (use an options object), no flag parameters, comments only where the why isn't obvious. Build DOM with `createElement`/`textContent` only, never `innerHTML`.
+- **Parameter limit:** eslint enforces `max-params: 3`. A temporary override in `eslint.config.js` exempts older files. A task that touches or deletes a file on that list fixes it and removes it from the list. Task 12 fixes whatever is left and deletes the override block. The branch doesn't finish with exemptions.
 - **TypeScript checks:** `npm run typecheck && npm run lint && npm test` must pass at the end of every task. Run `npm run build` when a task touches the widget or CLI.
 - **Python checks:** `cd packages/python && .venv/bin/python -m pytest -q` must pass at the end of every task.
 - **Conformance:** files in `/conformance` are shared by both SDKs. Never edit a fixture just to make a test pass. A fixture changes only when this plan says so.
@@ -920,7 +921,7 @@ import type { GraphAction, Page, Param } from '../graph/schema'
 import { NOT_FOUND, type Decision, type DoDecision, type GoDecision } from './decide'
 import { navigateReply } from './steps'
 import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
-import { pageContext, type View } from './view'
+import { pageContext, pathOfPattern, type View } from './view'
 
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
 export const MODEL_FAILED = "I couldn't reach the model. Please try again in a moment."
@@ -975,15 +976,12 @@ function resolveGo(decision: GoDecision, context: RespondContext): Outcome {
   return page ? withLabel(goTo(context, page, decision.element), decision.label) : null
 }
 
-function pageByPattern(context: RespondContext, pattern: string): Page | undefined {
-  return context.view.graph.pages.find(p => (context.view.patternOf.get(p.path) ?? p.path) === pattern)
-}
-
 function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
   const action = context.actions.find(a => a.name === decision.action)
   if (!action) {
     const file = context.fileActions.find(a => a.name === decision.action)
-    const page = file?.page ? pageByPattern(context, file.page) : undefined
+    const path = file?.page ? pathOfPattern(context.view, file.page) : undefined
+    const page = path ? context.view.graph.pages.find(p => p.path === path) : undefined
     return page ? withLabel(goTo(context, page, file!.element), decision.label) : null
   }
   const checked = checkArgs(action, decision.args)
@@ -1849,14 +1847,16 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
 - Models use `extra='allow'`, so unknown and `x-*` fields survive a load and dump, matching the TypeScript passthrough schemas.
 - `opened_surfaces(graph)` is worked out on the full graph and carried on the view, as in `src/graph/lookup.ts` and `src/agent/view.ts`.
 - `on` entries match by equality, or by `match_pattern` only when the entry contains `*`. When `on` is set, openers don't add the surface.
-- `parse_graph` raises `ValueError` with the same pre-release message as TypeScript when the input has `routes`.
-- `JSON.stringify` vs `json.dumps`: titles and labels use `json.dumps(text, ensure_ascii=False)`. Enum values print as JSON too. A float enum value like `1.0` prints `1` in JavaScript and `1.0` in Python, so keep enum values as int, str or non-integral floats.
+- `parse_graph` raises `ValueError` with the same pre-release message as TypeScript when the input has `routes`, and `Unsupported graph version <v>` for any other version than `"1"`, checked before the model validates.
+- Identifier fields use `[A-Za-z0-9_]+` written out in ASCII. Never `\w`: in Python and in pydantic's Rust regex it matches Unicode letters, which TypeScript rejects.
+- At most 3 parameters per function here too. Port `fill_pattern` and friends with the same grouped arguments as `src/graph/paths.ts`.
+- `JSON.stringify` vs `json.dumps`: titles and labels use `json.dumps(text, ensure_ascii=False)`. Enum values print as JSON too. JSON `1.0` parses as `1` in JavaScript, so print a float that is a whole number as an int (`1.0` → `1`). `summary-cases.json` pins this.
 - `inline()` uses the explicit class `[ \t\r\n]+`, not `\s`.
 
 - [ ] **Step 1: `paths.py`.** Move the pattern helpers from `view.py` into `paths.py`: `_segments`, `_parse`, `is_dynamic`, `current_pathname`, `match_pattern`, `_specificity`, `fill_pattern` and helpers. Add `params_from_path(paths: list[str], pathname: str)` (takes paths). Make the old `view.py` import them from `paths.py` and call `params_from_path([r.path for r in config.routes], ...)` directly, updating its tests. No wrapper: the old module is deleted in Task 11.
 
 - [ ] **Step 2: `graph.py`.**
-  - Models `Param`, `GraphElement`, `Page`, `Surface`, `GraphAction`, `App`, `Graph` (`version: Literal["2"]`, `surfaces` and `actions` default `[]`).
+  - Models `Param`, `GraphElement`, `Page`, `Surface`, `GraphAction`, `App`, `Graph` (`version: Literal["1"]`, `surfaces` and `actions` default `[]`). Identifier, role and path patterns come from one place (`ids.py`), as in `src/graph/ids.ts`.
   - `parse_graph(raw: dict) -> Graph` and `load_graph(path) -> Graph`.
   - `ids.py`: `snake_case`, `words`, `element_id`, `claim_id`, matching `src/graph/ids.ts` exactly.
   - `selector.py`: `role_selector`, `parse_role_selector`, matching `src/graph/selector.ts`.
@@ -2068,8 +2068,8 @@ git add -A && git commit -m "feat(python): chat agent endpoint, shared conforman
 **Files:**
 - Modify: `docs/graph-format.md` (rewrite), `README.md`, `plugins/spotter/skills/spotter-analyze/SKILL.md`, `docs/mvp-roadmap.md`
 
-- [ ] **Step 1: `docs/graph-format.md`.** Rewrite it as "Spotter Application Graph Format" (format version 1), taking these sections from the spec: The graph file, Page, Element (with "Which elements Spotter clicks"), Surface, Action, What the model sees, Responses, Navigation steps. Nothing about older formats: there are none.
-  - Keep these sections from the current doc, rewritten for pages: the per-request view (params filling, route filter), Event log (new fields `element`, `offered`; new `responseType` values), Question file (`action` matches an action or element), and Conformance (the fixture list: `graph.json`, `view-cases.json`, `manifest.json`, `graph-summary.txt`, `agent-prompt.txt`, `steps-cases.json`, `respond-cases.json`). Drop the Compatibility section and any version history ("v1.1", "v1.3"). This is the first published format.
+- [ ] **Step 1: `docs/graph-format.md`.** Rewrite it as "Spotter Application Graph Format" (format version 1), taking these sections from the spec: The graph file (with "Identifiers and paths"), Page, Element (with "Which elements Spotter clicks"), Surface, Action, The per-request view, What the model sees, Responses, Navigation steps. Nothing about older formats: there are none.
+  - Replace the current doc's "Routes with params" and route-filter text with the spec's per-request view (its old "keep the first" wording is wrong now: a static page always wins). Keep these sections from the current doc, rewritten for pages: Event log (new fields `element`, `offered`; new `responseType` values), Question file (`action` matches an action or element), and Conformance (the fixture list: `graph.json`, `view-cases.json`, `manifest.json`, `graph-summary.txt`, `summary-cases.json`, `agent-prompt.txt`, `steps-cases.json`, `respond-cases.json`). Drop the Compatibility section and any version history ("v1.1", "v1.3"). This is the first published format.
   - Describe the conversation protocol: request `history` and `actions`, local resolution of offers.
 
 - [ ] **Step 2: `README.md`.**
@@ -2086,7 +2086,9 @@ git add -A && git commit -m "feat(python): chat agent endpoint, shared conforman
 
 - [ ] **Step 4: `docs/mvp-roadmap.md`.** Add under Done: the graph format, the chat agent (go/do/choose/say), `Spotter.action`, app shell surfaces, link edges. Under Next: operations from requests (HTML forms, traced API calls, OpenAPI), server actions. Move "JSON Schema" and "adapters" to the open-format item.
 
-- [ ] **Step 5: Verify and commit.** Check every code sample in the docs against the actual exports: `grep -n "Spotter.action\|routeFilter\|createSpotterProxy" README.md docs/graph-format.md`. Run the full checks once more.
+- [ ] **Step 5: Remove the parameter-limit exemptions.** Fix every function still listed in the `max-params` override in `eslint.config.js` (options objects or grouped arguments, callers updated), then delete the override block. `npm run lint` must pass with no exemptions.
+
+- [ ] **Step 6: Verify and commit.** Check every code sample in the docs against the actual exports: `grep -n "Spotter.action\|routeFilter\|createSpotterProxy" README.md docs/graph-format.md`. Run the full checks once more.
 
 ```bash
 git add -A && git commit -m "docs: graph format, chat agent and Spotter.action"
