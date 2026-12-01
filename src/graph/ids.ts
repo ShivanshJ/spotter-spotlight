@@ -1,0 +1,21 @@
+// Ids are snake_case and unique within their page or surface. The analyzer and hand-written graphs use the same rule.
+export function snakeCase(name: string): string {
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase()
+}
+
+export function words(id: string): string {
+  const spaced = snakeCase(id).replace(/_/g, ' ')
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+}
+
+export function elementId(key: string): string {
+  return snakeCase(key) || 'control'
+}
+
+// Adds the id to `taken`, suffixing _2, _3, ... when it is already used.
+export function claimId(id: string, taken: Set<string>): string {
+  let candidate = id
+  for (let n = 2; taken.has(candidate); n++) candidate = `${id}_${n}`
+  taken.add(candidate)
+  return candidate
+}

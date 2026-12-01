@@ -1,6 +1,6 @@
-# Spotter Application Graph v2 and the chat agent
+# Spotter Application Graph and the chat agent
 
-Date: 2026-12-01. Status: agreed. First build: map v2 + chat (this document). Next build: operations that run from a request.
+Date: 2026-12-01. Status: agreed. First build: the graph format and the chat agent (this document). Next build: operations that run from a request.
 
 Spotter has two halves. The **analyzer** reads an app and writes the graph. The **runtime** (widget plus endpoint) answers a user's message with one of two outcomes:
 
@@ -27,11 +27,11 @@ The widget is a chat. Each message gets one model call, given the graph and the 
 
 ## The graph file
 
-The file is still `spotter.config.json`, now with `"version": "2"`. A v1 file is upgraded in memory when it is loaded (see [Migration](#migration-from-v1)). `analyze` rewrites it as v2.
+The file is `spotter.config.json`, with `"version": "1"`. This is the first published format: there is nothing to migrate from. A config written by a pre-release of spotter-sdk (it has `routes`) is rejected with a message to re-run `analyze`.
 
 ```json
 {
-  "version": "2",
+  "version": "1",
   "app": { "name": "Acme", "description": "Invoicing for small agencies" },
   "pages": [
     { "path": "/settings", "title": "Settings", "description": "Account settings hub" },
@@ -81,13 +81,13 @@ Readers ignore fields they don't know, and keep them when they read and write th
 
 | Field | Required | Meaning |
 |---|---|---|
-| `path` | yes | URL path. Params (`/projects/:projectId`, optional `:lang?`) and a trailing splat work as in v1.3 |
+| `path` | yes | URL path. Params (`/projects/:projectId`, optional `:lang?`) and a trailing splat (`/docs/*`). Filled from the current page; see "The per-request view" |
 | `title` | no | Page name, used in breadcrumbs. Default: the last static path segment, capitalized, with `-` and `_` as spaces; `Home` for `/` |
 | `description` | no | What the page is for, in users' words. What the model matches against |
 | `keywords` | no | Words users type that the description lacks ("pay", "upgrade") |
-| `parent` | no | Breadcrumb parent's path. Replaces `reachableFrom` |
+| `parent` | no | Breadcrumb parent's path |
 | `elements` | no | Controls on this page |
-| `hidden` | no | `true`: never offered. Replaces `navigable: false` |
+| `hidden` | no | `true`: never offered (interstitials, API and resource routes, test pages) |
 | `hiddenReason` | no | Why it is hidden. Informational |
 | `source` | no | `{ "file": "<path relative to the project>" }`. Informational |
 
@@ -100,8 +100,8 @@ A control the user can see, on a page or in a surface.
 | `id` | yes | snake_case, unique within its page or surface |
 | `label` | yes | Visible text or accessible name. What the model sees |
 | `role` | no | `button`, `link`, `menuitem`, `tab`, `switch`, `checkbox`, `textbox`, `combobox`, or any ARIA role |
-| `selector` | no | CSS or role selector, as in v1. Default: `role=<role>[name="<label>"]`. With no role, the element can't be located |
-| `description` | no | What the control lets the user do ("Upgrade or downgrade the subscription plan"). This replaces v1 page actions |
+| `selector` | no | CSS (`[data-testid="x"]`, `#x`) or a role selector `role=<role>[name="<label>"]`, matched by ARIA role and accessible name. Default: `role=<role>[name="<label>"]`. With no role, the element can't be located |
+| `description` | no | What the control lets the user do ("Upgrade or downgrade the subscription plan") |
 | `to` | no | Path the control navigates to. A real navigation edge |
 | `opens` | no | Id of the surface the control opens (menu, drawer) |
 | `reveals` | no | `true` when clicking it shows more UI (a dialog, a panel) rather than changing data |
@@ -231,30 +231,19 @@ The message is "Taking you to <breadcrumb>." The breadcrumb is the titles of up 
 - **The app shell.** Components imported by most pages (the existing threshold) are scanned once into the `app_shell` surface. `on` lists the pages that import them, and is left out when that is every page. Their controls no longer repeat on each page.
 - **With a key,** the model writes `title`, `description`, `keywords` (up to 6), `hidden` with a reason, and descriptions for up to 8 key controls by id.
 - **Without a key,** the description is "<title>: <first 5 labels>" when the page has labels, instead of "<Path> page". `hidden` comes from the rules.
-- **Keeping edits on re-run.** The v1 rules carry over:
+- **Keeping edits on re-run.** An existing file that doesn't parse is replaced, with a warning. Otherwise:
   - A page whose description is generated (the placeholder, or the label summary rebuilt from that page's own title and elements in the existing file) is unreviewed and refreshed.
   - A reviewed page keeps `title`, `description`, `keywords`, `hidden`, `hiddenReason`, `parent` and its element descriptions.
   - `hidden: false` is always kept.
   - Elements are rebuilt from the scan.
   - `actions`, `app` and surfaces other than `app_shell` are kept as written.
 
-## Migration from v1
-
-| v1 | v2 |
-|---|---|
-| `routes` | `pages` |
-| `reachableFrom[0]` | `parent` |
-| `navigable: false`, `note` | `hidden: true`, `hiddenReason` |
-| `selectors: { key: sel }` | `elements`: `{ id: snake(key), label, role, selector: sel }`. Label and role come from a role selector; otherwise the label is the key in words. A key with no letters or digits gets the id `control`. Ids are made unique with `_2`, `_3`, ... |
-| route `actions[]` | The element with the same selector gets `description`, and takes the action's name as its id when that id is free (so v1 page-action names still score in `eval`). With no such element, a new element `{ id: name, label, selector, description }` is added, with label and role read as above |
-| top-level `actions` (API) | dropped |
-| `role`, `mcpServers` | dropped |
 
 ## Event log and eval
 
 - `responseType` gains `run` and `offer`. `actionName` is set for `run`. `element` (new, optional) is the control a `navigate` reveals. `offered` (new, optional) lists the offer's choices as `{ routePath?, actionName? }`.
 - **Matching an expected page.** `eval` counts it as reached when the reply goes there or offers it as a choice.
-- **Matching an expected action.** The question file's `action` column matches a run action, an offered action, or the revealed `element`, so v1 page-action names still score.
+- **Matching an expected action.** The question file's `action` column matches a run action, an offered action, or the revealed `element`, so a question file can name a control on a page.
 - **Offered hits** are also counted separately.
 - **Declines.** A decline is expected to be an `answer` or `unhandled`.
 
@@ -264,4 +253,3 @@ The message is "Taking you to <breadcrumb>." The breadcrumb is the titles of up 
 2. **Open format.** A published JSON Schema, an adapter interface (with the built-in analyzers refactored onto it), semantics packs, an authoring guide.
 3. **Three-way merge** against a committed `.spotter/graph.base.json`, replacing the re-run rules.
 4. **Crawler** for apps without a supported frontend (legacy, server-rendered), and records ("open invoice 1042").
-5. **Rename** `spotter.config.json` to `spotter.graph.json`.

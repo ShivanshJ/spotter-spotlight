@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { buildView, currentPathname, fillPattern, matchPattern, paramsFromPath } from './view'
+import { buildView } from './view'
+import { currentPathname, fillPattern, matchPattern, paramsFromPath } from '../graph/paths'
 import type { Route, SpotterConfig } from '../types'
 
 const route = (path: string, extra: Partial<Route> = {}): Route => ({ path, description: path, selectors: {}, ...extra })
@@ -42,8 +43,8 @@ describe('matchPattern', () => {
   })
 
   it('prefers the most specific route', () => {
-    expect(paramsFromPath(config.routes, '/projects/new')).toEqual({})
-    expect(paramsFromPath(config.routes, '/projects/42/tasks/7')).toEqual({ projectId: '42', taskId: '7' })
+    expect(paramsFromPath(config.routes.map(r => r.path), '/projects/new')).toEqual({})
+    expect(paramsFromPath(config.routes.map(r => r.path), '/projects/42/tasks/7')).toEqual({ projectId: '42', taskId: '7' })
   })
 })
 

@@ -1,13 +1,11 @@
 import fs from 'fs/promises'
 import { GraphSchema, type Graph } from './schema'
-import { SpotterConfigSchema } from './v1'
-import { upgradeV1 } from './upgrade'
+
+const OUTDATED = 'This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it.'
 
 export function parseGraph(raw: unknown): Graph {
-  const version = raw && typeof raw === 'object' ? (raw as { version?: unknown }).version : undefined
-  if (version === '1') return GraphSchema.parse(upgradeV1(SpotterConfigSchema.parse(raw)))
-  if (version === '2') return GraphSchema.parse(raw)
-  throw new Error(`Unsupported graph version ${String(version)}`)
+  if (raw && typeof raw === 'object' && 'routes' in raw) throw new Error(OUTDATED)
+  return GraphSchema.parse(raw)
 }
 
 export async function loadGraph(file: string): Promise<Graph> {

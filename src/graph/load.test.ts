@@ -2,20 +2,23 @@ import { describe, it, expect } from 'vitest'
 import { parseGraph } from './load'
 
 describe('parseGraph', () => {
-  it('parses v2 and fills defaults', () => {
-    expect(parseGraph({ version: '2', pages: [{ path: '/' }] })).toEqual({ version: '2', pages: [{ path: '/' }], surfaces: [], actions: [] })
+  it('parses a graph and fills defaults', () => {
+    expect(parseGraph({ version: '1', pages: [{ path: '/' }] })).toEqual({ version: '1', pages: [{ path: '/' }], surfaces: [], actions: [] })
   })
-  it('upgrades v1', () => {
-    expect(parseGraph({ version: '1', routes: [{ path: '/a', description: 'A' }], actions: [] }).pages).toEqual([{ path: '/a', description: 'A' }])
+
+  it('keeps fields it does not know', () => {
+    const graph = parseGraph({ version: '1', 'x-team': 'a', pages: [{ path: '/', 'x-owner': 'b', elements: [{ id: 'e', label: 'E', 'x-k': 1 }] }] }) as unknown as Record<string, unknown> & { pages: Record<string, unknown>[] }
+    expect(graph['x-team']).toBe('a')
+    expect(graph.pages[0]['x-owner']).toBe('b')
+    expect((graph.pages[0].elements as Record<string, unknown>[])[0]['x-k']).toBe(1)
   })
-  it('rejects an unknown version', () => {
-    expect(() => parseGraph({ version: '3', pages: [] })).toThrow('Unsupported graph version')
+
+  it('explains how to fix a pre-release config', () => {
+    expect(() => parseGraph({ version: '1', routes: [], actions: [] })).toThrow('Re-run `spotter-sdk analyze`')
   })
-  it('rejects a non-object', () => {
-    expect(() => parseGraph(null)).toThrow('Unsupported graph version')
-  })
-  it('keeps unknown and x- fields', () => {
-    const graph = parseGraph({ version: '2', 'x-team': 'a', pages: [{ path: '/', 'x-owner': 'b', elements: [{ id: 'e', label: 'E', 'x-k': 1 }] }] }) as Record<string, any>
-    expect([graph['x-team'], graph.pages[0]['x-owner'], graph.pages[0].elements[0]['x-k']]).toEqual(['a', 'b', 1])
+
+  it('rejects other versions and non-objects', () => {
+    expect(() => parseGraph({ version: '2', pages: [] })).toThrow()
+    expect(() => parseGraph(null)).toThrow()
   })
 })

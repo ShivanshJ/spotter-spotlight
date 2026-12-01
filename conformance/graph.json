@@ -1,5 +1,5 @@
 {
-  "version": "2",
+  "version": "1",
   "app": { "name": "Acme", "description": "Invoicing for small agencies" },
   "pages": [
     {

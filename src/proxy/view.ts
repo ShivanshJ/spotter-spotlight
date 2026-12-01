@@ -2,9 +2,7 @@
 // current page (`/projects/:projectId/settings` → `/projects/42/settings` on `/projects/42`).
 // Routes it can't fill are left out. Spec: docs/graph-format.md, "The per-request view".
 import type { Route, SpotterConfig } from '../types'
-import { currentPathname, fillPattern, isDynamic, paramsFromPath as pathsParams } from '../graph/paths'
-
-export { isDynamic, currentPathname, matchPattern, fillPattern } from '../graph/paths'
+import { currentPathname, fillPattern, isDynamic, paramsFromPath } from '../graph/paths'
 
 export type View = {
   config: SpotterConfig
@@ -16,13 +14,9 @@ export type ViewOptions = {
   allow?: (route: Route) => boolean
 }
 
-export function paramsFromPath(routes: Route[], pathname: string): Record<string, string> {
-  return pathsParams(routes.map(r => r.path), pathname)
-}
-
 export function buildView(config: SpotterConfig, options: ViewOptions = {}): View {
   const pathname = currentPathname(options.url)
-  const known = pathname ? paramsFromPath(config.routes, pathname) : {}
+  const known = pathname ? paramsFromPath(config.routes.map(r => r.path), pathname) : {}
   const staticPaths = new Set(config.routes.filter(r => !isDynamic(r.path)).map(r => r.path))
   const concrete = (path: string): string | null => {
     if (!isDynamic(path)) return path

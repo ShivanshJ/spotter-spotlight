@@ -1,4 +1,4 @@
-const ROLE_PATTERN = /^role=([a-z]+)\[name="((?:[^"\\]|\\.)*)"\]$/
+import { parseRoleSelector } from '../graph/selector'
 
 const ROLE_ELEMENTS: Record<string, string> = {
   button: 'button, [role="button"], input[type="button"], input[type="submit"]',
@@ -23,8 +23,8 @@ function accessibleName(el: HTMLElement): string {
   )
 }
 
-function byRole(root: Document | Element, role: string, rawName: string): HTMLElement | null {
-  const name = normalize(rawName.replace(/\\(.)/g, '$1'))
+function byRole(root: Document | Element, role: string, accessible: string): HTMLElement | null {
+  const name = normalize(accessible)
   const candidates = [...root.querySelectorAll<HTMLElement>(ROLE_ELEMENTS[role] ?? `[role="${role}"]`)]
   const named = candidates.map((el) => ({ el, text: accessibleName(el) }))
   return (
@@ -36,7 +36,7 @@ function byRole(root: Document | Element, role: string, rawName: string): HTMLEl
 }
 
 export function isValidSelector(selector: string, root: Document | Element = document): boolean {
-  if (ROLE_PATTERN.test(selector)) return true
+  if (parseRoleSelector(selector)) return true
   try {
     root.querySelector(selector)
     return true
@@ -46,8 +46,8 @@ export function isValidSelector(selector: string, root: Document | Element = doc
 }
 
 export function locate(selector: string, root: Document | Element = document): HTMLElement | null {
-  const role = selector.match(ROLE_PATTERN)
-  if (role) return byRole(root, role[1], role[2])
+  const role = parseRoleSelector(selector)
+  if (role) return byRole(root, role.role, role.name)
   try {
     return root.querySelector<HTMLElement>(selector)
   } catch {

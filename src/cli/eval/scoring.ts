@@ -1,5 +1,5 @@
 import { answerQuery } from '../../proxy/answer'
-import { currentPathname } from '../../proxy/view'
+import { currentPathname } from '../../graph/paths'
 import { mapLimit } from '../util'
 import { isDecline, type Question } from './questions'
 import type { ChatClient } from '../../proxy/llm-client'

@@ -1,16 +1,35 @@
-# Chat Agent and Graph v2 Implementation Plan
+# Chat Agent and Graph Format Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Turn Spotter's one-shot route classifier into a chat agent that goes (navigate, then reveal the tab or dialog), does (runs browser-registered actions), offers choices that resolve without a second model call, and never dead-ends, on top of graph format v2 (pages, elements with labels, shared surfaces, operations).
+**Goal:** Ship the first open-source release of Spotter: a chat agent that goes (navigate, then reveal the tab or dialog), does (runs browser-registered actions), offers choices that resolve without a second model call, and never dead-ends. It runs on the Spotter Application Graph format (pages, elements with labels, shared surfaces, operations).
 
-**Architecture:** The new runtime lives in `src/graph/` (format: schema, v1 upgrade, lookups, path patterns) and `src/agent/` (view → summary → prompt → model → decision → response). The endpoint, `dev` and `eval` switch to it in one task, and then the old `src/proxy/{answer,view,site-map,navigate-steps}.ts` are deleted. The widget becomes a chat that holds the conversation and resolves "1"/"yes"/"no" locally. The analyzer writes v2: elements with labels, link edges, reveal hints, and an `app_shell` surface. Python mirrors the endpoint, pinned by new shared conformance fixtures.
+**Architecture:**
+- **Packages.** The format lives in `src/graph/` (schema, loader, ids, selector format, path patterns, lookups). The runtime lives in `src/agent/` (view → summary → prompt → model → decision → response). The endpoint, `dev` and `eval` call `src/agent/`.
+- **Old code.** The old classifier (`src/proxy/{answer,view,site-map,navigate-steps}.ts`) and the old config types in `src/types.ts` exist only until their replacements land. Task 6 and Task 9 delete them.
+- **Widget.** The widget is a chat that holds the conversation and resolves "1", "yes" and "no" locally.
+- **Analyzer.** The analyzer writes elements with labels, link edges, reveal hints and an `app_shell` surface.
+- **Python.** Python mirrors the endpoint, pinned by shared conformance fixtures.
 
 **Tech Stack:** TypeScript, zod, vitest + jsdom, tsup; Python 3.11+, pydantic v2, pytest; the OpenAI SDK (OpenAI-compatible providers).
 
-**Spec:** `docs/superpowers/specs/2026-12-01-application-graph-v2-design.md`. Read it before each task. Where this plan and the spec disagree, the spec wins. Report the disagreement.
+**Spec:** `docs/superpowers/specs/2026-12-01-application-graph-design.md`. Read it before each task. Where this plan and the spec disagree, the spec wins. Report the disagreement.
 
 ---
+
+## Engineering principles
+
+The product is unreleased. This is the code we hand to the open-source community and to design partners, so optimize for a codebase someone else can read and extend.
+
+- **One format, no compatibility code.** There are no old users. Never write upgrade paths, aliases, re-export shims, deprecated parameters or "legacy" branches. A config written by a pre-release fails with one clear message ("re-run `spotter-sdk analyze`"), and that is the whole story.
+- **Delete what you replace.** When new code takes over a job, delete the old code in the same task. Don't leave it for later.
+- **One source of truth.** Ids (`src/graph/ids.ts`), the role selector format (`src/graph/selector.ts`), path patterns (`src/graph/paths.ts`) and the format schema (`src/graph/schema.ts`) each live in one place. Import them; never copy them.
+- **Clear boundaries.**
+  - `src/graph` knows nothing about the agent or the CLI.
+  - `src/agent` knows nothing about HTTP, the CLI or the DOM.
+  - `src/widget` imports only types and zero-dependency helpers from `src/graph` and `src/agent`.
+- **Names say what things do.** A function that mutates its argument says so (`claimId`). There are no flag parameters, and no function takes more than 3 parameters.
+- **Tests pin behavior,** especially the shared conformance fixtures, which are the cross-language contract.
 
 ## Ground rules for every task
 
@@ -25,958 +44,52 @@
 
 | File | Responsibility | Task |
 |---|---|---|
-| `src/graph/paths.ts` | Path pattern utilities, moved from `src/proxy/view.ts` | 1 |
-| `src/graph/v1.ts` | v1 config schemas, moved from `src/types.ts` (used only for upgrade) | 1 |
-| `src/graph/schema.ts` | v2 zod schemas and types | 1 |
-| `src/graph/upgrade.ts` | v1 → v2 | 1 |
-| `src/graph/load.ts` | `parseGraph`, `loadGraph` | 1 |
-| `src/graph/lookup.ts` | `titleOf`, `selectorOf`, `isClickable`, `surfacesOn`, `findElement`, `findControlTo`, `openerOf` | 1 |
-| `src/agent/types.ts` | Wire types: `Turn`, `ActionManifest`, `NavigateReply`, `RunReply`, `Choice`, `AgentResponse`, `AgentQuery`, `Offered` | 3 |
-| `src/agent/view.ts` | Per-request view of a v2 graph | 2 |
-| `src/agent/summary.ts` | What the model sees | 2 |
+| `src/graph/schema.ts` | Format schemas (parse keeps unknown fields) and strict types | done |
+| `src/graph/load.ts` | `parseGraph`, `loadGraph` | done |
+| `src/graph/ids.ts` | `snakeCase`, `words`, `elementId`, `claimId` | done |
+| `src/graph/selector.ts` | `roleSelector`, `parseRoleSelector` (also used by the widget) | done |
+| `src/graph/paths.ts` | Path patterns: `matchPattern`, `fillPattern`, `paramsFromPath`, `currentPathname`, `isDynamic` | done |
+| `src/graph/lookup.ts` | `titleOf`, `selectorOf`, `isClickable`, `openedSurfaces`, `surfacesOn`, `findElement`, `findControlTo`, `openerOf` | done |
+| `src/agent/view.ts` | Per-request view (`buildView`, `pageContext`, `View.opened`) | done |
+| `src/agent/summary.ts` | What the model sees | done |
+| `src/agent/actions.ts` | `runnableActions` | done |
+| `src/agent/types.ts` | Wire types | 2–3 |
 | `src/agent/prompt.ts` | Agent prompt | 3 |
 | `src/agent/decide.ts` | Model JSON → `Decision` | 3 |
 | `src/agent/model.ts` | The model call with history | 3 |
 | `src/agent/steps.ts` | Navigation steps, breadcrumb, `navigateReply` | 4 |
-| `src/agent/respond.ts` | `Decision` → `AgentResponse` (validation, confirm, args) | 5 |
-| `src/agent/answer.ts` | `answerMessage`: the whole pipeline, plus parsing history and the manifest | 6 |
-| `src/agent/conformance.test.ts` | Shared fixtures, TypeScript side | 1–5 |
+| `src/agent/respond.ts` | `Decision` → `AgentResponse` | 5 |
+| `src/agent/answer.ts` | `answerMessage`, plus parsing history and the manifest | 6 |
+| `src/agent/conformance.test.ts` | Shared fixtures, TypeScript side | 2–5 |
 | `src/widget/conversation.ts` | History, pending offer, `matchReply` | 7 |
 | `src/widget/actions.ts` | `Spotter.action` registry | 7 |
-| `src/cli/analyze/elements.ts` | Controls → v2 elements, shared by enrich and the writer | 9 |
-| `packages/python/spotter_sdk/{graph,paths,lookup,graph_view,summary}.py` | Python format + view + summary | 10 |
+| `src/cli/analyze/elements.ts` | Controls → elements, shared by enrich and the writer | 9 |
+| `packages/python/spotter_sdk/{graph,ids,selector,paths,lookup,view,summary}.py` | Python format, view and summary | 10 |
 | `packages/python/spotter_sdk/{prompt,decide,steps,respond}.py` | Python agent | 11 |
 
 ---
 
-### Task 1: Graph v2 format: schema, v1 upgrade, loader, lookups
-
-**Files:**
-- Create: `src/graph/paths.ts`, `src/graph/v1.ts`, `src/graph/schema.ts`, `src/graph/upgrade.ts`, `src/graph/load.ts`, `src/graph/lookup.ts`
-- Create tests: `src/graph/upgrade.test.ts`, `src/graph/load.test.ts`, `src/graph/lookup.test.ts`, `src/agent/conformance.test.ts`
-- Create fixtures: `conformance/graph.json`, `conformance/config-upgraded.json`
-- Modify: `src/proxy/view.ts` (import moved functions), `src/types.ts` (re-export v1 from `src/graph/v1.ts`), `src/test-helpers/conformance.ts` (add `loadConformanceGraph`)
-
-- [ ] **Step 1: Move the path pattern utilities.** Create `src/graph/paths.ts` by moving `Segment`, `segmentsOf`, `parse`, `isDynamic`, `currentPathname`, `matchFrom`, `matchPattern`, `specificity`, `sharesStaticPrefix`, `valueByPosition` and `fillPattern` verbatim from `src/proxy/view.ts`. Move `paramsFromPath` too, with this changed signature (it takes paths, not routes):
-
-```ts
-export function paramsFromPath(paths: string[], pathname: string): Record<string, string> {
-  let best: { score: number; params: Record<string, string> } | null = null
-  for (const pattern of paths) {
-    const params = matchPattern(pattern, pathname)
-    if (!params) continue
-    const score = specificity(pattern)
-    if (!best || score > best.score) best = { score, params }
-  }
-  return best?.params ?? {}
-}
-```
-
-In `src/proxy/view.ts`, import from `../graph/paths`. Re-export `isDynamic`, `currentPathname`, `matchPattern` and `fillPattern` so existing importers keep working, and keep a local wrapper for the old signature:
-
-```ts
-export { isDynamic, currentPathname, matchPattern, fillPattern } from '../graph/paths'
-
-export function paramsFromPath(routes: Route[], pathname: string): Record<string, string> {
-  return pathsParams(routes.map(r => r.path), pathname)
-}
-```
-
-(`import { paramsFromPath as pathsParams, ... } from '../graph/paths'`.) Run `npx vitest run src/proxy` and expect PASS (behavior unchanged).
-
-- [ ] **Step 2: Move the v1 schemas.** Move `PageActionSchema`, `RouteSchema`, `ActionSchema`, `MCPServerSchema`, `SpotterConfigSchema` and their inferred types (`Route`, `PageAction`, `Action`, `MCPServer`, `SpotterConfig`) from `src/types.ts` into `src/graph/v1.ts`. In `src/types.ts` add `export * from './graph/v1'` in their place. Leave `NavigateStep`, `SpotterQuery` and `SpotterResponse` in `src/types.ts`. Run `npm run typecheck` and expect PASS.
-
-- [ ] **Step 3: Write `src/graph/schema.ts`.**
-
-```ts
-import { z } from 'zod'
-
-export const ParamSchema = z.object({
-  type: z.enum(['string', 'number', 'boolean']).optional(),
-  enum: z.array(z.union([z.string(), z.number()])).optional(),
-  description: z.string().optional(),
-})
-
-export const ElementSchema = z.object({
-  id: z.string().min(1),
-  label: z.string(),
-  role: z.string().optional(),
-  selector: z.string().optional(),
-  description: z.string().optional(),
-  to: z.string().optional(),
-  opens: z.string().optional(),
-  reveals: z.boolean().optional(),
-})
-
-export const PageSchema = z.object({
-  path: z.string(),
-  title: z.string().optional(),
-  description: z.string().optional(),
-  keywords: z.array(z.string()).optional(),
-  parent: z.string().optional(),
-  elements: z.array(ElementSchema).optional(),
-  hidden: z.boolean().optional(),
-  hiddenReason: z.string().optional(),
-  source: z.object({ file: z.string() }).optional(),
-})
-
-export const SurfaceSchema = z.object({
-  id: z.string().min(1),
-  description: z.string().optional(),
-  on: z.array(z.string()).optional(),
-  elements: z.array(ElementSchema),
-})
-
-export const GraphActionSchema = z.object({
-  name: z.string().min(1),
-  description: z.string(),
-  keywords: z.array(z.string()).optional(),
-  params: z.record(ParamSchema).optional(),
-  required: z.array(z.string()).optional(),
-  page: z.string().optional(),
-  element: z.string().optional(),
-  confirm: z.boolean().optional(),
-})
-
-export const GraphSchema = z.object({
-  version: z.literal('2'),
-  app: z.object({ name: z.string().optional(), description: z.string().optional() }).optional(),
-  pages: z.array(PageSchema),
-  surfaces: z.array(SurfaceSchema).default([]),
-  actions: z.array(GraphActionSchema).default([]),
-})
-
-export type Param = z.infer<typeof ParamSchema>
-export type GraphElement = z.infer<typeof ElementSchema>
-export type Page = z.infer<typeof PageSchema>
-export type Surface = z.infer<typeof SurfaceSchema>
-export type GraphAction = z.infer<typeof GraphActionSchema>
-export type Graph = z.infer<typeof GraphSchema>
-```
-
-- [ ] **Step 4: Create the fixtures.** `conformance/graph.json`, the canonical v2 graph that every later fixture uses:
-
-```json
-{
-  "version": "2",
-  "app": { "name": "Acme", "description": "Invoicing for small agencies" },
-  "pages": [
-    {
-      "path": "/settings", "title": "Settings", "description": "Account settings hub",
-      "elements": [{ "id": "billing_tab", "label": "Billing", "role": "tab", "to": "/settings/billing" }]
-    },
-    {
-      "path": "/settings/billing", "title": "Billing", "description": "Manage subscription and payment",
-      "keywords": ["pay", "upgrade"], "parent": "/settings",
-      "elements": [
-        { "id": "change_plan", "label": "Change plan", "role": "button", "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade the subscription plan", "reveals": true },
-        { "id": "cancel_subscription", "label": "Cancel subscription", "role": "button" }
-      ]
-    },
-    {
-      "path": "/settings/appearance", "description": "Theme and display preferences", "parent": "/settings",
-      "elements": [{ "id": "theme_toggle", "label": "Dark mode", "role": "switch", "selector": "[data-testid=\"theme-toggle\"]" }]
-    },
-    { "path": "/projects", "title": "Projects", "description": "All your projects" },
-    { "path": "/projects/new", "title": "New project", "description": "Create a project", "parent": "/projects" },
-    { "path": "/projects/:projectId", "title": "Project", "description": "This project's tasks and activity", "parent": "/projects" },
-    {
-      "path": "/projects/:projectId/settings", "title": "Project settings", "description": "This project's settings", "parent": "/projects/:projectId",
-      "elements": [{ "id": "rename", "label": "Rename", "role": "button", "description": "Rename this project" }]
-    },
-    { "path": "/docs/*", "description": "Help articles" },
-    { "path": "/paywall", "hidden": true, "hiddenReason": "Interstitial" }
-  ],
-  "surfaces": [
-    {
-      "id": "app_shell", "description": "Sidebar",
-      "elements": [
-        { "id": "projects_link", "label": "Projects", "role": "link", "to": "/projects" },
-        { "id": "account", "label": "Account", "role": "button", "opens": "account_menu" }
-      ]
-    },
-    {
-      "id": "account_menu",
-      "elements": [
-        { "id": "billing_item", "label": "Billing", "role": "menuitem", "to": "/settings/billing" },
-        { "id": "log_out", "label": "Log out", "role": "menuitem" }
-      ]
-    }
-  ],
-  "actions": [
-    {
-      "name": "change_theme", "description": "Change the application theme",
-      "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"],
-      "page": "/settings/appearance", "element": "theme_toggle"
-    },
-    { "name": "delete_account", "description": "Delete your account", "confirm": true }
-  ]
-}
-```
-
-`conformance/config-upgraded.json`, the expected upgrade of the existing v1 `conformance/config.json`:
-
-```json
-{
-  "version": "2",
-  "pages": [
-    { "path": "/settings", "description": "Account settings hub" },
-    {
-      "path": "/settings/billing", "title": "Billing", "description": "Manage subscription and payment", "parent": "/settings",
-      "elements": [
-        { "id": "change_plan", "label": "Change plan", "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade subscription plan" },
-        { "id": "download_invoice", "label": "Download invoice", "selector": "[aria-label=\"Download invoice\"]", "description": "Download an invoice PDF" }
-      ]
-    },
-    { "path": "/rewards", "description": "Points balance and rewards history" },
-    {
-      "path": "/settings/appearance", "description": "Theme and display preferences",
-      "elements": [{ "id": "theme_toggle", "label": "Theme toggle", "selector": "[data-testid=\"theme-toggle\"]" }]
-    },
-    { "path": "/projects", "description": "All your projects" },
-    { "path": "/projects/new", "description": "Create a project" },
-    { "path": "/projects/:projectId", "description": "This project's tasks and activity", "parent": "/projects" },
-    {
-      "path": "/projects/:projectId/settings", "description": "This project's settings", "parent": "/projects/:projectId",
-      "elements": [{ "id": "rename_project", "label": "Rename", "role": "button", "selector": "role=button[name=\"Rename\"]", "description": "Rename this project" }]
-    },
-    { "path": "/docs/*", "description": "Help articles" },
-    { "path": "/paywall", "description": "Upgrade prompt shown when a feature needs a paid plan", "hidden": true, "hiddenReason": "Users are sent here by the app; it is not a page they ask for" }
-  ],
-  "surfaces": [],
-  "actions": []
-}
-```
-
-- [ ] **Step 5: Write failing tests.** `src/graph/upgrade.test.ts`:
-
-```ts
-import { describe, it, expect } from 'vitest'
-import { upgradeV1, snakeCase, words } from './upgrade'
-import { SpotterConfigSchema } from './v1'
-
-const v1 = (routes: unknown[]) => SpotterConfigSchema.parse({ version: '1', routes, actions: [] })
-
-describe('upgradeV1', () => {
-  it('turns selectors into labeled elements, reading label and role from role selectors', () => {
-    const graph = upgradeV1(v1([{ path: '/a', description: 'A', selectors: { billingButton: '#billing-button', saveButton: 'role=button[name="Save"]' } }]))
-    expect(graph.pages[0].elements).toEqual([
-      { id: 'billing_button', label: 'Billing button', selector: '#billing-button' },
-      { id: 'save_button', label: 'Save', role: 'button', selector: 'role=button[name="Save"]' },
-    ])
-  })
-
-  it('folds a page action into the element with the same selector', () => {
-    const graph = upgradeV1(v1([{ path: '/a', description: 'A', selectors: { plan: '#plan' }, actions: [{ name: 'change_plan', description: 'Change it', selector: '#plan' }] }]))
-    expect(graph.pages[0].elements).toEqual([{ id: 'plan', label: 'Plan', selector: '#plan', description: 'Change it' }])
-  })
-
-  it('maps reachableFrom, navigable and note', () => {
-    const graph = upgradeV1(v1([
-      { path: '/a/b', description: 'B', reachableFrom: ['/a', '/x'] },
-      { path: '/c', description: 'C', navigable: false, note: 'why' },
-      { path: '/d', description: 'D', navigable: true },
-    ]))
-    expect(graph.pages.map(p => [p.parent, p.hidden, p.hiddenReason])).toEqual([['/a', undefined, undefined], [undefined, true, 'why'], [undefined, false, undefined]])
-  })
-
-  it('drops top-level API actions and mcpServers', () => {
-    const graph = upgradeV1(SpotterConfigSchema.parse({ version: '1', routes: [], actions: [{ intent: 'x', type: 'api', endpoint: 'GET /x', auth: 'session' }] }))
-    expect(graph).toEqual({ version: '2', pages: [], surfaces: [], actions: [] })
-  })
-
-  it('keeps element ids unique', () => {
-    const graph = upgradeV1(v1([{ path: '/a', description: 'A', selectors: { saveButton: '#a', 'save-button': '#b' } }]))
-    expect(graph.pages[0].elements!.map(e => e.id)).toEqual(['save_button', 'save_button_2'])
-  })
-})
-
-describe('naming helpers', () => {
-  it('snake-cases camelCase and punctuation', () => {
-    expect(snakeCase('billingButton')).toBe('billing_button')
-    expect(snakeCase('Save & Close')).toBe('save_close')
-  })
-  it('turns an id into words', () => {
-    expect(words('change_plan')).toBe('Change plan')
-    expect(words('themeToggle')).toBe('Theme toggle')
-  })
-})
-```
-
-`src/graph/load.test.ts`:
-
-```ts
-import { describe, it, expect } from 'vitest'
-import { parseGraph } from './load'
-
-describe('parseGraph', () => {
-  it('parses v2 and fills defaults', () => {
-    expect(parseGraph({ version: '2', pages: [{ path: '/' }] })).toEqual({ version: '2', pages: [{ path: '/' }], surfaces: [], actions: [] })
-  })
-  it('upgrades v1', () => {
-    expect(parseGraph({ version: '1', routes: [{ path: '/a', description: 'A' }], actions: [] }).pages).toEqual([{ path: '/a', description: 'A' }])
-  })
-  it('rejects an unknown version', () => {
-    expect(() => parseGraph({ version: '3', pages: [] })).toThrow()
-  })
-})
-```
-
-`src/graph/lookup.test.ts`:
-
-```ts
-import { describe, it, expect } from 'vitest'
-import { findControlTo, findElement, isClickable, openerOf, selectorOf, surfacesOn, titleOf } from './lookup'
-import { parseGraph } from './load'
-import { readConformanceJson } from '../test-helpers/conformance'
-
-const graph = parseGraph(readConformanceJson('graph.json'))
-const page = (path: string) => graph.pages.find(p => p.path === path) ?? { path }
-
-describe('titleOf', () => {
-  it('uses the title, else the last static segment in words, else Home', () => {
-    expect(titleOf({ path: '/x', title: 'Billing' })).toBe('Billing')
-    expect(titleOf({ path: '/settings/display-options' })).toBe('Display options')
-    expect(titleOf({ path: '/projects/:projectId' })).toBe('Projects')
-    expect(titleOf({ path: '/' })).toBe('Home')
-  })
-})
-
-describe('selectorOf and isClickable', () => {
-  it('defaults to a role selector and escapes quotes', () => {
-    expect(selectorOf({ id: 'a', label: 'Say "hi"', role: 'button' })).toBe('role=button[name="Say \\"hi\\""]')
-    expect(selectorOf({ id: 'a', label: 'X', selector: '#x' })).toBe('#x')
-    expect(selectorOf({ id: 'a', label: 'X' })).toBeUndefined()
-  })
-  it('clicks tabs, links, navigators, openers and revealers only', () => {
-    expect(isClickable({ id: 'a', label: 'A', role: 'tab' })).toBe(true)
-    expect(isClickable({ id: 'a', label: 'A', role: 'button', reveals: true })).toBe(true)
-    expect(isClickable({ id: 'a', label: 'A', role: 'button', opens: 'menu' })).toBe(true)
-    expect(isClickable({ id: 'a', label: 'A', role: 'menuitem', to: '/x' })).toBe(true)
-    expect(isClickable({ id: 'a', label: 'Delete', role: 'button' })).toBe(false)
-  })
-})
-
-describe('surfaces', () => {
-  it('puts unopened surfaces everywhere and opened ones where their opener is', () => {
-    expect(surfacesOn({ graph, page: page('/projects') }).map(s => s.id)).toEqual(['app_shell', 'account_menu'])
-    const noShell = { ...graph, surfaces: graph.surfaces.map(s => (s.id === 'app_shell' ? { ...s, on: ['/settings'] } : s)) }
-    expect(surfacesOn({ graph: noShell, page: page('/projects') }).map(s => s.id)).toEqual([])
-  })
-  it('matches on patterns', () => {
-    const scoped = { ...graph, surfaces: [{ id: 's', on: ['/settings/*'], elements: [] }] }
-    expect(surfacesOn({ graph: scoped, page: page('/settings/billing') }).map(s => s.id)).toEqual(['s'])
-  })
-  it('finds elements on the page first, then in present surfaces, with the opener', () => {
-    expect(findElement({ graph, page: page('/settings/billing') }, 'change_plan')).toEqual({ element: graph.pages[1].elements![0] })
-    const item = findControlTo({ graph, page: page('/projects') }, '/settings/billing')!
-    expect(item.element.id).toBe('billing_item')
-    expect(item.surface!.id).toBe('account_menu')
-    expect(openerOf({ graph, page: page('/projects') }, 'account_menu')!.id).toBe('account')
-  })
-})
-
-describe('upgrade conformance', () => {
-  it('matches config-upgraded.json', () => {
-    expect(parseGraph(readConformanceJson('config.json'))).toEqual(readConformanceJson('config-upgraded.json'))
-  })
-})
-```
-
-Run `npx vitest run src/graph` and expect FAIL (modules missing).
-
-- [ ] **Step 6: Implement `src/graph/upgrade.ts`.**
-
-```ts
-import type { PageAction, Route, SpotterConfig } from './v1'
-import type { Graph, GraphElement, Page } from './schema'
-
-const ROLE_SELECTOR = /^role=([a-z]+)\[name="((?:[^"\\]|\\.)*)"\]$/
-
-export function snakeCase(name: string): string {
-  return name.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase()
-}
-
-export function words(id: string): string {
-  const spaced = snakeCase(id).replace(/_/g, ' ')
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
-}
-
-export function uniqueId(id: string, taken: Set<string>): string {
-  let candidate = id
-  for (let n = 2; taken.has(candidate); n++) candidate = `${id}_${n}`
-  taken.add(candidate)
-  return candidate
-}
-
-function elementFrom(key: string, selector: string, taken: Set<string>): GraphElement {
-  const role = selector.match(ROLE_SELECTOR)
-  const label = role ? role[2].replace(/\\(.)/g, '$1') : words(key)
-  return { id: uniqueId(snakeCase(key), taken), label, ...(role ? { role: role[1] } : {}), selector }
-}
-
-function elementsOf(route: Route): GraphElement[] {
-  const taken = new Set<string>()
-  const elements = Object.entries(route.selectors ?? {}).map(([key, selector]) => elementFrom(key, selector, taken))
-  for (const action of route.actions ?? []) addPageAction(elements, action, taken)
-  return elements
-}
-
-function addPageAction(elements: GraphElement[], action: PageAction, taken: Set<string>): void {
-  const match = elements.find(e => e.selector === action.selector)
-  if (match) match.description = action.description
-  else elements.push({ ...elementFrom(action.name, action.selector, taken), description: action.description })
-}
-
-function hiddenFields(route: Route): Partial<Page> {
-  if (route.navigable === true) return { hidden: false }
-  if (route.navigable !== false) return {}
-  return { hidden: true, ...(route.note ? { hiddenReason: route.note } : {}) }
-}
-
-function upgradeRoute(route: Route): Page {
-  const elements = elementsOf(route)
-  return {
-    path: route.path,
-    ...(route.title ? { title: route.title } : {}),
-    ...(route.description ? { description: route.description } : {}),
-    ...(route.reachableFrom?.[0] ? { parent: route.reachableFrom[0] } : {}),
-    ...(elements.length ? { elements } : {}),
-    ...hiddenFields(route),
-  }
-}
-
-export function upgradeV1(config: SpotterConfig): Graph {
-  return { version: '2', pages: config.routes.map(upgradeRoute), surfaces: [], actions: [] }
-}
-```
-
-- [ ] **Step 7: Implement `src/graph/load.ts`.**
-
-```ts
-import fs from 'fs/promises'
-import { GraphSchema, type Graph } from './schema'
-import { SpotterConfigSchema } from './v1'
-import { upgradeV1 } from './upgrade'
-
-export function parseGraph(raw: unknown): Graph {
-  const version = raw && typeof raw === 'object' ? (raw as { version?: unknown }).version : undefined
-  return version === '1' ? upgradeV1(SpotterConfigSchema.parse(raw)) : GraphSchema.parse(raw)
-}
-
-export async function loadGraph(file: string): Promise<Graph> {
-  return parseGraph(JSON.parse(await fs.readFile(file, 'utf-8')))
-}
-```
-
-- [ ] **Step 8: Implement `src/graph/lookup.ts`.**
-
-```ts
-import { matchPattern } from './paths'
-import type { Graph, GraphElement, Page, Surface } from './schema'
-
-export type PageContext = { graph: Graph; page: Page; pattern?: string }
-export type Located = { element: GraphElement; surface?: Surface }
-
-const CLICKABLE_ROLES = new Set(['tab', 'link'])
-
-export function titleOf(page: Pick<Page, 'path' | 'title'>): string {
-  if (page.title) return page.title
-  const segment = page.path.split('/').filter(s => s && !/^[:*]/.test(s)).pop()
-  if (!segment) return 'Home'
-  const spaced = segment.replace(/[-_]+/g, ' ')
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
-}
-
-export function selectorOf(element: GraphElement): string | undefined {
-  if (element.selector) return element.selector
-  if (!element.role) return undefined
-  return `role=${element.role}[name="${element.label.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`
-}
-
-export function isClickable(element: GraphElement): boolean {
-  return CLICKABLE_ROLES.has(element.role ?? '') || !!element.to || !!element.opens || element.reveals === true
-}
-
-function allElements(graph: Graph): GraphElement[] {
-  return [...graph.pages.flatMap(p => p.elements ?? []), ...graph.surfaces.flatMap(s => s.elements)]
-}
-
-function isOn(surface: Surface, pattern: string): boolean {
-  return surface.on!.some(p => p === pattern || matchPattern(p, pattern) !== null)
-}
-
-export function surfacesOn({ graph, page, pattern = page.path }: PageContext): Surface[] {
-  const opened = new Set(allElements(graph).flatMap(e => (e.opens ? [e.opens] : [])))
-  const present = graph.surfaces.filter(s => (s.on ? isOn(s, pattern) : !opened.has(s.id)))
-  const ids = new Set(present.map(s => s.id))
-  let grew = true
-  while (grew) {
-    grew = false
-    for (const element of [...(page.elements ?? []), ...present.flatMap(s => s.elements)]) {
-      const surface = element.opens && !ids.has(element.opens) ? graph.surfaces.find(s => s.id === element.opens) : undefined
-      if (!surface) continue
-      present.push(surface)
-      ids.add(surface.id)
-      grew = true
-    }
-  }
-  return present
-}
-
-function locate(context: PageContext, match: (element: GraphElement) => boolean): Located | null {
-  const own = (context.page.elements ?? []).find(match)
-  if (own) return { element: own }
-  for (const surface of surfacesOn(context)) {
-    const element = surface.elements.find(match)
-    if (element) return { element, surface }
-  }
-  return null
-}
-
-export function findElement(context: PageContext, id: string): Located | null {
-  return locate(context, e => e.id === id)
-}
-
-export function findControlTo(context: PageContext, path: string): Located | null {
-  return locate(context, e => e.to === path && selectorOf(e) !== undefined)
-}
-
-export function openerOf(context: PageContext, surfaceId: string): GraphElement | null {
-  const candidates = [
-    ...(context.page.elements ?? []),
-    ...surfacesOn(context).filter(s => s.id !== surfaceId).flatMap(s => s.elements),
-  ]
-  return candidates.find(e => e.opens === surfaceId && selectorOf(e) !== undefined) ?? null
-}
-```
-
-- [ ] **Step 9: Add the conformance helper.** In `src/test-helpers/conformance.ts` add:
-
-```ts
-import { parseGraph } from '../graph/load'
-import type { Graph } from '../graph/schema'
-
-export function loadConformanceGraph(): Graph {
-  return parseGraph(readConformanceJson('graph.json'))
-}
-```
-
-Create `src/agent/conformance.test.ts` with the upgrade check (later tasks add to this file):
-
-```ts
-import { describe, it, expect } from 'vitest'
-import { parseGraph } from '../graph/load'
-import { readConformanceJson } from '../test-helpers/conformance'
-
-describe('upgrade conformance', () => {
-  it('upgrades config.json to config-upgraded.json', () => {
-    expect(parseGraph(readConformanceJson('config.json'))).toEqual(readConformanceJson('config-upgraded.json'))
-  })
-})
-```
-
-Remove the duplicate `upgrade conformance` block from `lookup.test.ts`.
-
-- [ ] **Step 10: Verify and commit.** Run `npm run typecheck && npm run lint && npm test` and expect all PASS. Then:
-
-```bash
-git add -A && git commit -m "feat(graph): v2 schema, v1 upgrade, loader and lookups"
-```
-
----
-
-### Task 2: Agent view and summary
-
-**Files:**
-- Create: `src/agent/view.ts`, `src/agent/summary.ts`, tests `src/agent/view.test.ts`, `src/agent/summary.test.ts`
-- Create fixtures: `conformance/view-cases.json`, `conformance/manifest.json`, `conformance/graph-summary.txt`
-- Modify: `src/agent/conformance.test.ts`
-
-- [ ] **Step 1: Fixtures.** `conformance/manifest.json` (the browser actions registered in the conformance cases):
-
-```json
-[
-  { "name": "change_theme", "description": "Switch theme", "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"] }
-]
-```
-
-`conformance/view-cases.json`:
-
-```json
-[
-  {
-    "name": "no record context leaves out pages with params, splats and hidden pages",
-    "url": "https://app.com/settings",
-    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new"]
-  },
-  {
-    "name": "fills params by name and fills parents",
-    "url": "https://app.com/projects/42",
-    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new", "/projects/42", "/projects/42/settings"],
-    "expectedPatterns": { "/projects/42/settings": "/projects/:projectId/settings" },
-    "expectedParents": { "/projects/42/settings": "/projects/42" }
-  },
-  {
-    "name": "fills params by position from a page not in the graph",
-    "url": "https://app.com/projects/42/files/9",
-    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new", "/projects/42", "/projects/42/settings"]
-  },
-  {
-    "name": "a static page is never read as a param",
-    "url": "https://app.com/projects/new",
-    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new"]
-  },
-  {
-    "name": "the host filter removes pages",
-    "url": "https://app.com/settings",
-    "deny": ["/settings/billing"],
-    "expectedPaths": ["/settings", "/settings/appearance", "/projects", "/projects/new"]
-  }
-]
-```
-
-`conformance/graph-summary.txt` (the summary of the view for `https://app.com/settings` with `manifest.json`):
-
-```
-App: Acme. Invoicing for small agencies
-
-Pages:
-  - /settings: "Settings" Account settings hub
-      controls: billing_tab "Billing" (tab → /settings/billing)
-  - /settings/billing: "Billing" Manage subscription and payment (also: pay, upgrade) [in: /settings]
-      controls: change_plan "Change plan" (button): Upgrade or downgrade the subscription plan; cancel_subscription "Cancel subscription" (button)
-  - /settings/appearance: "Appearance" Theme and display preferences [in: /settings]
-      controls: theme_toggle "Dark mode" (switch)
-  - /projects: "Projects" All your projects
-  - /projects/new: "New project" Create a project [in: /projects]
-
-Shared controls:
-  app_shell (every page): Sidebar
-      controls: projects_link "Projects" (link → /projects); account "Account" (button, opens account_menu)
-  account_menu:
-      controls: billing_item "Billing" (menuitem → /settings/billing); log_out "Log out" (menuitem)
-
-Actions:
-  - change_theme(theme: "light" | "dark"): Change the application theme [in the UI: /settings/appearance]
-```
-
-- [ ] **Step 2: Failing tests.** Add to `src/agent/conformance.test.ts`:
-
-```ts
-import { buildView } from './view'
-import { summarizeView } from './summary'
-import { runnableActions } from './actions'
-import { loadConformanceGraph, readConformanceText } from '../test-helpers/conformance'
-import type { ActionManifest } from './types'
-
-type ViewCase = { name: string; url: string; deny?: string[]; expectedPaths: string[]; expectedPatterns?: Record<string, string>; expectedParents?: Record<string, string> }
-
-describe('view conformance', () => {
-  const graph = loadConformanceGraph()
-  for (const c of readConformanceJson<ViewCase[]>('view-cases.json')) {
-    it(c.name, () => {
-      const deny = new Set(c.deny ?? [])
-      const view = buildView(graph, { url: c.url, allow: c.deny ? p => !deny.has(p.path) : undefined })
-      expect(view.graph.pages.map(p => p.path)).toEqual(c.expectedPaths)
-      for (const [path, pattern] of Object.entries(c.expectedPatterns ?? {})) expect(view.patternOf.get(path)).toBe(pattern)
-      for (const [path, parent] of Object.entries(c.expectedParents ?? {})) expect(view.graph.pages.find(p => p.path === path)?.parent).toBe(parent)
-    })
-  }
-})
-
-describe('summary conformance', () => {
-  it('matches graph-summary.txt', () => {
-    const graph = loadConformanceGraph()
-    const view = buildView(graph, { url: 'https://app.com/settings' })
-    const actions = runnableActions(graph, readConformanceJson<ActionManifest[]>('manifest.json'))
-    expect(summarizeView(view, actions)).toBe(readConformanceText('graph-summary.txt'))
-  })
-})
-```
-
-Note that `runnableActions` lives in `src/agent/actions.ts` (Step 5). `ActionManifest` lives in `src/agent/types.ts`, created now with only these two types; Task 3 adds the rest:
-
-```ts
-import type { GraphAction } from '../graph/schema'
-
-export type Turn = { role: 'user' | 'assistant'; text: string }
-export type ActionManifest = Pick<GraphAction, 'name' | 'description' | 'params' | 'required' | 'confirm'>
-```
-
-`src/agent/summary.test.ts`, for edge cases the fixture doesn't cover:
-
-```ts
-import { describe, it, expect } from 'vitest'
-import { summarizeView } from './summary'
-import { buildView } from './view'
-import { parseGraph } from '../graph/load'
-
-const view = (graph: unknown) => buildView(parseGraph(graph), {})
-
-describe('summarizeView', () => {
-  it('says (none) for no pages and no actions, and omits the app and shared sections', () => {
-    expect(summarizeView(view({ version: '2', pages: [] }), [])).toBe('Pages:\n  (none)\n\nActions:\n  (none)')
-  })
-
-  it('caps controls at 20 per page', () => {
-    const elements = Array.from({ length: 22 }, (_, i) => ({ id: `c${i}`, label: `C${i}`, role: 'button' }))
-    const text = summarizeView(view({ version: '2', pages: [{ path: '/a', elements }] }), [])
-    expect(text).toContain('c19 "C19" (button); +2 more')
-    expect(text).not.toContain('c20 "C20"')
-  })
-
-  it('marks optional params, confirm and keywords on actions', () => {
-    const text = summarizeView(view({ version: '2', pages: [] }), [
-      { name: 'resend', description: 'Resend an invoice', params: { id: { type: 'string' }, note: {} }, required: ['id'], confirm: true, keywords: ['email'] },
-    ])
-    expect(text).toContain('  - resend(id: string, note?: string): Resend an invoice (also: email) [asks first]')
-  })
-
-  it('drops the arrow when a control links to a page outside the view', () => {
-    const text = summarizeView(view({ version: '2', pages: [{ path: '/a', elements: [{ id: 'x', label: 'X', role: 'link', to: '/hidden' }] }, { path: '/hidden', hidden: true }] }), [])
-    expect(text).toContain('x "X" (link)')
-  })
-
-  it('writes where a scoped surface appears', () => {
-    const text = summarizeView(view({ version: '2', pages: [{ path: '/a' }], surfaces: [{ id: 's', on: ['/a', '/b'], elements: [{ id: 'y', label: 'Y' }] }] }), [])
-    expect(text).toContain('  s (on /a, /b):\n      controls: y "Y" (element)')
-  })
-})
-```
-
-`src/agent/view.test.ts`:
-
-```ts
-import { describe, it, expect } from 'vitest'
-import { buildView, pageContext } from './view'
-import { parseGraph } from '../graph/load'
-import { surfacesOn } from '../graph/lookup'
-
-describe('buildView', () => {
-  it('fills to on elements and drops to that cannot be filled', () => {
-    const graph = parseGraph({
-      version: '2',
-      pages: [
-        { path: '/projects/:id', elements: [{ id: 'gear', label: 'Settings', role: 'link', to: '/projects/:id/settings' }] },
-        { path: '/projects/:id/settings' },
-      ],
-      surfaces: [{ id: 'shell', elements: [{ id: 'x', label: 'X', role: 'link', to: '/teams/:teamId' }] }],
-    })
-    const view = buildView(graph, { url: 'https://a.com/projects/7' })
-    expect(view.graph.pages[0].elements![0].to).toBe('/projects/7/settings')
-    expect(view.graph.surfaces[0].elements[0].to).toBeUndefined()
-  })
-
-  it('keeps a surface whose only opener is on a page the user cannot see out of every page', () => {
-    const graph = parseGraph({
-      version: '2',
-      pages: [{ path: '/a' }, { path: '/paywall', hidden: true, elements: [{ id: 'up', label: 'Upgrade', role: 'button', opens: 'upsell' }] }],
-      surfaces: [{ id: 'upsell', elements: [{ id: 'buy', label: 'Buy', role: 'button' }] }],
-    })
-    const view = buildView(graph, {})
-    expect(view.opened.has('upsell')).toBe(true)
-    expect(surfacesOn(pageContext(view, view.graph.pages[0])).map(s => s.id)).toEqual([])
-  })
-
-  it('gives a page context with its pattern', () => {
-    const graph = parseGraph({ version: '2', pages: [{ path: '/p/:id' }] })
-    const view = buildView(graph, { url: 'https://a.com/p/3' })
-    expect(pageContext(view, view.graph.pages[0]).pattern).toBe('/p/:id')
-  })
-})
-```
-
-Run `npx vitest run src/agent` and expect FAIL.
-
-- [ ] **Step 3: Implement `src/agent/view.ts`.**
-
-```ts
-// The per-request view: pages the host's filter allows, with params filled from the current page.
-// Pages it can't fill are left out. Spec: "Routes with params" in docs/graph-format.md.
-import { currentPathname, fillPattern, isDynamic, paramsFromPath } from '../graph/paths'
-import { openedSurfaces, type PageContext } from '../graph/lookup'
-import type { Graph, GraphElement, Page } from '../graph/schema'
-
-// `opened` holds the ids of surfaces some element opens, worked out on the full graph, so a surface
-// whose opener sits on a page this user can't see is not mistaken for one shown on every page.
-export type View = { graph: Graph; patternOf: Map<string, string>; opened: Set<string> }
-export type ViewOptions = { url?: string; allow?: (page: Page) => boolean }
-
-type Concrete = (path: string) => string | null
-
-function concreteFor(graph: Graph, url: string | undefined): Concrete {
-  const pathname = currentPathname(url)
-  const paths = graph.pages.map(p => p.path)
-  const known = pathname ? paramsFromPath(paths, pathname) : {}
-  const staticPaths = new Set(paths.filter(p => !isDynamic(p)))
-  return path => (isDynamic(path) ? (pathname ? fillPattern(path, pathname, known, staticPaths) : null) : path)
-}
-
-function fillTo(element: GraphElement, concrete: Concrete): GraphElement {
-  if (!element.to) return element
-  const to = concrete(element.to)
-  if (to !== null) return { ...element, to }
-  const { to: _dropped, ...rest } = element
-  return rest
-}
-
-function concretePage(page: Page, path: string, concrete: Concrete): Page {
-  const { parent: rawParent, ...rest } = page
-  const parent = rawParent ? concrete(rawParent) : null
-  return {
-    ...rest,
-    path,
-    ...(parent ? { parent } : {}),
-    ...(page.elements ? { elements: page.elements.map(e => fillTo(e, concrete)) } : {}),
-  }
-}
-
-export function buildView(graph: Graph, options: ViewOptions = {}): View {
-  const concrete = concreteFor(graph, options.url)
-  const patternOf = new Map<string, string>()
-  const pages: Page[] = []
-  for (const page of graph.pages) {
-    if (page.hidden === true || (options.allow && !options.allow(page))) continue
-    const path = concrete(page.path)
-    if (path === null || patternOf.has(path)) continue
-    patternOf.set(path, page.path)
-    pages.push(concretePage(page, path, concrete))
-  }
-  const surfaces = graph.surfaces.map(s => ({ ...s, elements: s.elements.map(e => fillTo(e, concrete)) }))
-  return { graph: { ...graph, pages, surfaces }, patternOf, opened: openedSurfaces(graph) }
-}
-
-export function pageContext(view: View, page: Page): PageContext {
-  return { graph: view.graph, page, pattern: view.patternOf.get(page.path) ?? page.path, opened: view.opened }
-}
-```
-
-- [ ] **Step 4: Implement `src/agent/summary.ts`.**
-
-```ts
-import { titleOf } from '../graph/lookup'
-import type { GraphAction, GraphElement, Page, Param, Surface } from '../graph/schema'
-import type { View } from './view'
-
-const MAX_CONTROLS = 20
-const MAX_LISTED_PAGES = 5
-
-function controlText(element: GraphElement, pagePaths: Set<string>): string {
-  const target = element.to && pagePaths.has(element.to) ? ` → ${element.to}` : ''
-  const opens = element.opens ? `, opens ${element.opens}` : ''
-  const description = element.description ? `: ${element.description}` : ''
-  return `${element.id} "${element.label}" (${element.role ?? 'element'}${target}${opens})${description}`
-}
-
-function controlsLine(elements: GraphElement[], pagePaths: Set<string>): string[] {
-  if (elements.length === 0) return []
-  const shown = elements.slice(0, MAX_CONTROLS).map(e => controlText(e, pagePaths))
-  const more = elements.length > MAX_CONTROLS ? [`+${elements.length - MAX_CONTROLS} more`] : []
-  return [`      controls: ${[...shown, ...more].join('; ')}`]
-}
-
-function pageLines(page: Page, pagePaths: Set<string>): string[] {
-  const text = [`"${titleOf(page)}"`, page.description].filter(Boolean).join(' ')
-  const keywords = page.keywords?.length ? ` (also: ${page.keywords.join(', ')})` : ''
-  const parent = page.parent ? ` [in: ${page.parent}]` : ''
-  return [`  - ${page.path}: ${text}${keywords}${parent}`, ...controlsLine(page.elements ?? [], pagePaths)]
-}
-
-function where(surface: Surface, opened: Set<string>): string {
-  if (surface.on) {
-    return surface.on.length > MAX_LISTED_PAGES ? ` (on ${surface.on.length} pages)` : ` (on ${surface.on.join(', ')})`
-  }
-  return opened.has(surface.id) ? '' : ' (every page)'
-}
-
-function surfaceLines(surface: Surface, opened: Set<string>, pagePaths: Set<string>): string[] {
-  const description = surface.description ? ` ${surface.description}` : ''
-  return [`  ${surface.id}${where(surface, opened)}:${description}`, ...controlsLine(surface.elements, pagePaths)]
-}
-
-function paramText(name: string, param: Param, required: Set<string>): string {
-  const type = param.enum ? param.enum.map(v => JSON.stringify(v)).join(' | ') : param.type ?? 'string'
-  return `${name}${required.has(name) ? '' : '?'}: ${type}`
-}
-
-function actionLine(action: GraphAction): string {
-  const required = new Set(action.required ?? [])
-  const params = Object.entries(action.params ?? {}).map(([name, param]) => paramText(name, param, required))
-  const signature = params.length ? `(${params.join(', ')})` : ''
-  const keywords = action.keywords?.length ? ` (also: ${action.keywords.join(', ')})` : ''
-  const ui = action.page ? ` [in the UI: ${action.page}]` : ''
-  const confirm = action.confirm ? ' [asks first]' : ''
-  return `  - ${action.name}${signature}: ${action.description}${keywords}${ui}${confirm}`
-}
-
-function appLine(view: View): string {
-  const app = view.graph.app
-  if (!app?.name) return ''
-  return `App: ${app.name}${app.description ? `. ${app.description}` : ''}\n\n`
-}
-
-export function summarizeView(view: View, actions: GraphAction[]): string {
-  const { pages, surfaces } = view.graph
-  const pagePaths = new Set(pages.map(p => p.path))
-  const opened = view.opened
-  const pageText = pages.flatMap(p => pageLines(p, pagePaths)).join('\n') || '  (none)'
-  const surfaceText = surfaces.filter(s => s.elements.length > 0).flatMap(s => surfaceLines(s, opened, pagePaths))
-  const shared = surfaceText.length ? `Shared controls:\n${surfaceText.join('\n')}\n\n` : ''
-  const actionText = actions.map(actionLine).join('\n') || '  (none)'
-  return `${appLine(view)}Pages:\n${pageText}\n\n${shared}Actions:\n${actionText}`
-}
-```
-
-- [ ] **Step 5: Implement `runnableActions` in `src/agent/actions.ts`.**
-
-```ts
-import type { Graph, GraphAction } from '../graph/schema'
-import type { ActionManifest } from './types'
-
-function fileOverrides(file: GraphAction | undefined): Partial<GraphAction> {
-  if (!file) return {}
-  const { description, keywords, confirm, page, element } = file
-  return Object.fromEntries(Object.entries({ description, keywords, confirm, page, element }).filter(([, v]) => v !== undefined))
-}
-
-// A browser action takes its wording, confirm and UI location from the file action of the same name.
-export function runnableActions(graph: Graph, manifest: ActionManifest[] = []): GraphAction[] {
-  return manifest.map(m => {
-    const file = graph.actions.find(a => a.name === m.name)
-    const params = m.params ?? file?.params
-    const required = m.required ?? file?.required
-    return { ...m, ...(params ? { params } : {}), ...(required ? { required } : {}), ...fileOverrides(file) }
-  })
-}
-```
-
-Add `src/agent/actions.test.ts`:
-
-```ts
-import { describe, it, expect } from 'vitest'
-import { runnableActions } from './actions'
-import { parseGraph } from '../graph/load'
-
-describe('runnableActions', () => {
-  const graph = parseGraph({ version: '2', pages: [], actions: [{ name: 'a', description: 'From file', confirm: true, page: '/x', params: { p: {} } }] })
-  it('lists only registered actions, with file wording and UI location', () => {
-    expect(runnableActions(graph, [{ name: 'a', description: 'From code' }, { name: 'b', description: 'B' }])).toEqual([
-      { name: 'a', description: 'From file', confirm: true, page: '/x', params: { p: {} } },
-      { name: 'b', description: 'B' },
-    ])
-  })
-  it('returns nothing without a manifest', () => {
-    expect(runnableActions(graph)).toEqual([])
-  })
-})
-```
-
-- [ ] **Step 6: Verify and commit.** Run `npx vitest run src/agent src/graph`, then the full checks; all PASS.
-
-```bash
-git add -A && git commit -m "feat(agent): per-request view and summary of graph v2"
-```
+### Tasks 1–2: The graph format, view and summary (done)
+
+**What exists now:**
+- **`src/graph/schema.ts`:** `GraphSchema` with `version: '1'`, pages, surfaces and actions. Parsing keeps unknown and `x-*` fields at every level. The exported types `Graph`, `Page`, `GraphElement`, `Surface`, `GraphAction` and `Param` are strict.
+- **`src/graph/load.ts`:** `parseGraph(raw)` and `loadGraph(file)`. A pre-release config (it has `routes`) throws: "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it."
+- **`src/graph/ids.ts`:** `snakeCase`, `words`, `elementId(key)` (falls back to `control`), and `claimId(id, taken)` (adds `_2`, `_3`, ... and records the id in `taken`).
+- **`src/graph/selector.ts`:** `roleSelector(role, name)` and `parseRoleSelector(selector)`. The widget's `locate.ts` uses them too.
+- **`src/graph/paths.ts`:** path patterns. `paramsFromPath(paths, pathname)` takes paths.
+- **`src/graph/lookup.ts`:**
+  - `PageContext` is `{ graph, page, pattern?, opened? }`.
+  - `surfacesOn(context)`: a surface with `on` is present only where an entry equals the page pattern, or where a splat entry matches it. A surface without `on` is present everywhere, unless some element in the full graph opens it; then it is present only where that opener is.
+  - `findElement`, `findControlTo` and `openerOf` take `(context, id | path)`.
+  - `selectorOf`, `isClickable` and `titleOf` are also here.
+- **`src/agent/view.ts`:**
+  - `buildView(graph, { url, allow })` returns `{ graph, patternOf, opened }`, where `opened` is computed on the full graph.
+  - `pageContext(view, page)`.
+- **`src/agent/summary.ts`:** `summarizeView(view, actions)`, pinned by `conformance/graph-summary.txt`.
+- **`src/agent/actions.ts`:** `runnableActions(graph, manifest)`.
+- **`src/agent/types.ts`:** `Turn` and `ActionManifest`. Task 3 adds the rest.
+- **Fixtures:** `conformance/graph.json` (the canonical graph), `view-cases.json`, `manifest.json` and `graph-summary.txt`.
+- **Old code still in place:** `src/proxy/view.ts` is the old view, deleted in Task 6. It imports from `src/graph/paths.ts`. The old config schemas (`SpotterConfigSchema` and friends) are still in `src/types.ts` for the old runtime and analyzer, and are deleted in Task 9.
 
 ---
 
@@ -1414,21 +527,21 @@ import { parseGraph } from '../graph/load'
 describe('steps', () => {
   it('stops the parent chain after 3 parents and the breadcrumb after 2', () => {
     const pages = ['/a', '/a/b', '/a/b/c', '/a/b/c/d', '/a/b/c/d/e'].map((path, i, all) => ({ path, ...(i ? { parent: all[i - 1] } : {}) }))
-    const view = buildView(parseGraph({ version: '2', pages }), {})
+    const view = buildView(parseGraph({ version: '1', pages }), {})
     const target = view.graph.pages[4]
     expect(navigateReply(view, { currentPath: '/x', page: target }).steps.map(s => s.path)).toEqual(['/a/b', '/a/b/c', '/a/b/c/d', '/a/b/c/d/e'])
     expect(breadcrumb(view, target)).toEqual(['C', 'D', 'E'])
   })
 
   it('skips controls with no way to locate them', () => {
-    const view = buildView(parseGraph({ version: '2', pages: [{ path: '/a', elements: [{ id: 'x', label: 'X', to: '/b' }] }, { path: '/b' }] }), {})
+    const view = buildView(parseGraph({ version: '1', pages: [{ path: '/a', elements: [{ id: 'x', label: 'X', to: '/b' }] }, { path: '/b' }] }), {})
     expect(navigateReply(view, { currentPath: '/a', page: view.graph.pages[1] }).steps).toEqual([
       { selector: 'a[href="/b"]', description: 'Go to B', interactionType: 'click', path: '/b' },
     ])
   })
 
   it('ignores an element id that is not on the page', () => {
-    const view = buildView(parseGraph({ version: '2', pages: [{ path: '/a' }] }), {})
+    const view = buildView(parseGraph({ version: '1', pages: [{ path: '/a' }] }), {})
     expect(navigateReply(view, { currentPath: '/x', page: view.graph.pages[0], elementId: 'nope' }).steps).toHaveLength(1)
   })
 })
@@ -1785,7 +898,7 @@ describe('checkArgs', () => {
 
 describe('respond', () => {
   it('turns a failed model call into an error with the cause', () => {
-    const view = buildView(parseGraph({ version: '2', pages: [] }), {})
+    const view = buildView(parseGraph({ version: '1', pages: [] }), {})
     expect(respond({ type: 'failed', error: '400 bad' }, { view, currentPath: '/', query: 'x', actions: [], fileActions: [] }))
       .toEqual({ response: { type: 'error', message: MODEL_FAILED }, error: '400 bad' })
   })
@@ -2016,7 +1129,7 @@ export type SpotterQuery = AgentQuery
 export type SpotterResponse = AgentResponse
 ```
 
-Keep `export * from './graph/v1'` until Task 9.
+The old config schemas stay in `src/types.ts` until Task 9 deletes them with the old analyzer code.
 
 - [ ] **Step 3: Rewrite the endpoint.** `src/proxy/index.ts`:
 
@@ -2105,7 +1218,7 @@ Rewrite `src/proxy/index.test.ts` around the new behavior, mocking `askAgent` vi
 - a `do` with the manifest in `req.body.actions` → `run`, and the event has `actionName`;
 - a `choose` → `offer`, and the event has `offered`;
 - `routeFilter` receives each page (with `path`) and the request, and a rejected page can't be reached;
-- a v1 config object is accepted (upgraded);
+- a pre-release config (with `routes`) returns `{ type: 'error' }` whose message says to re-run `analyze`;
 - `failed` → response `{ type: 'error', message: MODEL_FAILED }` and the event `error` is the cause;
 - a broken config path → `{ type: 'error' }`.
 
@@ -2154,7 +1267,7 @@ function pickedExpectedAction(got: Got, action: string): boolean {
   - `buildReport(events, skippedLines, graph?: Graph)`, where unreached is `graph?.pages.filter(p => p.hidden !== true && !reached.has(p.path)).map(p => p.path)`.
   - Count `run` and `offer` events with the existing per-type counts. Count `run` as reaching its action.
   - Update `data.test.ts` and `report/command.ts`, which load the graph with `loadGraph`.
-- `src/cli/dev/dev.test.ts`: the fake config stays v1 (it is upgraded). Update the fake LLM server to answer `{"type":"go","page":"/billing"}` and assert the new `navigate` response shape (`message`, `steps`, `path`, `breadcrumb`).
+- `src/cli/dev/dev.test.ts`: rewrite the fake config in the current format (`{ version: '1', pages: [{ path: '/billing', description: 'Change your plan' }] }`). Update the fake LLM server to answer `{"type":"go","page":"/billing"}` and assert the new `navigate` response shape (`message`, `steps`, `path`, `breadcrumb`).
 - `src/widget/client.ts` and `src/widget/spotter.ts`: compile against the new `SpotterResponse` with the smallest change. `answer` shows `response.message`. `unhandled` shows `response.message` when there is no `onUnhandled`. `run` and `offer` show `response.type === 'offer' ? response.message : 'Done.'` for now (Task 7 replaces this). Fix `src/widget/client.test.ts` and `src/widget/spotter.test.ts` for the new shape (`navigate` responses now need `message`, `path` and `breadcrumb`).
 
 - [ ] **Step 5: Delete the old pipeline.** Delete the files listed above. Run `grep -rn "proxy/view\|site-map\|navigate-steps\|routeQuery\|buildRoutingPrompt\|answerQuery" src` and expect no hits. Move the `currentPathname` imports in `src/cli/eval/output.ts`, `src/cli/report/data.ts` and `src/cli/eval/scoring.ts` to `../../graph/paths`.
@@ -2162,7 +1275,7 @@ function pickedExpectedAction(got: Got, action: string): boolean {
 - [ ] **Step 6: Verify and commit.** Run `npm run typecheck && npm run lint && npm test && npm run build`; all PASS. Python still passes: its fixtures are untouched.
 
 ```bash
-git add -A && git commit -m "feat: endpoint, dev, eval and report answer through the chat agent on graph v2"
+git add -A && git commit -m "feat: endpoint, dev, eval and report answer through the chat agent"
 ```
 
 ---
@@ -2545,6 +1658,8 @@ function navigationOf(el: JsxElement): { to?: string; reveals?: boolean; href?: 
 { key: toCamelCase(`${text} link`), selector: `a[href="${cssString(nav.href!)}"]`, label: text, role: 'link', to: nav.to }
 ```
 
+  - Build role selectors with `roleSelector` from `src/graph/selector.ts` instead of the inline `role=${role}[name="${cssString(text)}"]`. The format must live in one place.
+
 - [ ] **Step 3: `inspectShell` in `page-inspect.ts`.**
 
 ```ts
@@ -2576,16 +1691,16 @@ git add -A && git commit -m "feat(analyze): link targets, reveal hints and app s
 
 ---
 
-### Task 9: Analyzer output: v2 writer, merge and enrich
+### Task 9: Analyzer output: graph writer, merge and enrich
 
 **Files:**
 - Create: `src/cli/analyze/elements.ts`, test `src/cli/analyze/elements.test.ts`
-- Modify: `src/cli/analyze/enrich.ts`, `src/cli/analyze/enrich.test.ts`, `src/cli/analyze/config-writer.ts`, `src/cli/analyze/config-writer.test.ts`, `src/cli/analyze/analyze.ts`, `src/types.ts` (remove the v1 re-export)
+- Modify: `src/cli/analyze/enrich.ts`, `src/cli/analyze/enrich.test.ts`, `src/cli/analyze/config-writer.ts`, `src/cli/analyze/config-writer.test.ts`, `src/cli/analyze/analyze.ts`, `src/cli/analyze/navigable.ts`, `src/types.ts` (delete the old config schemas)
 
-- [ ] **Step 1: `src/cli/analyze/elements.ts`** (the single place analyzer ids are made, so enrich and the writer agree; ids come from `elementId` in `src/graph/upgrade.ts`, the same rule the v1 upgrade uses):
+- [ ] **Step 1: `src/cli/analyze/elements.ts`** (the single place analyzer elements are made, so enrich and the writer agree; ids come from `elementId` and `claimId` in `src/graph/ids.ts`):
 
 ```ts
-import { elementId, uniqueId } from '../../graph/upgrade'
+import { claimId, elementId } from '../../graph/ids'
 import { placeholderDescription } from './enrich'
 import type { GraphElement, Page } from '../../graph/schema'
 import type { Control } from './analyzers/extract'
@@ -2595,7 +1710,7 @@ const SUMMARY_LABELS = 5
 export function toElements(controls: Control[], descriptions: Record<string, string> = {}): GraphElement[] {
   const taken = new Set<string>()
   return controls.map(c => {
-    const id = uniqueId(elementId(c.key), taken)
+    const id = claimId(elementId(c.key), taken)
     return {
       id,
       label: c.label,
@@ -2620,7 +1735,7 @@ Tests:
 - `to`, `reveals` and descriptions are carried over;
 - `labelSummary` uses at most 5 unique labels and falls back to the placeholder.
 
-- [ ] **Step 2: `enrich.ts` v2.**
+- [ ] **Step 2: `enrich.ts`.**
   - `PageInsight` becomes `{ hidden: boolean; hiddenReason?: string; title?: string; description: string; keywords: string[]; controlDescriptions: Record<string, string> }`.
   - The model schema becomes:
 
@@ -2641,8 +1756,8 @@ const InsightSchema = z.object({
   - `offlineInsight`: `description: labelSummary(route, route.controls.map(c => c.label), titleOf({ path: route.path, title: route.pageTitle }))`, `keywords: []`, `controlDescriptions: {}`, and `hidden` from the rules.
   - Update `enrich.test.ts` for the new shape.
 
-- [ ] **Step 3: `config-writer.ts` v2.** Replace `writeConfig` with `writeGraph(drafts: PageDraft[], options: { outputPath: string; rootDir: string; shell?: ShellScan | null }): Promise<Graph>`, where `PageDraft = InspectedRoute & PageInsight`.
-  - Read the existing file with `parseGraph` (v1 files are upgraded first), or `null`.
+- [ ] **Step 3: `config-writer.ts`.** Replace `writeConfig` with `writeGraph(drafts: PageDraft[], options: { outputPath: string; rootDir: string; shell?: ShellScan | null }): Promise<Graph>`, where `PageDraft = InspectedRoute & PageInsight`.
+  - Read the existing file with `loadGraph`. If it is missing, start fresh. If it doesn't parse (a pre-release config or a hand-broken file), log `! Replacing <file>: <reason>` and start fresh.
   - Each page comes from `mergePage(draft, prior, derivedParent)`:
 
 ```ts
@@ -2652,8 +1767,7 @@ function isGenerated(page: Page): boolean {
 }
 
 function mergePage(draft: PageDraft, prior: Page | undefined, derivedParent: string | undefined, rootDir: string): Page {
-  const legacyHidden = prior?.hidden === true && prior.hiddenReason === LEGACY_DYNAMIC_NOTE
-  const reviewed = !!prior && !legacyHidden && !isGenerated(prior)
+  const reviewed = !!prior && !isGenerated(prior)
   const keepHidden = prior?.hidden === false || (reviewed && prior?.hidden === true)
   const hidden = keepHidden ? prior!.hidden : draft.hidden ? true : undefined
   const hiddenReason = hidden === true ? (keepHidden ? prior!.hiddenReason : draft.hiddenReason) : undefined
@@ -2678,11 +1792,12 @@ function mergePage(draft: PageDraft, prior: Page | undefined, derivedParent: str
   (`clean` drops `undefined` values, so the file stays tidy.) The 4-parameter `mergePage` breaks the 3-parameter rule; pass `{ prior, derivedParent, rootDir }` as one options object.
   - `derivedParent` comes from `deriveReachableFrom(paths).get(path)?.[0]`.
   - **Surfaces.** With `shell`, write `app_shell` as `{ id: 'app_shell', description: prior app_shell description ?? 'Shared navigation and menus', on: shell.pages (left out when it covers every page), elements: toElements(shell.controls, prior app_shell element descriptions) }`. Keep every prior surface whose id isn't `app_shell`.
-  - Keep `actions` and `app` from the prior file. `version: '2'`.
+  - Keep `actions` and `app` from the prior file. `version: '1'`.
+  - Delete `LEGACY_DYNAMIC_NOTE` and its un-hide rule from `navigable.ts` and its tests. There are no old files to repair.
   - **Keep unknown fields.** `mergePage` starts from the prior page's fields (minus `elements`) and lays the known fields on top. Prior elements' unknown fields carry over by id. `writeGraph` spreads the prior graph before `version`, `pages`, `surfaces` and `actions`, so top-level `x-*` fields survive. Add a test: `x-*` fields on the graph, a page and an element survive a re-run.
   - Update `config-writer.test.ts` to cover:
-    - writing v2 from drafts;
-    - a v1 existing file merges (reviewed descriptions kept);
+    - writing a graph from drafts;
+    - an existing file that doesn't parse is replaced, with the warning;
     - the label-summary description of the prior file is treated as generated and refreshed;
     - `hidden: false` is kept;
     - reviewed element descriptions survive;
@@ -2699,7 +1814,7 @@ function mergePage(draft: PageDraft, prior: Page | undefined, derivedParent: str
   - Placeholder detection uses `isGenerated`.
   - `--dry-run --json` also prints `shell: { pages, controls }`.
 
-- [ ] **Step 5: Remove v1 from the public types.** Delete `export * from './graph/v1'` from `src/types.ts`. `src/graph/upgrade.ts` and `src/graph/load.ts` import `./v1` directly. Fix any remaining importers: `grep -rn "SpotterConfig\|PageAction\|from '../../types'" src`. `src/types.test.ts` tests the v1 schema, so point its import at `./graph/v1`, or move it to `src/graph/v1.test.ts`.
+- [ ] **Step 5: Delete the old config format.** Remove `PageActionSchema`, `RouteSchema`, `ActionSchema`, `MCPServerSchema`, `SpotterConfigSchema` and their types from `src/types.ts`. Delete `src/types.test.ts`, which only tests them. `grep -rn "SpotterConfig\|PageAction\|RouteSchema\|\bRoute\b" src` must find nothing, and neither may a copy of `snakeCase` in `enrich.ts` (import `src/graph/ids.ts`).
 
 - [ ] **Step 6: Verify and commit.** Run `npm run typecheck && npm run lint && npm test && npm run build`; all PASS. Run the CLI on the fixture app to inspect the output:
 
@@ -2708,15 +1823,15 @@ node dist/cli/cli.js analyze --no-llm --dry-run --json 2>/dev/null | head -40   
 ```
 
 ```bash
-git add -A && git commit -m "feat(analyze): write graph v2 with elements, links and the app shell surface"
+git add -A && git commit -m "feat(analyze): write the graph with elements, links and the app shell surface"
 ```
 
 ---
 
-### Task 10: Python graph v2: models, upgrade, view, summary
+### Task 10: Python graph format, view and summary
 
 **Files:**
-- Create: `packages/python/spotter_sdk/graph.py`, `paths.py`, `lookup.py`, `graph_view.py`, `summary.py`
+- Create: `packages/python/spotter_sdk/graph.py`, `ids.py`, `selector.py`, `paths.py`, `lookup.py`, `graph_view.py`, `summary.py`
 - Create tests: `packages/python/tests/test_graph.py`, `test_lookup.py`, `test_graph_view.py`, `test_summary.py`
 - Leave the existing modules (`types.py`, `view.py`, `site_map.py`, `navigate_steps.py`, `proxy.py`) untouched in this task.
 
@@ -2726,20 +1841,18 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
 - Use `re.fullmatch` where the TypeScript regex is anchored with `^...$`. Python's `$` also matches before a trailing newline.
 - Write replacement groups as `r'\1_\2'`.
 - Capitalize with `s[:1].upper() + s[1:]`, never `str.capitalize()`, which lowercases the rest.
-- Upgrade must leave `elements` unset (`None`) when there are none, not `[]`. The fixture checks this.
 - Models use `extra='allow'`, so unknown and `x-*` fields survive a load and dump, matching the TypeScript passthrough schemas.
 - `opened_surfaces(graph)` is worked out on the full graph and carried on the view, as in `src/graph/lookup.ts` and `src/agent/view.ts`.
 - `on` entries match by equality, or by `match_pattern` only when the entry contains `*`. When `on` is set, openers don't add the surface.
-- Raise a `ValueError("Unsupported graph version <v>")` for unknown versions.
-- JavaScript lists number-like object keys first (`{save, "2"}` iterates `'2'` first), while Python dicts keep file order. Iterate v1 `selectors` in JavaScript's order (integer-like keys ascending first, then the rest in insertion order), so element order and `_2` suffixes match.
+- `parse_graph` raises `ValueError` with the same pre-release message as TypeScript when the input has `routes`.
 
 - [ ] **Step 1: `paths.py`.** Move the pattern helpers from `view.py` into `paths.py`: `_segments`, `_parse`, `is_dynamic`, `current_pathname`, `match_pattern`, `_specificity`, `fill_pattern` and helpers. Add `params_from_path(paths: list[str], pathname: str)` (takes paths). Make `view.py` import them from `paths.py`, keeping its old `params_from_path(routes, pathname)` as a wrapper so existing tests pass.
 
 - [ ] **Step 2: `graph.py`.**
   - Models `Param`, `GraphElement`, `Page`, `Surface`, `GraphAction`, `App`, `Graph` (`version: Literal["2"]`, `surfaces` and `actions` default `[]`).
-  - Private v1 models copied from `types.py`.
-  - `upgrade_v1(config) -> Graph`, `parse_graph(raw: dict) -> Graph`, `load_graph(path) -> Graph`.
-  - `snake_case`, `words` and `unique_id`, matching the TypeScript exactly.
+  - `parse_graph(raw: dict) -> Graph` and `load_graph(path) -> Graph`.
+  - `ids.py`: `snake_case`, `words`, `element_id`, `claim_id`, matching `src/graph/ids.ts` exactly.
+  - `selector.py`: `role_selector`, `parse_role_selector`, matching `src/graph/selector.ts`.
 
 - [ ] **Step 3: `lookup.py`.** `title_of`, `selector_of`, `is_clickable`, `surfaces_on(graph, page, pattern=None)`, `find_element`, `find_control_to`, `opener_of`, with a `Located` dataclass (`element`, `surface`).
 
@@ -2751,13 +1864,22 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
 
 ```python
 # tests/test_graph.py
-from spotter_sdk.graph import parse_graph, snake_case, words
+from spotter_sdk.graph import parse_graph
+from spotter_sdk.ids import snake_case, words
 from tests.helpers import read_conformance_json
 
 
-def test_upgrade_matches_conformance():
-    upgraded = parse_graph(read_conformance_json("config.json")).model_dump(by_alias=True, exclude_none=True)
-    assert upgraded == read_conformance_json("config-upgraded.json")
+def test_parses_the_conformance_graph_and_keeps_unknown_fields():
+    raw = read_conformance_json("graph.json")
+    assert parse_graph(raw).model_dump(by_alias=True, exclude_none=True) == raw
+    extended = parse_graph({"version": "1", "x-team": "a", "pages": [{"path": "/", "x-owner": "b"}]})
+    assert extended.model_dump(by_alias=True)["x-team"] == "a"
+
+
+def test_rejects_a_pre_release_config():
+    import pytest
+    with pytest.raises(ValueError, match="Re-run `spotter-sdk analyze`"):
+        parse_graph({"version": "1", "routes": [], "actions": []})
 
 
 def test_naming_helpers():
@@ -2807,7 +1929,7 @@ Add `tests/test_lookup.py` mirroring `src/graph/lookup.test.ts` (titles, selecto
 - [ ] **Step 6: Verify and commit.** Run `cd packages/python && .venv/bin/python -m pytest -q` and the TypeScript checks; all PASS.
 
 ```bash
-git add -A && git commit -m "feat(python): graph v2 models, v1 upgrade, view and summary"
+git add -A && git commit -m "feat(python): graph format, view and summary"
 ```
 
 ---
@@ -2819,8 +1941,8 @@ git add -A && git commit -m "feat(python): graph v2 models, v1 upgrade, view and
 - Create tests: `tests/test_prompt.py`, `tests/test_decide.py`, `tests/test_steps.py`, `tests/test_respond.py`
 - Modify: `spotter_sdk/llm_client.py` (keep `LLMConfig`, `DEFAULT_MODEL`, `create_llm_client`, `_json_request`, `_parse_model_json`; replace `route_query` with `ask_agent(client, model, system, history, message)`, written with keyword-only args after `client`), `spotter_sdk/types.py` (only `SpotterQuery`, which gains `history: list[Turn] = []` and `actions: list[ActionManifest] = []`), `spotter_sdk/proxy.py`, `spotter_sdk/analytics.py` (event fields `element`, `offered`; new response types), `spotter_sdk/__init__.py`, `spotter_sdk/fastapi_router.py` (unchanged unless types moved), `tests/test_proxy.py`, `tests/test_llm_client.py`, `tests/test_fastapi_router.py`, `tests/test_public_api.py`, `packages/python/README.md`
 - Rename: `graph_view.py` → `view.py` (replacing the old one) and update imports
-- Delete: `site_map.py`, `navigate_steps.py`, `tests/test_site_map.py`, `tests/test_navigate_steps.py`, the old `tests/test_view.py` (replaced by `test_graph_view.py`, renamed to `test_view.py`), and `tests/test_types.py`'s v1 config cases
-- Delete fixtures: `conformance/summary.txt`, `conformance/routing-prompt.txt`, `conformance/navigate-cases.json`, `conformance/context-cases.json`. TypeScript stopped using them in Task 6. `conformance/config.json` stays (the v1 upgrade input).
+- Delete: `site_map.py`, `navigate_steps.py`, `tests/test_site_map.py`, `tests/test_navigate_steps.py`, the old `tests/test_view.py` (replaced by `test_graph_view.py`, renamed to `test_view.py`), and `tests/test_types.py`'s old config cases
+- Delete fixtures: `conformance/config.json`, `conformance/summary.txt`, `conformance/routing-prompt.txt`, `conformance/navigate-cases.json`, `conformance/context-cases.json`. TypeScript stopped using them in Task 6. Delete the old config models from `types.py`.
 
 Port from `src/agent/{prompt,decide,model,steps,respond,answer}.ts` and `src/proxy/index.ts`.
 
@@ -2889,7 +2011,7 @@ def test_respond_cases(case):
 Add the args-coercion and failed-model cases from `src/agent/respond.test.ts` to `test_respond.py`.
 
 - [ ] **Step 3: Endpoint.** `proxy.py`:
-  - `create_spotter_proxy(*, config, llm, on_analytics=None, route_filter=None)`. `config` may be a path, a dict (v1 or v2) or a `Graph`. `route_filter(page, request)` receives a `Page`.
+  - `create_spotter_proxy(*, config, llm, on_analytics=None, route_filter=None)`. `config` may be a path, a dict or a `Graph`. `route_filter(page, request)` receives a `Page`.
   - The handler parses `history` (last 6 valid turns, text truncated to 2000) and `actions` (valid manifest items only) from the body.
   - It builds the view, gets the runnable actions, writes the summary, calls `ask_agent`, then `respond`.
   - It emits the event with `responseType`, `ts`, `latencyMs`, `routePath`, `actionName`, `element`, `offered` and `error` (absent keys left out).
@@ -2901,21 +2023,21 @@ Rewrite `tests/test_proxy.py` with a fake client returning fixed JSON:
 - a `do` with the manifest in the body → run, with the event's `actionName`;
 - `choose` → offer, with the event's `offered`;
 - `route_filter` receives `Page` objects;
-- a v1 dict config is accepted;
+- a pre-release dict config returns the error response, with the re-run message logged;
 - a model error → `{"type": "error", "message": MODEL_FAILED}` and the event `error` set;
 - `history` is passed to the model as prior messages.
 
-Update `__init__.py` exports: `create_spotter_proxy`, `RouteFilter`, `load_graph`, `parse_graph`, `Graph`, `Page`, `SpotterQuery`, `SpotterEvent`, `AnalyticsHandler`, `LLMConfig`, `ndjson_logger`. Keep `load_config` as an alias of `load_graph` for one release, and say so in the README. Update `tests/test_public_api.py`.
+Update `__init__.py` exports: `create_spotter_proxy`, `RouteFilter`, `load_graph`, `parse_graph`, `Graph`, `Page`, `SpotterQuery`, `SpotterEvent`, `AnalyticsHandler`, `LLMConfig`, `ndjson_logger`. Remove `load_config` and `SpotterConfig`. Update `tests/test_public_api.py`.
 
 - [ ] **Step 4: README.** In `packages/python/README.md`:
-  - replace v1 config examples with v2 (a page with elements);
+  - replace the old config examples with the current format (a page with elements);
   - document `route_filter(page, request)`;
   - document the response types (`navigate`, `run`, `offer`, `answer`, `unhandled`, `error`) and the `history`/`actions` request fields.
 
 - [ ] **Step 5: Verify and commit.** Run `cd packages/python && .venv/bin/python -m pytest -q`, plus `npm test` (the fixture deletions must not break TypeScript); all PASS.
 
 ```bash
-git add -A && git commit -m "feat(python): chat agent endpoint on graph v2, shared conformance"
+git add -A && git commit -m "feat(python): chat agent endpoint, shared conformance"
 ```
 
 ---
@@ -2923,15 +2045,15 @@ git add -A && git commit -m "feat(python): chat agent endpoint on graph v2, shar
 ### Task 12: Docs
 
 **Files:**
-- Modify: `docs/graph-format.md` (rewrite as v2), `README.md`, `plugins/spotter/skills/spotter-analyze/SKILL.md`, `docs/mvp-roadmap.md`
+- Modify: `docs/graph-format.md` (rewrite), `README.md`, `plugins/spotter/skills/spotter-analyze/SKILL.md`, `docs/mvp-roadmap.md`
 
-- [ ] **Step 1: `docs/graph-format.md`.** Rewrite it as "Spotter Application Graph Format (v2)", taking these sections from the spec: The graph file, Page, Element (with "Which elements Spotter clicks"), Surface, Action, Migration from v1, What the model sees, Responses, Navigation steps.
-  - Keep these v1.3 sections, updated for pages: the per-request view (params filling, route filter), Event log (new fields `element`, `offered`; new `responseType` values), Question file (`action` matches an action or element), Conformance (the new fixture list: `graph.json`, `config.json` + `config-upgraded.json`, `view-cases.json`, `manifest.json`, `graph-summary.txt`, `agent-prompt.txt`, `steps-cases.json`, `respond-cases.json`), and Compatibility (v1 files load through the upgrade).
+- [ ] **Step 1: `docs/graph-format.md`.** Rewrite it as "Spotter Application Graph Format" (format version 1), taking these sections from the spec: The graph file, Page, Element (with "Which elements Spotter clicks"), Surface, Action, What the model sees, Responses, Navigation steps. Nothing about older formats: there are none.
+  - Keep these sections from the current doc, rewritten for pages: the per-request view (params filling, route filter), Event log (new fields `element`, `offered`; new `responseType` values), Question file (`action` matches an action or element), and Conformance (the fixture list: `graph.json`, `view-cases.json`, `manifest.json`, `graph-summary.txt`, `agent-prompt.txt`, `steps-cases.json`, `respond-cases.json`). Drop the Compatibility section and any version history ("v1.1", "v1.3"). This is the first published format.
   - Describe the conversation protocol: request `history` and `actions`, local resolution of offers.
 
 - [ ] **Step 2: `README.md`.**
   - Update the intro's agent description to go/do/choose.
-  - Show a v2 page in the config example.
+  - Show a page with elements in the config example.
   - Add a "Let it act: `Spotter.action`" section with the `change_theme` example and the manifest/trust notes.
   - Describe the chat (numbered choices; "1"/"yes"/"no" handled in the browser).
   - Note `routeFilter(page, req)`.
@@ -2939,14 +2061,14 @@ git add -A && git commit -m "feat(python): chat agent endpoint on graph v2, shar
   - Update the troubleshooting rows that mention `navigable` or `selectors`.
   - Update the `dev` section to say each question shows its outcome (navigate/run/offer).
 
-- [ ] **Step 3: `plugins/spotter/skills/spotter-analyze/SKILL.md`.** The skill writes the config itself, so update its output format to v2 (pages, elements with labels, `app_shell` surface, `hidden`, `keywords`, element descriptions in place of page actions). Keep its workflow.
+- [ ] **Step 3: `plugins/spotter/skills/spotter-analyze/SKILL.md`.** The skill writes the config itself, so update its output format to the graph format (pages, elements with labels, `app_shell` surface, `hidden`, `keywords`, element descriptions in place of page actions). Keep its workflow.
 
-- [ ] **Step 4: `docs/mvp-roadmap.md`.** Add under Done: graph v2, the chat agent (go/do/choose/say), `Spotter.action`, app shell surfaces, link edges. Under Next: operations from requests (HTML forms, traced API calls, OpenAPI), server actions. Move "JSON Schema" and "adapters" to the open-format item.
+- [ ] **Step 4: `docs/mvp-roadmap.md`.** Add under Done: the graph format, the chat agent (go/do/choose/say), `Spotter.action`, app shell surfaces, link edges. Under Next: operations from requests (HTML forms, traced API calls, OpenAPI), server actions. Move "JSON Schema" and "adapters" to the open-format item.
 
 - [ ] **Step 5: Verify and commit.** Check every code sample in the docs against the actual exports: `grep -n "Spotter.action\|routeFilter\|createSpotterProxy" README.md docs/graph-format.md`. Run the full checks once more.
 
 ```bash
-git add -A && git commit -m "docs: graph format v2, chat agent and Spotter.action"
+git add -A && git commit -m "docs: graph format, chat agent and Spotter.action"
 ```
 
 ---
@@ -2975,4 +2097,4 @@ git add -A && git commit -m "docs: graph format v2, chat agent and Spotter.actio
   - `PageContext`, `Located`, `surfacesOn`/`findElement`/`findControlTo`/`openerOf`/`selectorOf`/`isClickable`/`titleOf`;
   - `View`, `buildView`, `pageContext`, `summarizeView`, `runnableActions`, `buildAgentPrompt`, `parseDecision`, `NOT_FOUND`, `askAgent`, `MAX_TURNS`;
   - `navigateReply`, `breadcrumb`, `StepTarget`, `respond`, `checkArgs`, `RespondContext`, `Responded`, `OFF_TOPIC`, `MODEL_FAILED`;
-  - `answerMessage`, `parseHistory`, `parseManifest`, `matchReply`, `createConversation`, `createActionRegistry`, `BrowserAction`, `toElements`, `labelSummary`, `inspectShell`, `ShellScan`, `writeGraph`, `uniqueId`.
+  - `answerMessage`, `parseHistory`, `parseManifest`, `matchReply`, `createConversation`, `createActionRegistry`, `BrowserAction`, `toElements`, `labelSummary`, `inspectShell`, `ShellScan`, `writeGraph`, `claimId`.

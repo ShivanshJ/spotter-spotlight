@@ -1,4 +1,5 @@
 import { matchPattern } from './paths'
+import { roleSelector } from './selector'
 import type { Graph, GraphElement, Page, Surface } from './schema'
 
 export type PageContext = { graph: Graph; page: Page; pattern?: string; opened?: Set<string> }
@@ -17,7 +18,7 @@ export function titleOf(page: Pick<Page, 'path' | 'title'>): string {
 export function selectorOf(element: GraphElement): string | undefined {
   if (element.selector) return element.selector
   if (!element.role) return undefined
-  return `role=${element.role}[name="${element.label.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`
+  return roleSelector(element.role, element.label)
 }
 
 export function isClickable(element: GraphElement): boolean {

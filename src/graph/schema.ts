@@ -57,7 +57,7 @@ export const SurfaceSchema = z.object({ ...surfaceFields, elements: z.array(Elem
 export const GraphActionSchema = z.object({ ...actionFields, params: z.record(ParamSchema).optional() }).passthrough()
 export const GraphSchema = z
   .object({
-    version: z.literal('2'),
+    version: z.literal('1'),
     app: z.object(appFields).passthrough().optional(),
     pages: z.array(PageSchema),
     surfaces: z.array(SurfaceSchema).default([]),
@@ -71,7 +71,7 @@ export type Page = z.infer<z.ZodObject<typeof pageFields>> & { elements?: GraphE
 export type Surface = z.infer<z.ZodObject<typeof surfaceFields>> & { elements: GraphElement[] }
 export type GraphAction = z.infer<z.ZodObject<typeof actionFields>> & { params?: Record<string, Param> }
 export type Graph = {
-  version: '2'
+  version: '1'
   app?: z.infer<z.ZodObject<typeof appFields>>
   pages: Page[]
   surfaces: Surface[]

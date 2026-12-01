@@ -1,5 +1,5 @@
 import path from 'path'
-import { currentPathname } from '../../proxy/view'
+import { currentPathname } from '../../graph/paths'
 import { percent } from '../util'
 import { csvField, PREFILLED } from './questions'
 import type { EvalRow, EvalSummary, Got, Score } from './scoring'

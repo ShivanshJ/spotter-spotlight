@@ -3,7 +3,7 @@ import { runnableActions } from './actions'
 import { parseGraph } from '../graph/load'
 
 describe('runnableActions', () => {
-  const graph = parseGraph({ version: '2', pages: [], actions: [{ name: 'a', description: 'From file', confirm: true, page: '/x', params: { p: {} } }] })
+  const graph = parseGraph({ version: '1', pages: [], actions: [{ name: 'a', description: 'From file', confirm: true, page: '/x', params: { p: {} } }] })
   it('lists only registered actions, with file wording and UI location', () => {
     expect(runnableActions(graph, [{ name: 'a', description: 'From code' }, { name: 'b', description: 'B' }])).toEqual([
       { name: 'a', description: 'From file', confirm: true, page: '/x', params: { p: {} } },

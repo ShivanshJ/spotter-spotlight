@@ -1,5 +1,5 @@
 import fs from 'fs'
-import { currentPathname } from '../../proxy/view'
+import { currentPathname } from '../../graph/paths'
 import { listWithMore } from '../util'
 import type { SpotterEvent } from '../../proxy/analytics'
 import type { SpotterConfig } from '../../types'

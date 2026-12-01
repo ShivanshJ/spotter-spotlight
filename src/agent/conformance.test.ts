@@ -1,16 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { parseGraph } from '../graph/load'
 import { readConformanceJson, loadConformanceGraph, readConformanceText } from '../test-helpers/conformance'
 import { buildView } from './view'
 import { summarizeView } from './summary'
 import { runnableActions } from './actions'
 import type { ActionManifest } from './types'
-
-describe('upgrade conformance', () => {
-  it('upgrades config.json to config-upgraded.json', () => {
-    expect(parseGraph(readConformanceJson('config.json'))).toEqual(readConformanceJson('config-upgraded.json'))
-  })
-})
 
 type ViewCase = { name: string; url: string; deny?: string[]; expectedPaths: string[]; expectedPatterns?: Record<string, string>; expectedParents?: Record<string, string> }
 
