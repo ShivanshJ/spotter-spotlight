@@ -1,5 +1,5 @@
 // Question → response. The endpoint, `dev` and `eval` all use this, so eval measures production.
-import type OpenAI from 'openai'
+import type { ChatClient } from '../llm/client'
 import { routeQuery } from './llm-client'
 import { findActionByIntent, findRouteByPath, summarizeConfig } from './site-map'
 import { buildNavigateSteps } from './navigate-steps'
@@ -21,7 +21,7 @@ export type Answer = {
 }
 
 export async function answerQuery(
-  client: Pick<OpenAI, 'chat'>,
+  client: ChatClient,
   config: SpotterConfig,
   query: string,
   context: AnswerContext = {},

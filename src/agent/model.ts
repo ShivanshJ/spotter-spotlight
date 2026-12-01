@@ -3,17 +3,16 @@ import { errorMessage } from '../errors'
 import { parseDecision, type Decision } from './decide'
 import type { Turn } from './types'
 
-export const MAX_TURNS = 6
-
+export type ModelFailure = { type: 'failed'; error: string }
 export type AgentRequest = { model: string; system: string; history: Turn[]; message: string }
 
-export async function askAgent(client: ChatClient, request: AgentRequest): Promise<Decision> {
+export async function askAgent(client: ChatClient, request: AgentRequest): Promise<Decision | ModelFailure> {
   try {
     const raw = await completeJson(client, {
       model: request.model,
       messages: [
         { role: 'system', content: request.system },
-        ...request.history.slice(-MAX_TURNS).map(t => ({ role: t.role, content: t.text })),
+        ...request.history.map(turn => ({ role: turn.role, content: turn.text })),
         { role: 'user', content: request.message },
       ],
     })

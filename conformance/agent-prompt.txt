@@ -5,7 +5,7 @@ Respond with a JSON object, exactly one of:
 - {"type":"go","page":"<page path>"} to take the user to a page
 - {"type":"go","page":"<page path>","element":"<control id>"} to take the user to a page and point at a control there: a tab, a button that opens a dialog, a field
 - {"type":"do","action":"<action name>","args":{...}} to run an action from the Actions list
-- {"type":"choose","message":"<short question>","choices":[...]} when the message could mean different things. choices holds 2 to 4 go or do objects, each with a "label" the user will see, like {"type":"do","action":"change_theme","args":{"theme":"dark"},"label":"Change to dark mode"}
+- {"type":"choose","message":"<short question>","choices":[...]} when the message could mean different things. choices holds up to 4 go or do objects, each with a "label" the user will see, like {"type":"do","action":"change_theme","args":{"theme":"dark"},"label":"Change to dark mode"}
 - {"type":"say","message":"<one or two sentences>"} when the app has nothing that matches, or you need one more detail to run an action. Name the closest thing the app does have
 - {"type":"off_topic"} when the message is not about using this app
 

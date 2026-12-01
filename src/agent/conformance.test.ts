@@ -4,6 +4,7 @@ import { readConformanceJson, loadConformanceGraph, readConformanceText } from '
 import { buildView } from './view'
 import { summarizeView } from './summary'
 import { runnableActions } from './actions'
+import { parseDecision } from './decide'
 import { buildAgentPrompt } from './prompt'
 import type { ActionManifest } from './types'
 
@@ -55,4 +56,12 @@ describe('prompt conformance', () => {
   it('matches agent-prompt.txt', () => {
     expect(buildAgentPrompt(readConformanceText('graph-summary.txt'))).toBe(readConformanceText('agent-prompt.txt'))
   })
+})
+
+describe('decision conformance', () => {
+  for (const c of readConformanceJson<{ name: string; raw: unknown; expected: unknown }[]>('decide-cases.json')) {
+    it(c.name, () => {
+      expect(parseDecision(c.raw)).toEqual(c.expected)
+    })
+  }
 })

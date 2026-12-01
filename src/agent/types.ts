@@ -1,6 +1,8 @@
 import type { GraphAction } from '../graph/schema'
 import type { NavigateStep } from '../types'
 
+export const MAX_TURNS = 6
+
 export type Turn = { role: 'user' | 'assistant'; text: string }
 export type ActionManifest = Pick<GraphAction, 'name' | 'description' | 'params' | 'required' | 'confirm'>
 export type NavigateReply = { type: 'navigate'; message: string; steps: NavigateStep[]; path: string; breadcrumb: string[] }

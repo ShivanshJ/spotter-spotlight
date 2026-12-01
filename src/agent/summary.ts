@@ -1,14 +1,10 @@
 import { surfacesOn, titleOf } from '../graph/lookup'
 import type { GraphAction, GraphElement, Page, Param, Surface } from '../graph/schema'
+import { inline } from './text'
 import { pageContext, pathOfPattern, type View } from './view'
 
 const MAX_CONTROLS = 20
 const MAX_LISTED_PAGES = 5
-
-// Collapses whitespace so free text can't break the line layout. The explicit class (not \s) is part of the shared contract.
-function inline(text: string): string {
-  return text.replace(/[ \t\r\n]+/g, ' ').trim()
-}
 
 function quoted(text: string): string {
   return JSON.stringify(inline(text))

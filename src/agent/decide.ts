@@ -1,68 +1,75 @@
+import { trimText } from './text'
+
 export const NOT_FOUND = "I couldn't find that in this app."
 
-const MAX_CHOICES = 4
 const MAX_LABEL = 60
 
 export type GoDecision = { type: 'go'; page: string; element?: string; label?: string }
 export type DoDecision = { type: 'do'; action: string; args: Record<string, unknown>; label?: string }
+export type Choice = GoDecision | DoDecision
 export type Decision =
-  | GoDecision
-  | DoDecision
-  | { type: 'choose'; message: string; choices: (GoDecision | DoDecision)[] }
+  | Choice
+  | { type: 'choose'; message: string; choices: Choice[] }
   | { type: 'say'; message: string }
   | { type: 'off_topic' }
-  | { type: 'failed'; error: string }
 
 type Raw = Record<string, unknown>
 
 function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+  if (typeof value !== 'string') return undefined
+  return trimText(value) || undefined
 }
 
 function labelOf(raw: Raw): { label?: string } {
   const label = text(raw.label)
-  return label ? { label: label.slice(0, MAX_LABEL) } : {}
+  return label ? { label: Array.from(label).slice(0, MAX_LABEL).join('') } : {}
 }
 
-function goOf(raw: Raw): GoDecision | null {
+function goOf(raw: Raw): GoDecision | undefined {
   const page = text(raw.page)
-  if (!page) return null
+  if (!page) return undefined
   const element = text(raw.element)
   return { type: 'go', page, ...(element ? { element } : {}), ...labelOf(raw) }
 }
 
-function doOf(raw: Raw): DoDecision | null {
+function doOf(raw: Raw): DoDecision | undefined {
   const action = text(raw.action)
-  if (!action) return null
+  if (!action) return undefined
   const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args) ? (raw.args as Record<string, unknown>) : {}
   return { type: 'do', action, args, ...labelOf(raw) }
 }
 
-function choiceOf(raw: unknown): GoDecision | DoDecision | null {
-  if (!raw || typeof raw !== 'object') return null
+function sayOf(raw: Raw): Decision | undefined {
+  const message = text(raw.message)
+  return message ? { type: 'say', message } : undefined
+}
+
+function choiceOf(raw: unknown): Choice | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
   const r = raw as Raw
   if (r.type === 'go') return goOf(r)
-  return r.type === 'do' ? doOf(r) : null
+  return r.type === 'do' ? doOf(r) : undefined
 }
 
 function chooseOf(raw: Raw): Decision {
   const choices = (Array.isArray(raw.choices) ? raw.choices : [])
     .map(choiceOf)
-    .filter((c): c is GoDecision | DoDecision => c !== null)
-    .slice(0, MAX_CHOICES)
+    .filter((choice): choice is Choice => choice !== undefined)
   return { type: 'choose', message: text(raw.message) ?? 'Which one?', choices }
 }
 
-export function parseDecision(raw: unknown): Decision {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Raw
-  const notFound: Decision = { type: 'say', message: NOT_FOUND }
-  const message = text(r.message)
-  switch (r.type) {
-    case 'go': return goOf(r) ?? notFound
-    case 'do': return doOf(r) ?? notFound
-    case 'choose': return chooseOf(r)
-    case 'say': return message ? { type: 'say', message } : notFound
+function decisionOf(raw: Raw): Decision | undefined {
+  switch (raw.type) {
+    case 'go': return goOf(raw)
+    case 'do': return doOf(raw)
+    case 'choose': return chooseOf(raw)
+    case 'say': return sayOf(raw)
     case 'off_topic': return { type: 'off_topic' }
-    default: return notFound
+    default: return undefined
   }
+}
+
+export function parseDecision(raw: unknown): Decision {
+  const record = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Raw) : {}
+  return decisionOf(record) ?? { type: 'say', message: NOT_FOUND }
 }

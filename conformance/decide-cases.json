@@ -1,0 +1,486 @@
+[
+  {
+    "name": "go",
+    "raw": {
+      "type": "go",
+      "page": "/a"
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a"
+    }
+  },
+  {
+    "name": "go trims the page",
+    "raw": {
+      "type": "go",
+      "page": "  /a\n"
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a"
+    }
+  },
+  {
+    "name": "go with element and label",
+    "raw": {
+      "type": "go",
+      "page": "/a",
+      "element": "tab",
+      "label": " Open A "
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a",
+      "element": "tab",
+      "label": "Open A"
+    }
+  },
+  {
+    "name": "whitespace-only element and label are dropped",
+    "raw": {
+      "type": "go",
+      "page": "/a",
+      "element": " \t",
+      "label": "\n "
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a"
+    }
+  },
+  {
+    "name": "label is cut at 60 characters",
+    "raw": {
+      "type": "go",
+      "page": "/a",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  },
+  {
+    "name": "label cut keeps a whole emoji",
+    "raw": {
+      "type": "go",
+      "page": "/a",
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀 more text"
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a",
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀"
+    }
+  },
+  {
+    "name": "label is trimmed before it is cut",
+    "raw": {
+      "type": "go",
+      "page": "/a",
+      "label": "  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a",
+      "label": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    }
+  },
+  {
+    "name": "go with a non-string page is not found",
+    "raw": {
+      "type": "go",
+      "page": 7
+    },
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  },
+  {
+    "name": "go without a page is not found",
+    "raw": {
+      "type": "go"
+    },
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  },
+  {
+    "name": "do with args",
+    "raw": {
+      "type": "do",
+      "action": "x",
+      "args": {
+        "theme": "dark"
+      }
+    },
+    "expected": {
+      "type": "do",
+      "action": "x",
+      "args": {
+        "theme": "dark"
+      }
+    }
+  },
+  {
+    "name": "do without args gets {}",
+    "raw": {
+      "type": "do",
+      "action": "x"
+    },
+    "expected": {
+      "type": "do",
+      "action": "x",
+      "args": {}
+    }
+  },
+  {
+    "name": "do with array args gets {}",
+    "raw": {
+      "type": "do",
+      "action": "x",
+      "args": [
+        1
+      ]
+    },
+    "expected": {
+      "type": "do",
+      "action": "x",
+      "args": {}
+    }
+  },
+  {
+    "name": "do with null args gets {}",
+    "raw": {
+      "type": "do",
+      "action": "x",
+      "args": null
+    },
+    "expected": {
+      "type": "do",
+      "action": "x",
+      "args": {}
+    }
+  },
+  {
+    "name": "do without an action is not found",
+    "raw": {
+      "type": "do",
+      "args": {}
+    },
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  },
+  {
+    "name": "choose keeps valid choices in order and drops invalid ones",
+    "raw": {
+      "type": "choose",
+      "message": "Which?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/a"
+        },
+        {
+          "type": "go"
+        },
+        {
+          "type": "nope"
+        },
+        "x",
+        null,
+        {
+          "type": "do",
+          "action": "y",
+          "args": {
+            "k": 1
+          }
+        }
+      ]
+    },
+    "expected": {
+      "type": "choose",
+      "message": "Which?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/a"
+        },
+        {
+          "type": "do",
+          "action": "y",
+          "args": {
+            "k": 1
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "choose keeps more than 4 choices",
+    "raw": {
+      "type": "choose",
+      "message": "Which?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/0"
+        },
+        {
+          "type": "go",
+          "page": "/1"
+        },
+        {
+          "type": "go",
+          "page": "/2"
+        },
+        {
+          "type": "go",
+          "page": "/3"
+        },
+        {
+          "type": "go",
+          "page": "/4"
+        },
+        {
+          "type": "go",
+          "page": "/5"
+        }
+      ]
+    },
+    "expected": {
+      "type": "choose",
+      "message": "Which?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/0"
+        },
+        {
+          "type": "go",
+          "page": "/1"
+        },
+        {
+          "type": "go",
+          "page": "/2"
+        },
+        {
+          "type": "go",
+          "page": "/3"
+        },
+        {
+          "type": "go",
+          "page": "/4"
+        },
+        {
+          "type": "go",
+          "page": "/5"
+        }
+      ]
+    }
+  },
+  {
+    "name": "choose with non-array choices has none",
+    "raw": {
+      "type": "choose",
+      "message": "Which?",
+      "choices": "/a"
+    },
+    "expected": {
+      "type": "choose",
+      "message": "Which?",
+      "choices": []
+    }
+  },
+  {
+    "name": "choose without a message asks Which one?",
+    "raw": {
+      "type": "choose",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/a"
+        }
+      ]
+    },
+    "expected": {
+      "type": "choose",
+      "message": "Which one?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/a"
+        }
+      ]
+    }
+  },
+  {
+    "name": "choice labels are trimmed and cut",
+    "raw": {
+      "type": "choose",
+      "message": "Which?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/a",
+          "label": " Open A "
+        },
+        {
+          "type": "do",
+          "action": "y",
+          "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀 more text"
+        }
+      ]
+    },
+    "expected": {
+      "type": "choose",
+      "message": "Which?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/a",
+          "label": "Open A"
+        },
+        {
+          "type": "do",
+          "action": "y",
+          "args": {},
+          "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀"
+        }
+      ]
+    }
+  },
+  {
+    "name": "extra fields are stripped from decisions and choices",
+    "raw": {
+      "type": "choose",
+      "message": "Which?",
+      "extra": 1,
+      "choices": [
+        {
+          "type": "go",
+          "page": "/a",
+          "extra": 1,
+          "reason": "r"
+        }
+      ]
+    },
+    "expected": {
+      "type": "choose",
+      "message": "Which?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/a"
+        }
+      ]
+    }
+  },
+  {
+    "name": "extra fields are stripped from go",
+    "raw": {
+      "type": "go",
+      "page": "/a",
+      "confidence": 0.9
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a"
+    }
+  },
+  {
+    "name": "say",
+    "raw": {
+      "type": "say",
+      "message": "Nope."
+    },
+    "expected": {
+      "type": "say",
+      "message": "Nope."
+    }
+  },
+  {
+    "name": "whitespace-only say message is not found",
+    "raw": {
+      "type": "say",
+      "message": " \n"
+    },
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  },
+  {
+    "name": "say without a message is not found",
+    "raw": {
+      "type": "say"
+    },
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  },
+  {
+    "name": "off_topic",
+    "raw": {
+      "type": "off_topic"
+    },
+    "expected": {
+      "type": "off_topic"
+    }
+  },
+  {
+    "name": "unknown type is not found",
+    "raw": {
+      "type": "navigate",
+      "routePath": "/a"
+    },
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  },
+  {
+    "name": "null is not found",
+    "raw": null,
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  },
+  {
+    "name": "a string is not found",
+    "raw": "go",
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  },
+  {
+    "name": "an array is not found",
+    "raw": [
+      {
+        "type": "go",
+        "page": "/a"
+      }
+    ],
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  },
+  {
+    "name": "an empty object is not found",
+    "raw": {},
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in this app."
+    }
+  }
+]

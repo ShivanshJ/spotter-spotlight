@@ -373,9 +373,9 @@ git add -A && git commit -m "feat(agent): prompt, model call with history, and d
 **Files:**
 - Create: `src/agent/steps.ts`, test `src/agent/steps.test.ts`
 - Create fixture: `conformance/steps-cases.json`
-- Modify: `src/types.ts` (`NavigateStep.path`), `src/widget/flow-runner.ts` (use `step.path`, highlight-only `none`), `src/widget/flow-runner.test.ts`, `src/agent/conformance.test.ts`
+- Modify: `src/agent/types.ts` (`NavigateStep` moves here, with `path`), `src/types.ts` (`NavigateStep` removed), every importer of `NavigateStep`, `src/widget/flow-runner.ts` (use `step.path`, highlight-only `none`), `src/widget/flow-runner.test.ts`, `src/agent/conformance.test.ts`
 
-- [ ] **Step 1: Add `path` to `NavigateStep`.** In `src/types.ts`:
+- [ ] **Step 1: Move `NavigateStep` into `src/agent/types.ts` and add `path`.** Delete it from `src/types.ts`, and point every importer at `src/agent/types.ts` (`grep -rn NavigateStep src`). No re-export from `src/types.ts`. `src/agent/types.ts` stays free of runtime imports, because the widget imports it.
 
 ```ts
 export type NavigateStep = {
@@ -822,6 +822,28 @@ git add -A && git commit -m "feat(agent): navigation steps through shared contro
     "expected": { "response": { "type": "answer", "message": "I couldn't find that in this app." } }
   },
   {
+    "name": "choose keeps the first 4 choices that resolve",
+    "url": "https://app.com/projects", "query": "theme",
+    "manifest": [{ "name": "change_theme", "description": "Switch theme", "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"] }],
+    "decision": { "type": "choose", "message": "Which theme?", "choices": [
+      { "type": "go", "page": "/nope", "label": "Nope" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "light" }, "label": "A" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "dark" }, "label": "B" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "light" }, "label": "C" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "dark" }, "label": "D" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "light" }, "label": "E" }
+    ] },
+    "expected": {
+      "offered": [{ "actionName": "change_theme" }, { "actionName": "change_theme" }, { "actionName": "change_theme" }, { "actionName": "change_theme" }],
+      "response": { "type": "offer", "message": "Which theme?", "choices": [
+        { "label": "A", "reply": { "type": "run", "action": "change_theme", "args": { "theme": "light" } } },
+        { "label": "B", "reply": { "type": "run", "action": "change_theme", "args": { "theme": "dark" } } },
+        { "label": "C", "reply": { "type": "run", "action": "change_theme", "args": { "theme": "light" } } },
+        { "label": "D", "reply": { "type": "run", "action": "change_theme", "args": { "theme": "dark" } } }
+      ] }
+    }
+  },
+  {
     "name": "choose one closest match with a default label",
     "url": "https://app.com/projects", "query": "dark mode",
     "decision": { "type": "choose", "message": "This app has no dark mode toggle here. The closest is:", "choices": [{ "type": "go", "page": "/settings/appearance" }] },
@@ -919,12 +941,15 @@ Run them and expect FAIL.
 import { findElement, titleOf } from '../graph/lookup'
 import type { GraphAction, Page, Param } from '../graph/schema'
 import { NOT_FOUND, type Decision, type DoDecision, type GoDecision } from './decide'
+import type { ModelFailure } from './model'
 import { navigateReply } from './steps'
 import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
 import { pageContext, pathOfPattern, type View } from './view'
 
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
 export const MODEL_FAILED = "I couldn't reach the model. Please try again in a moment."
+// Capped after unknown choices are dropped, so a made-up page can't push out a real one.
+const MAX_CHOICES = 4
 
 export type RespondContext = { view: View; query: string; actions: GraphAction[]; fileActions: GraphAction[] }
 export type Responded = { response: AgentResponse; routePath?: string; actionName?: string; element?: string; offered?: Offered[]; error?: string }
@@ -1020,7 +1045,10 @@ function single(decision: GoDecision | DoDecision, context: RespondContext): Res
 }
 
 function choose(decision: Extract<Decision, { type: 'choose' }>, context: RespondContext): Responded {
-  const resolved = decision.choices.map(c => resolve(c, context)).filter((o): o is Resolved => o !== null && 'reply' in o)
+  const resolved = decision.choices
+    .map(c => resolve(c, context))
+    .filter((o): o is Resolved => o !== null && 'reply' in o)
+    .slice(0, MAX_CHOICES)
   if (resolved.length === 0) return answer(NOT_FOUND)
   return {
     response: { type: 'offer', message: decision.message, choices: resolved.map(r => ({ label: r.label, reply: r.reply })) },
@@ -1028,7 +1056,7 @@ function choose(decision: Extract<Decision, { type: 'choose' }>, context: Respon
   }
 }
 
-export function respond(decision: Decision, context: RespondContext): Responded {
+export function respond(decision: Decision | ModelFailure, context: RespondContext): Responded {
   switch (decision.type) {
     case 'go':
     case 'do': return single(decision, context)

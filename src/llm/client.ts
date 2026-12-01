@@ -6,9 +6,18 @@ export type LLMConfig = {
   model?: string
 }
 
-export type ChatClient = Pick<OpenAI, 'chat'>
-
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string }
+
+type ChatParams = {
+  model: string
+  messages: ChatMessage[]
+  response_format?: { type: 'json_object' }
+  temperature?: number
+}
+type ChatCompletion = { choices: { message: { content: string | null } }[] }
+
+// The slice of the OpenAI client we use, so tests can fake it without casts.
+export type ChatClient = { chat: { completions: { create(params: ChatParams): Promise<ChatCompletion> } } }
 
 export const DEFAULT_MODEL = 'gpt-4o-mini'
 

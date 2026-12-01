@@ -2,8 +2,8 @@ import { describe, it, expect, vi } from 'vitest'
 import { completeJson, type ChatClient } from './client'
 
 function fake(content: string | null, baseURL?: string) {
-  const create = vi.fn(async () => ({ choices: [{ message: { content } }] }))
-  return { create, client: { baseURL, chat: { completions: { create } } } as unknown as ChatClient }
+  const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => ({ choices: [{ message: { content } }] }))
+  return { create, client: Object.assign({ chat: { completions: { create } } }, { baseURL }) }
 }
 
 const messages = [{ role: 'user' as const, content: 'hi' }]

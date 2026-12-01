@@ -1,27 +1,47 @@
 import { describe, it, expect, vi } from 'vitest'
-import { askAgent, MAX_TURNS } from './model'
+import type { ChatClient } from '../llm/client'
+import { NOT_FOUND } from './decide'
+import { askAgent } from './model'
 
-function client(content: string | Error) {
-  const create = vi.fn(async () => {
-    if (content instanceof Error) throw content
-    return { choices: [{ message: { content } }] }
+function fakeClient(reply: string | null | Error) {
+  const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => {
+    if (reply instanceof Error) throw reply
+    return { choices: [{ message: { content: reply } }] }
   })
-  return { create, client: { chat: { completions: { create } } } as never }
+  const client: ChatClient = { chat: { completions: { create } } }
+  return { create, client }
 }
 
+const request = { model: 'm', system: 'SYS', history: [], message: 'hi' }
+
 describe('askAgent', () => {
-  it('sends the system prompt, the last turns and the message, and parses the decision', async () => {
-    const { create, client: c } = client('{"type":"go","page":"/a"}')
-    const history = Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `t${i}` }) as const)
-    const decision = await askAgent(c, { model: 'm', system: 'SYS', history, message: 'hi' })
+  it('sends the system prompt, the history in order and the message, in JSON mode', async () => {
+    const { create, client } = fakeClient('{"type":"go","page":"/a"}')
+    const history = [{ role: 'user', text: 'one' }, { role: 'assistant', text: 'two' }] as const
+    const decision = await askAgent(client, { ...request, history: [...history] })
     expect(decision).toEqual({ type: 'go', page: '/a' })
-    const messages = (create.mock.calls[0] as unknown as [{ messages: { role: string; content: string }[] }])[0].messages
-    expect(messages[0]).toEqual({ role: 'system', content: 'SYS' })
-    expect(messages).toHaveLength(1 + MAX_TURNS + 1)
-    expect(messages.at(-1)).toEqual({ role: 'user', content: 'hi' })
+    expect(create).toHaveBeenCalledWith({
+      model: 'm',
+      response_format: { type: 'json_object' },
+      temperature: 0,
+      messages: [
+        { role: 'system', content: 'SYS' },
+        { role: 'user', content: 'one' },
+        { role: 'assistant', content: 'two' },
+        { role: 'user', content: 'hi' },
+      ],
+    })
   })
-  it('returns failed with the error when the call throws', async () => {
-    const { client: c } = client(new Error('400 bad'))
-    expect(await askAgent(c, { model: 'm', system: 'S', history: [], message: 'x' })).toEqual({ type: 'failed', error: '400 bad' })
+  it('fails with the message when the call throws', async () => {
+    expect(await askAgent(fakeClient(new Error('400 bad')).client, request)).toEqual({ type: 'failed', error: '400 bad' })
+  })
+  it('fails on empty content', async () => {
+    expect(await askAgent(fakeClient('').client, request)).toEqual({ type: 'failed', error: 'empty response from the model' })
+  })
+  it('fails with the parse error on non-JSON content', async () => {
+    expect(await askAgent(fakeClient('no json').client, request)).toEqual({ type: 'failed', error: 'the model did not return JSON' })
+  })
+  it('turns JSON of the wrong shape into not found, not a failure', async () => {
+    expect(await askAgent(fakeClient('{"foo":1}').client, request)).toEqual({ type: 'say', message: NOT_FOUND })
   })
 })
