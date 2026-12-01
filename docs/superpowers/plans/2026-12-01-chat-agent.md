@@ -64,7 +64,7 @@ The product is unreleased. This is the code we hand to the open-source community
 | `src/widget/conversation.ts` | History, pending offer, `matchReply` | 7 |
 | `src/widget/actions.ts` | `Spotter.action` registry | 7 |
 | `src/cli/analyze/elements.ts` | Controls → elements, shared by enrich and the writer | 9 |
-| `packages/python/spotter_sdk/{graph,ids,selector,paths,lookup,view,summary}.py` | Python format, view and summary | 10 |
+| `packages/python/spotter_sdk/{graph,ids,selector,paths,lookup,view,actions,summary}.py` | Python format, view and summary | 10 |
 | `packages/python/spotter_sdk/{prompt,decide,steps,respond}.py` | Python agent | 11 |
 
 ---
@@ -83,12 +83,16 @@ The product is unreleased. This is the code we hand to the open-source community
   - `findElement`, `findControlTo` and `openerOf` take `(context, id | path)`.
   - `selectorOf`, `isClickable` and `titleOf` are also here.
 - **`src/agent/view.ts`:**
-  - `buildView(graph, { url, allow })` returns `{ graph, patternOf, opened }`, where `opened` is computed on the full graph.
-  - `pageContext(view, page)`.
-- **`src/agent/summary.ts`:** `summarizeView(view, actions)`, pinned by `conformance/graph-summary.txt`.
-- **`src/agent/actions.ts`:** `runnableActions(graph, manifest)`.
+  - `buildView(graph, { url, allow })` returns `{ graph, patternOf, opened, current }`.
+  - `opened` is computed on the full graph.
+  - `current` is `{ page, pattern }` for the page the user is on, taken from the full graph even when it is hidden or denied, or a bare `{ path }` page.
+  - A page's `parent` is dropped when the parent isn't in the view.
+  - A dynamic fill never replaces a static page.
+  - `pageContext(view, page)` and `currentContext(view)`.
+- **`src/agent/summary.ts`:** `summarizeView(view, actions)`. It lists only what the user can reach, and collapses whitespace in free text. Titles and labels are written as JSON strings. It is pinned by `conformance/graph-summary.txt` and `summary-cases.json`.
+- **`src/agent/actions.ts`:** `runnableActions(graph, manifest)`. It takes only the manifest's own fields, the last repeat of a name wins, the file overrides wording and UI location, and `confirm` holds if either side sets it.
 - **`src/agent/types.ts`:** `Turn` and `ActionManifest`. Task 3 adds the rest.
-- **Fixtures:** `conformance/graph.json` (the canonical graph), `view-cases.json`, `manifest.json` and `graph-summary.txt`.
+- **Fixtures:** `conformance/graph.json` (the canonical graph), `view-cases.json` (optionally with an inline graph and `expectedCurrent`), `manifest.json`, `graph-summary.txt` and `summary-cases.json`.
 - **Old code still in place:** `src/proxy/view.ts` is the old view, deleted in Task 6. It imports from `src/graph/paths.ts`. The old config schemas (`SpotterConfigSchema` and friends) are still in `src/types.ts` for the old runtime and analyzer, and are deleted in Task 9.
 
 ---
@@ -381,7 +385,7 @@ export type NavigateStep = {
 }
 ```
 
-- [ ] **Step 2: The fixture.** `conformance/steps-cases.json`. Each case builds the view for `url` and calls `navigateReply` for `page` (a path in the view) and the optional `element`. `expected` is the reply without `type`.
+- [ ] **Step 2: The fixture.** `conformance/steps-cases.json`. Each case builds the view for `url` (the view knows the current page) and calls `navigateReply` for `page` (a path in the view) and the optional `element`. `expected` is the reply without `type`.
 
 ```json
 [
@@ -500,7 +504,6 @@ export type NavigateStep = {
 
 ```ts
 import { navigateReply } from './steps'
-import { currentPathname } from '../graph/paths'
 
 type StepsCase = { name: string; url: string; page: string; element?: string; expected: Record<string, unknown> }
 
@@ -510,7 +513,7 @@ describe('steps conformance', () => {
     it(c.name, () => {
       const view = buildView(graph, { url: c.url })
       const page = view.graph.pages.find(p => p.path === c.page)!
-      expect(navigateReply(view, { currentPath: currentPathname(c.url), page, elementId: c.element })).toEqual({ type: 'navigate', ...c.expected })
+      expect(navigateReply(view, { page, elementId: c.element })).toEqual({ type: 'navigate', ...c.expected })
     })
   }
 })
@@ -527,22 +530,22 @@ import { parseGraph } from '../graph/load'
 describe('steps', () => {
   it('stops the parent chain after 3 parents and the breadcrumb after 2', () => {
     const pages = ['/a', '/a/b', '/a/b/c', '/a/b/c/d', '/a/b/c/d/e'].map((path, i, all) => ({ path, ...(i ? { parent: all[i - 1] } : {}) }))
-    const view = buildView(parseGraph({ version: '1', pages }), {})
+    const view = buildView(parseGraph({ version: '1', pages }), { url: 'https://a.com/x' })
     const target = view.graph.pages[4]
-    expect(navigateReply(view, { currentPath: '/x', page: target }).steps.map(s => s.path)).toEqual(['/a/b', '/a/b/c', '/a/b/c/d', '/a/b/c/d/e'])
+    expect(navigateReply(view, { page: target }).steps.map(s => s.path)).toEqual(['/a/b', '/a/b/c', '/a/b/c/d', '/a/b/c/d/e'])
     expect(breadcrumb(view, target)).toEqual(['C', 'D', 'E'])
   })
 
   it('skips controls with no way to locate them', () => {
-    const view = buildView(parseGraph({ version: '1', pages: [{ path: '/a', elements: [{ id: 'x', label: 'X', to: '/b' }] }, { path: '/b' }] }), {})
-    expect(navigateReply(view, { currentPath: '/a', page: view.graph.pages[1] }).steps).toEqual([
+    const view = buildView(parseGraph({ version: '1', pages: [{ path: '/a', elements: [{ id: 'x', label: 'X', to: '/b' }] }, { path: '/b' }] }), { url: 'https://a.com/a' })
+    expect(navigateReply(view, { page: view.graph.pages[1] }).steps).toEqual([
       { selector: 'a[href="/b"]', description: 'Go to B', interactionType: 'click', path: '/b' },
     ])
   })
 
   it('ignores an element id that is not on the page', () => {
-    const view = buildView(parseGraph({ version: '1', pages: [{ path: '/a' }] }), {})
-    expect(navigateReply(view, { currentPath: '/x', page: view.graph.pages[0], elementId: 'nope' }).steps).toHaveLength(1)
+    const view = buildView(parseGraph({ version: '1', pages: [{ path: '/a' }] }), { url: 'https://a.com/x' })
+    expect(navigateReply(view, { page: view.graph.pages[0], elementId: 'nope' }).steps).toHaveLength(1)
   })
 })
 ```
@@ -556,12 +559,12 @@ import { findControlTo, findElement, isClickable, openerOf, selectorOf, titleOf,
 import type { GraphElement, Page } from '../graph/schema'
 import type { NavigateStep } from '../types'
 import type { NavigateReply } from './types'
-import { pageContext, type View } from './view'
+import { currentContext, pageContext, type View } from './view'
 
 const MAX_PARENTS = 3
 const MAX_CRUMB_PARENTS = 2
 
-export type StepTarget = { currentPath: string; page: Page; elementId?: string }
+export type StepTarget = { page: Page; elementId?: string }
 
 function linkStep(page: Page): NavigateStep {
   return { selector: `a[href="${page.path}"]`, description: `Go to ${titleOf(page)}`, interactionType: 'click', path: page.path }
@@ -583,8 +586,10 @@ function withOpener(context: PageContext, located: Located): NavigateStep[] {
   return [...(opener ? controlStep(opener) : []), ...controlStep(located.element)]
 }
 
-function stepsToPage(view: View, current: Page, target: Page): NavigateStep[] {
-  const context = pageContext(view, current)
+// Steps from the page the user is on (view.current, which may be a hidden page) to the target.
+function stepsToPage(view: View, target: Page): NavigateStep[] {
+  const context = currentContext(view)
+  const current = context.page
   const walk = (page: Page, depth: number): NavigateStep[] => {
     if (page.path === current.path) return []
     const direct = findControlTo(context, page.path)
@@ -613,14 +618,14 @@ function messageFor(onPage: boolean, crumbs: string[], located: Located | null):
 }
 
 export function navigateReply(view: View, target: StepTarget): NavigateReply {
-  const current = view.graph.pages.find(p => p.path === target.currentPath) ?? { path: target.currentPath }
+  const current = view.current.page
   const context = pageContext(view, target.page)
   const located = target.elementId ? findElement(context, target.elementId) : null
   const crumbs = breadcrumb(view, target.page)
   return {
     type: 'navigate',
     message: messageFor(current.path === target.page.path, crumbs, located),
-    steps: [...stepsToPage(view, current, target.page), ...(located ? withOpener(context, located) : [])],
+    steps: [...stepsToPage(view, target.page), ...(located ? withOpener(context, located) : [])],
     path: target.page.path,
     breadcrumb: crumbs,
   }
@@ -870,7 +875,7 @@ describe('respond conformance', () => {
   for (const c of readConformanceJson<RespondCase[]>('respond-cases.json')) {
     it(c.name, () => {
       const view = buildView(graph, { url: c.url })
-      const context = { view, currentPath: currentPathname(c.url), query: c.query, actions: runnableActions(graph, c.manifest ?? []), fileActions: graph.actions }
+      const context = { view, query: c.query, actions: runnableActions(graph, c.manifest ?? []), fileActions: graph.actions }
       expect(respond(parseDecision(c.decision), context)).toEqual(c.expected)
     })
   }
@@ -899,7 +904,7 @@ describe('checkArgs', () => {
 describe('respond', () => {
   it('turns a failed model call into an error with the cause', () => {
     const view = buildView(parseGraph({ version: '1', pages: [] }), {})
-    expect(respond({ type: 'failed', error: '400 bad' }, { view, currentPath: '/', query: 'x', actions: [], fileActions: [] }))
+    expect(respond({ type: 'failed', error: '400 bad' }, { view, query: 'x', actions: [], fileActions: [] }))
       .toEqual({ response: { type: 'error', message: MODEL_FAILED }, error: '400 bad' })
   })
 })
@@ -920,7 +925,7 @@ import { pageContext, type View } from './view'
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
 export const MODEL_FAILED = "I couldn't reach the model. Please try again in a moment."
 
-export type RespondContext = { view: View; currentPath: string; query: string; actions: GraphAction[]; fileActions: GraphAction[] }
+export type RespondContext = { view: View; query: string; actions: GraphAction[]; fileActions: GraphAction[] }
 export type Responded = { response: AgentResponse; routePath?: string; actionName?: string; element?: string; offered?: Offered[]; error?: string }
 
 type Resolved = { reply: NavigateReply | RunReply; label: string; routePath?: string; actionName?: string; element?: string }
@@ -954,7 +959,7 @@ function answer(message: string): Responded {
 function goTo(context: RespondContext, page: Page, elementId?: string): Resolved {
   const element = elementId && findElement(pageContext(context.view, page), elementId) ? elementId : undefined
   return {
-    reply: navigateReply(context.view, { currentPath: context.currentPath, page, elementId: element }),
+    reply: navigateReply(context.view, { page, elementId: element }),
     label: `Open ${titleOf(page)}`,
     routePath: context.view.patternOf.get(page.path) ?? page.path,
     ...(element ? { element } : {}),
@@ -1056,7 +1061,6 @@ git add -A && git commit -m "feat(agent): turn decisions into navigate, run, off
 
 ```ts
 import { DEFAULT_MODEL, type ChatClient } from '../proxy/llm-client'
-import { currentPathname } from '../graph/paths'
 import { GraphActionSchema, type Graph, type Page } from '../graph/schema'
 import { runnableActions } from './actions'
 import { askAgent, MAX_TURNS } from './model'
@@ -1067,7 +1071,8 @@ import type { ActionManifest, Turn } from './types'
 import { buildView } from './view'
 
 const MAX_TURN_CHARS = 2000
-const ManifestSchema = GraphActionSchema.pick({ name: true, description: true, params: true, required: true, confirm: true })
+// strip(): the browser may send anything; only these fields reach the prompt.
+const ManifestSchema = GraphActionSchema.pick({ name: true, description: true, params: true, required: true, confirm: true }).strip()
 
 export type AgentInput = {
   query: string
@@ -1107,7 +1112,7 @@ export async function answerMessage(client: ChatClient, graph: Graph, input: Age
     history: input.history ?? [],
     message: input.query,
   })
-  const result = respond(decision, { view, currentPath: currentPathname(input.url), query: input.query, actions, fileActions: graph.actions })
+  const result = respond(decision, { view, query: input.query, actions, fileActions: graph.actions })
   return { ...result, ...(result.response.type === 'navigate' ? { path: result.response.path } : {}), latencyMs: Date.now() - started }
 }
 ```
@@ -1270,7 +1275,7 @@ function pickedExpectedAction(got: Got, action: string): boolean {
 - `src/cli/dev/dev.test.ts`: rewrite the fake config in the current format (`{ version: '1', pages: [{ path: '/billing', description: 'Change your plan' }] }`). Update the fake LLM server to answer `{"type":"go","page":"/billing"}` and assert the new `navigate` response shape (`message`, `steps`, `path`, `breadcrumb`).
 - `src/widget/client.ts` and `src/widget/spotter.ts`: compile against the new `SpotterResponse` with the smallest change. `answer` shows `response.message`. `unhandled` shows `response.message` when there is no `onUnhandled`. `run` and `offer` show `response.type === 'offer' ? response.message : 'Done.'` for now (Task 7 replaces this). Fix `src/widget/client.test.ts` and `src/widget/spotter.test.ts` for the new shape (`navigate` responses now need `message`, `path` and `breadcrumb`).
 
-- [ ] **Step 5: Delete the old pipeline.** Delete the files listed above. Run `grep -rn "proxy/view\|site-map\|navigate-steps\|routeQuery\|buildRoutingPrompt\|answerQuery" src` and expect no hits. Move the `currentPathname` imports in `src/cli/eval/output.ts`, `src/cli/report/data.ts` and `src/cli/eval/scoring.ts` to `../../graph/paths`.
+- [ ] **Step 5: Delete the old pipeline.** Delete the files listed above. Run `grep -rn "proxy/view\|site-map\|navigate-steps\|routeQuery\|buildRoutingPrompt\|answerQuery" src` and expect no hits.
 
 - [ ] **Step 6: Verify and commit.** Run `npm run typecheck && npm run lint && npm test && npm run build`; all PASS. Python still passes: its fixtures are untouched.
 
@@ -1845,8 +1850,10 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
 - `opened_surfaces(graph)` is worked out on the full graph and carried on the view, as in `src/graph/lookup.ts` and `src/agent/view.ts`.
 - `on` entries match by equality, or by `match_pattern` only when the entry contains `*`. When `on` is set, openers don't add the surface.
 - `parse_graph` raises `ValueError` with the same pre-release message as TypeScript when the input has `routes`.
+- `JSON.stringify` vs `json.dumps`: titles and labels use `json.dumps(text, ensure_ascii=False)`. Enum values print as JSON too. A float enum value like `1.0` prints `1` in JavaScript and `1.0` in Python, so keep enum values as int, str or non-integral floats.
+- `inline()` uses the explicit class `[ \t\r\n]+`, not `\s`.
 
-- [ ] **Step 1: `paths.py`.** Move the pattern helpers from `view.py` into `paths.py`: `_segments`, `_parse`, `is_dynamic`, `current_pathname`, `match_pattern`, `_specificity`, `fill_pattern` and helpers. Add `params_from_path(paths: list[str], pathname: str)` (takes paths). Make `view.py` import them from `paths.py`, keeping its old `params_from_path(routes, pathname)` as a wrapper so existing tests pass.
+- [ ] **Step 1: `paths.py`.** Move the pattern helpers from `view.py` into `paths.py`: `_segments`, `_parse`, `is_dynamic`, `current_pathname`, `match_pattern`, `_specificity`, `fill_pattern` and helpers. Add `params_from_path(paths: list[str], pathname: str)` (takes paths). Make the old `view.py` import them from `paths.py` and call `params_from_path([r.path for r in config.routes], ...)` directly, updating its tests. No wrapper: the old module is deleted in Task 11.
 
 - [ ] **Step 2: `graph.py`.**
   - Models `Param`, `GraphElement`, `Page`, `Surface`, `GraphAction`, `App`, `Graph` (`version: Literal["2"]`, `surfaces` and `actions` default `[]`).
@@ -1857,8 +1864,9 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
 - [ ] **Step 3: `lookup.py`.** `title_of`, `selector_of`, `is_clickable`, `surfaces_on(graph, page, pattern=None)`, `find_element`, `find_control_to`, `opener_of`, with a `Located` dataclass (`element`, `surface`).
 
 - [ ] **Step 4: `graph_view.py` and `summary.py`.**
-  - `graph_view.py`: `build_view(graph, url=None, allow=None) -> GraphView(graph, pattern_of)` and `page_context`.
-  - `summary.py`: `runnable_actions(graph, manifest)` and `summarize_view(view, actions) -> str`, with output byte-identical to TypeScript.
+  - `graph_view.py`: `build_view(graph, url=None, allow=None) -> GraphView(graph, pattern_of, opened, current)`, plus `page_context` and `current_context`, mirroring `src/agent/view.ts` (current page from the full graph, parents outside the view dropped, static pages win over dynamic fills).
+  - `actions.py`: `runnable_actions(graph, manifest)`, mirroring `src/agent/actions.ts`.
+  - `summary.py`: `summarize_view(view, actions) -> str`, with output byte-identical to TypeScript for every case in `summary-cases.json`.
 
 - [ ] **Step 5: Tests.**
 
@@ -1901,27 +1909,43 @@ GRAPH = parse_graph(read_conformance_json("graph.json"))
 @pytest.mark.parametrize("case", read_conformance_json("view-cases.json"), ids=lambda c: c["name"])
 def test_view_cases(case):
     deny = set(case.get("deny", []))
-    view = build_view(GRAPH, case["url"], (lambda p: p.path not in deny) if deny else None)
+    graph = parse_graph(case["graph"]) if "graph" in case else GRAPH
+    view = build_view(graph, case["url"], (lambda p: p.path not in deny) if deny else None)
     assert [p.path for p in view.graph.pages] == case["expectedPaths"]
     for path, pattern in case.get("expectedPatterns", {}).items():
         assert view.pattern_of[path] == pattern
     for path, parent in case.get("expectedParents", {}).items():
         assert next(p for p in view.graph.pages if p.path == path).parent == parent
+    if "expectedCurrent" in case:
+        assert (view.current.page.path, view.current.pattern) == (case["expectedCurrent"]["path"], case["expectedCurrent"]["pattern"])
 ```
 
 ```python
 # tests/test_summary.py
+import pytest
+from spotter_sdk.actions import runnable_actions
 from spotter_sdk.graph import GraphAction, parse_graph
 from spotter_sdk.graph_view import build_view
-from spotter_sdk.summary import runnable_actions, summarize_view
+from spotter_sdk.summary import summarize_view
 from tests.helpers import read_conformance_json, read_conformance_text
+
+
+def _manifest(raw):
+    return [GraphAction.model_validate(m) for m in raw]
 
 
 def test_summary_matches_conformance():
     graph = parse_graph(read_conformance_json("graph.json"))
     view = build_view(graph, "https://app.com/settings")
-    manifest = [GraphAction.model_validate(m) for m in read_conformance_json("manifest.json")]
-    assert summarize_view(view, runnable_actions(graph, manifest)) == read_conformance_text("graph-summary.txt")
+    assert summarize_view(view, runnable_actions(graph, _manifest(read_conformance_json("manifest.json")))) == read_conformance_text("graph-summary.txt")
+
+
+@pytest.mark.parametrize("case", read_conformance_json("summary-cases.json"), ids=lambda c: c["name"])
+def test_summary_cases(case):
+    graph = parse_graph(case["graph"])
+    deny = set(case.get("deny", []))
+    view = build_view(graph, case.get("url"), (lambda p: p.path not in deny) if deny else None)
+    assert summarize_view(view, runnable_actions(graph, _manifest(case.get("manifest", [])))) == case["expected"]
 ```
 
 Add `tests/test_lookup.py` mirroring `src/graph/lookup.test.ts` (titles, selectors, clickability, surfaces present, opener). Check `tests/helpers.py` for existing helper names; add `read_conformance_text` if missing (strip like the TypeScript helper).
@@ -1963,14 +1987,13 @@ def test_prompt_matches_conformance():
 `tests/test_decide.py` mirrors every case in `src/agent/decide.test.ts`.
 
 - [ ] **Step 2: Steps and responses.**
-  - `steps.py`: `navigate_reply(view, current_path, page, element_id=None) -> dict` and `breadcrumb(view, page)`. Steps are dicts and `path` is included only when set.
+  - `steps.py`: `navigate_reply(view, page, element_id=None) -> dict` (the current page comes from the view) and `breadcrumb(view, page)`. Steps are dicts and `path` is included only when set.
   - `respond.py`: `check_args`, `respond(decision, context) -> dict` (the `Responded` shape, absent keys left out), `OFF_TOPIC` and `MODEL_FAILED`.
 
 ```python
 # tests/test_steps.py
 import pytest
 from spotter_sdk.graph import parse_graph
-from spotter_sdk.paths import current_pathname
 from spotter_sdk.steps import navigate_reply
 from spotter_sdk.view import build_view
 from tests.helpers import read_conformance_json
@@ -1982,7 +2005,7 @@ GRAPH = parse_graph(read_conformance_json("graph.json"))
 def test_steps_cases(case):
     view = build_view(GRAPH, case["url"])
     page = next(p for p in view.graph.pages if p.path == case["page"])
-    assert navigate_reply(view, current_pathname(case["url"]), page, case.get("element")) == {"type": "navigate", **case["expected"]}
+    assert navigate_reply(view, page, case.get("element")) == {"type": "navigate", **case["expected"]}
 ```
 
 ```python
@@ -1990,9 +2013,8 @@ def test_steps_cases(case):
 import pytest
 from spotter_sdk.decide import parse_decision
 from spotter_sdk.graph import GraphAction, parse_graph
-from spotter_sdk.paths import current_pathname
+from spotter_sdk.actions import runnable_actions
 from spotter_sdk.respond import RespondContext, respond
-from spotter_sdk.summary import runnable_actions
 from spotter_sdk.view import build_view
 from tests.helpers import read_conformance_json
 
@@ -2003,8 +2025,7 @@ GRAPH = parse_graph(read_conformance_json("graph.json"))
 def test_respond_cases(case):
     view = build_view(GRAPH, case["url"])
     manifest = [GraphAction.model_validate(m) for m in case.get("manifest", [])]
-    context = RespondContext(view=view, current_path=current_pathname(case["url"]), query=case["query"],
-                             actions=runnable_actions(GRAPH, manifest), file_actions=GRAPH.actions)
+    context = RespondContext(view=view, query=case["query"], actions=runnable_actions(GRAPH, manifest), file_actions=GRAPH.actions)
     assert respond(parse_decision(case["decision"]), context) == case["expected"]
 ```
 

@@ -153,7 +153,7 @@ Spotter.action({
 ```
 
 - **Manifest.** With each message, the widget sends a manifest of its registered actions: `name`, `description`, `params`, `required`, `confirm`. Never `execute`.
-- **Precedence.** A registered action with the same name as a file action takes the file's `description`, `keywords`, `confirm`, `page` and `element` when the file sets them. Wording can be tuned without code.
+- **Precedence.** A registered action with the same name as a file action takes the file's `description`, `keywords`, `page` and `element` when the file sets them, so wording can be tuned without code. It asks first when either the file or the code sets `confirm`. A repeated registration replaces the earlier one.
 - **Return value.** `execute` may return a string, shown as the reply. Otherwise the reply is "Done." If it throws, the reply is "That didn't work: <message>".
 - **Trust.** The manifest only affects that user's own session. Browser actions run as the user, like a click would.
 
@@ -177,7 +177,12 @@ Actions:
   - change_theme(theme: "light" | "dark"): Change the application theme [in the UI: /settings/appearance]
 ```
 
-- Pages are listed in config order. Each lists at most 20 controls, then `+N more`.
+- **Only what the user can reach.**
+  - Pages are listed in config order, and each lists at most 20 controls, then `+N more`.
+  - `[in: <parent>]` appears only when the parent is in the view, and `→ <path>` only when the target is.
+  - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. An opened surface has no header note.
+  - `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.
+- **Free text is made safe.** Titles, labels, descriptions, keywords and messages have runs of spaces, tabs and newlines collapsed to one space. Titles and labels are written as JSON strings (`"Say \"hi\""`).
 - `Actions:` lists only runnable actions (registered in the browser). With none, it reads `Actions:\n  (none)`.
 - A param that isn't required is written `name?`.
 
@@ -214,7 +219,7 @@ The endpoint validates every output against the view: unknown pages, controls an
 To reach page P from the current page C, optionally revealing element E:
 
 1. If C is P, there are no page steps.
-2. **Direct control.** Find an element with `to: P` on C or in a surface present on C. If it sits in a surface that some element present on C `opens`, click that opener first. Then click the element.
+2. **Direct control.** Find an element with `to: P` on C or in a surface present on C. C counts even when it is a page the user can't be sent to, such as a hidden one. If it sits in a surface that some element present on C `opens`, click that opener first. Then click the element.
 3. **Parent chain.** Otherwise, the steps to reach P's `parent` (when it is a page in the view), then a link step to P. The chain stops after 3 parents.
 4. A link step is `a[href="<path>"]`. Every step that navigates (a link step, or a control with `to`) carries `path`. If its element isn't on the page, the widget changes the URL to `path` directly. A navigating step whose `path` is the current page is skipped.
 5. **Reveal E.** If E is in a surface that an element on P `opens`, click the opener first. E itself is clicked when it is clickable (see [Element](#element)), otherwise highlighted.
