@@ -75,9 +75,9 @@ The file is `spotter.config.json`, with `"version": "1"`. This is the first publ
 }
 ```
 
-Readers ignore fields they don't know, and keep them when they read and write the file. `x-*` fields are reserved for extensions. An unsupported `version` fails with "Unsupported graph version <v>". A file with a top-level `routes` (written by a pre-release) fails with "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it."
+Readers ignore fields they don't know, and keep them when they read and write the file. `x-*` fields are reserved for extensions. An unsupported `version` fails with "Unsupported graph version <v>", where `<v>` is the value as compact JSON (`1`, `"2"`), or `(none)` when it is missing. A file with a top-level `routes` (written by a pre-release) fails with "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it."
 
-**Identifiers and paths.** Element and surface `id`, `opens`, action `name` and `element`, param names and `required` entries are identifiers: letters, digits and `_` (`[A-Za-z0-9_]+`). The analyzer writes them in snake_case. `role` is lowercase letters. Page `path` and `parent`, action `page`, and `on` entries start with `/` and contain no whitespace. Everything else is free text.
+**Identifiers and paths.** Element and surface `id`, `opens`, action `name` and `element`, param names and `required` entries are identifiers: letters, digits and `_` (`[A-Za-z0-9_]+`). The analyzer writes them in snake_case. `role` is lowercase letters. Page `path` and `parent`, element `to`, action `page`, and `on` entries are paths: `/` alone, or `/` followed by anything but another `/`, with no spaces, tabs, line breaks or `"` (`^/([^/ \t\r\n"][^ \t\r\n"]*)?$`). So `//host` and `javascript:` are rejected. Everything else is free text.
 
 ### Page
 

@@ -74,8 +74,8 @@ The product is unreleased. This is the code we hand to the open-source community
 
 **What exists now:**
 - **`src/graph/schema.ts`:** `GraphSchema` with `version: '1'`, pages, surfaces and actions. Parsing keeps unknown and `x-*` fields at every level. The exported types `Graph`, `Page`, `GraphElement`, `Surface`, `GraphAction` and `Param` are strict. `IdentifierSchema`, `RoleSchema` and `PathSchema` constrain ids, names, param keys, roles and paths (spec: "Identifiers and paths"). Reuse them; never write the patterns again.
-- **`src/graph/load.ts`:** `parseGraph(raw)` and `loadGraph(file)`. A pre-release config (it has `routes`) throws: "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it." Any other version throws `Unsupported graph version <v>`.
-- **`src/graph/ids.ts`:** `snakeCase`, `words`, `elementId(key)` (falls back to `control`), and `claimId(id, taken)` (adds `_2`, `_3`, ... and records the id in `taken`). Also `IDENTIFIER`, `ROLE_PATTERN` and `ROLE`.
+- **`src/graph/load.ts`:** `parseGraph(raw)` and `loadGraph(file)`. A pre-release config (it has `routes`) throws: "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it." Any other version throws `Unsupported graph version <v>`, with the value as JSON, or `(none)` when missing.
+- **`src/graph/ids.ts`:** `snakeCase`, `words`, `elementId(key)` (falls back to `control`), and `claimId(id, taken)` (adds `_2`, `_3`, ... and records the id in `taken`). Also `IDENTIFIER`, `ROLE_PATTERN`, `ROLE` and `PATH`.
 - **`src/graph/selector.ts`:** `roleSelector(role, name)` and `parseRoleSelector(selector)`. The widget's `locate.ts` uses them too.
 - **`src/graph/paths.ts`:** path patterns. `paramsFromPath(paths, pathname)` takes paths. `fillPattern(pattern, pathname, { known, staticPaths? })`.
 - **`src/graph/lookup.ts`:**
@@ -1359,6 +1359,11 @@ describe('action registry', () => {
     expect(() => r.register({ name: '', description: 'x', execute: () => {} })).toThrow(TypeError)
     expect(() => r.register({ name: 'x', description: 'x' } as never)).toThrow(TypeError)
   })
+  it('rejects names and param keys that are not identifiers, saying why', () => {
+    const r = createActionRegistry()
+    expect(() => r.register({ name: 'change-theme', description: 'x', execute: () => {} })).toThrow(/letters, digits and _/)
+    expect(() => r.register({ name: 'ok', description: 'x', params: { 'dark mode': {} }, execute: () => {} })).toThrow(/letters, digits and _/)
+  })
 })
 ```
 
@@ -1410,6 +1415,7 @@ export type Conversation = ReturnType<typeof createConversation>
 ```ts
 import type { ActionManifest } from '../agent/types'
 import { errorMessage } from '../errors'
+import { IDENTIFIER } from '../graph/ids'
 
 export type BrowserAction = ActionManifest & { execute: (args: Record<string, unknown>) => unknown }
 
@@ -1420,6 +1426,8 @@ export function createActionRegistry() {
       if (!action?.name || !action.description || typeof action.execute !== 'function') {
         throw new TypeError('Spotter.action needs a name, a description and an execute function')
       }
+      const bad = [action.name, ...Object.keys(action.params ?? {})].find(key => !IDENTIFIER.test(key))
+      if (bad !== undefined) throw new TypeError(`Spotter.action: "${bad}" must use only letters, digits and _`)
       actions.set(action.name, action)
     },
     manifest(): ActionManifest[] {
@@ -1847,8 +1855,8 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
 - Models use `extra='allow'`, so unknown and `x-*` fields survive a load and dump, matching the TypeScript passthrough schemas.
 - `opened_surfaces(graph)` is worked out on the full graph and carried on the view, as in `src/graph/lookup.ts` and `src/agent/view.ts`.
 - `on` entries match by equality, or by `match_pattern` only when the entry contains `*`. When `on` is set, openers don't add the surface.
-- `parse_graph` raises `ValueError` with the same pre-release message as TypeScript when the input has `routes`, and `Unsupported graph version <v>` for any other version than `"1"`, checked before the model validates.
-- Identifier fields use `[A-Za-z0-9_]+` written out in ASCII. Never `\w`: in Python and in pydantic's Rust regex it matches Unicode letters, which TypeScript rejects.
+- `parse_graph` raises `ValueError` with the same pre-release message as TypeScript when the input has `routes`, and `Unsupported graph version <v>` for any other version than `"1"`, checked before the model validates. `<v>` is the value as compact JSON (`json.dumps(v, separators=(",", ":"), ensure_ascii=False)`, so `1` and `"2"`), or `(none)` when the key is missing. Never `str(v)`.
+- Identifier and path fields use the exact patterns from `src/graph/ids.ts` (`IDENTIFIER`, `ROLE`, `PATH`), copied into `ids.py`. The classes are written out in ASCII. Never `\w`: in Python and in pydantic's Rust regex it matches Unicode letters, which TypeScript rejects.
 - At most 3 parameters per function here too. Port `fill_pattern` and friends with the same grouped arguments as `src/graph/paths.ts`.
 - `JSON.stringify` vs `json.dumps`: titles and labels use `json.dumps(text, ensure_ascii=False)`. Enum values print as JSON too. JSON `1.0` parses as `1` in JavaScript, so print a float that is a whole number as an int (`1.0` → `1`). `summary-cases.json` pins this.
 - `inline()` uses the explicit class `[ \t\r\n]+`, not `\s`.
@@ -1910,7 +1918,7 @@ GRAPH = parse_graph(read_conformance_json("graph.json"))
 def test_view_cases(case):
     deny = set(case.get("deny", []))
     graph = parse_graph(case["graph"]) if "graph" in case else GRAPH
-    view = build_view(graph, case["url"], (lambda p: p.path not in deny) if deny else None)
+    view = build_view(graph, case.get("url"), (lambda p: p.path not in deny) if deny else None)
     assert [p.path for p in view.graph.pages] == case["expectedPaths"]
     for path, pattern in case.get("expectedPatterns", {}).items():
         assert view.pattern_of[path] == pattern
@@ -2003,7 +2011,7 @@ GRAPH = parse_graph(read_conformance_json("graph.json"))
 
 @pytest.mark.parametrize("case", read_conformance_json("steps-cases.json"), ids=lambda c: c["name"])
 def test_steps_cases(case):
-    view = build_view(GRAPH, case["url"])
+    view = build_view(GRAPH, case.get("url"))
     page = next(p for p in view.graph.pages if p.path == case["page"])
     assert navigate_reply(view, page, case.get("element")) == {"type": "navigate", **case["expected"]}
 ```
@@ -2023,7 +2031,7 @@ GRAPH = parse_graph(read_conformance_json("graph.json"))
 
 @pytest.mark.parametrize("case", read_conformance_json("respond-cases.json"), ids=lambda c: c["name"])
 def test_respond_cases(case):
-    view = build_view(GRAPH, case["url"])
+    view = build_view(GRAPH, case.get("url"))
     manifest = [GraphAction.model_validate(m) for m in case.get("manifest", [])]
     context = RespondContext(view=view, query=case["query"], actions=runnable_actions(GRAPH, manifest), file_actions=GRAPH.actions)
     assert respond(parse_decision(case["decision"]), context) == case["expected"]
@@ -2086,7 +2094,7 @@ git add -A && git commit -m "feat(python): chat agent endpoint, shared conforman
 
 - [ ] **Step 4: `docs/mvp-roadmap.md`.** Add under Done: the graph format, the chat agent (go/do/choose/say), `Spotter.action`, app shell surfaces, link edges. Under Next: operations from requests (HTML forms, traced API calls, OpenAPI), server actions. Move "JSON Schema" and "adapters" to the open-format item.
 
-- [ ] **Step 5: Remove the parameter-limit exemptions.** Fix every function still listed in the `max-params` override in `eslint.config.js` (options objects or grouped arguments, callers updated), then delete the override block. `npm run lint` must pass with no exemptions.
+- [ ] **Step 5: Remove the parameter-limit exemptions.** Fix every function still listed in the `max-params` override in `eslint.config.js` (options objects or grouped arguments, callers updated), then delete the override block. `npm run lint` must pass with no exemptions. Commit this step on its own: `refactor: at most three parameters everywhere; drop the max-params exemptions`.
 
 - [ ] **Step 6: Verify and commit.** Check every code sample in the docs against the actual exports: `grep -n "Spotter.action\|routeFilter\|createSpotterProxy" README.md docs/graph-format.md`. Run the full checks once more.
 
