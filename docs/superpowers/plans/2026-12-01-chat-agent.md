@@ -54,10 +54,12 @@ The product is unreleased. This is the code we hand to the open-source community
 | `src/agent/view.ts` | Per-request view (`buildView`, `pageContext`, `View.opened`) | done |
 | `src/agent/summary.ts` | What the model sees | done |
 | `src/agent/actions.ts` | `runnableActions` | done |
-| `src/agent/types.ts` | Wire types | 2–3 |
-| `src/agent/prompt.ts` | Agent prompt | 3 |
-| `src/agent/decide.ts` | Model JSON → `Decision` | 3 |
-| `src/agent/model.ts` | The model call with history | 3 |
+| `src/agent/types.ts` | Wire types and `MAX_TURNS` (no runtime imports; the widget uses it) | done; `NavigateStep` moves here in 4 |
+| `src/agent/text.ts` | `trimText`, `inline`, `cutText`: the shared text rules | done |
+| `src/agent/prompt.ts` | Agent prompt | done |
+| `src/agent/decide.ts` | Model JSON → `Decision` | done |
+| `src/agent/model.ts` | The model call with history (`askAgent`, `ModelFailure`) | done |
+| `src/llm/client.ts` | The one LLM client: `createLLMClient`, `ChatClient`, `completeJson`, `DEFAULT_MODEL` | done |
 | `src/agent/steps.ts` | Navigation steps, breadcrumb, `navigateReply` | 4 |
 | `src/agent/respond.ts` | `Decision` → `AgentResponse` | 5 |
 | `src/agent/answer.ts` | `answerMessage`, plus parsing history and the manifest | 6 |
@@ -65,12 +67,12 @@ The product is unreleased. This is the code we hand to the open-source community
 | `src/widget/conversation.ts` | History, pending offer, `matchReply` | 7 |
 | `src/widget/actions.ts` | `Spotter.action` registry | 7 |
 | `src/cli/analyze/elements.ts` | Controls → elements, shared by enrich and the writer | 9 |
-| `packages/python/spotter_sdk/{graph,ids,selector,paths,lookup,view,actions,summary}.py` | Python format, view and summary | 10 |
-| `packages/python/spotter_sdk/{prompt,decide,steps,respond}.py` | Python agent | 11 |
+| `packages/python/spotter_sdk/{graph,ids,selector,paths,lookup,view,actions,text,summary}.py` | Python format, view and summary | 10 |
+| `packages/python/spotter_sdk/{prompt,decide,model,steps,respond}.py` | Python agent | 11 |
 
 ---
 
-### Tasks 1–2: The graph format, view and summary (done)
+### Tasks 1–3: The graph format, view, summary, prompt and model call (done)
 
 **What exists now:**
 - **`src/graph/schema.ts`:** `GraphSchema` with `version: '1'`, pages, surfaces and actions. Parsing keeps unknown and `x-*` fields at every level. The exported types `Graph`, `Page`, `GraphElement`, `Surface`, `GraphAction` and `Param` are strict. `IdentifierSchema`, `RoleSchema` and `PathSchema` constrain ids, names, param keys, roles and paths (spec: "Identifiers and paths"). Reuse them; never write the patterns again.
@@ -92,279 +94,14 @@ The product is unreleased. This is the code we hand to the open-source community
   - `pageContext(view, page)`, `currentContext(view)` and `pathOfPattern(view, pattern)` (the view path filled from a file pattern).
 - **`src/agent/summary.ts`:** `summarizeView(view, actions)`. It lists only what the user can reach, and collapses whitespace in free text. Titles and labels are written as JSON strings. It is pinned by `conformance/graph-summary.txt` and `summary-cases.json`.
 - **`src/agent/actions.ts`:** `runnableActions(graph, manifest)`. It takes only the manifest's own fields, the last repeat of a name wins, the file overrides wording and UI location, and `confirm` holds if either side sets it.
-- **`src/agent/types.ts`:** `Turn` and `ActionManifest`. Task 3 adds the rest.
-- **Fixtures:** `conformance/graph.json` (the canonical graph), `view-cases.json` (optionally with an inline graph and `expectedCurrent`), `manifest.json`, `graph-summary.txt` and `summary-cases.json`.
+- **`src/agent/types.ts`:** the wire types `Turn`, `ActionManifest`, `NavigateReply`, `RunReply`, `Choice` (`{ label, reply }`), `Offered`, `AgentResponse`, `AgentQuery`, and `MAX_TURNS = 6`. No runtime imports. `NavigateStep` still comes from `src/types.ts` until Task 4 moves it here.
+- **`src/agent/text.ts`:** `trimText` (strips only `[ \t\r\n]`, linear), `inline` (collapses `[ \t\r\n]+`, then trims) and `cutText(text, max)` (first `max` code points). Use these; never `String.prototype.trim`, `\s` or `.slice` on user or model text.
+- **`src/agent/prompt.ts`:** `AGENT_PROMPT` and `buildAgentPrompt(summary)`, pinned by `conformance/agent-prompt.txt`.
+- **`src/agent/decide.ts`:** `parseDecision(raw): Decision` with `GoDecision`, `DoDecision`, `ChoiceDecision`, and `NOT_FOUND`. It checks only shape (never the view), keeps every valid choice in order (Task 5 caps), cuts labels to 60 code points. Pinned by `conformance/decide-cases.json`.
+- **`src/agent/model.ts`:** `askAgent(client, { model, system, history, message }): Promise<Decision | ModelFailure>`. It sends the history it is given (the endpoint trims). `ModelFailure` is `{ type: 'failed'; error }`.
+- **`src/llm/client.ts`:** the one LLM client for the agent, CLI and old proxy: `createLLMClient`, `LLMConfig`, `ChatClient` (a structural type with `baseURL?`), `DEFAULT_MODEL`, and `completeJson(client, { model, messages })`, which throws "empty response from the model" or "the model did not return JSON". `src/proxy/llm-client.ts` holds only the old pipeline until Task 6 deletes it.
+- **Fixtures:** `conformance/graph.json` (the canonical graph), `view-cases.json` (optionally with an inline graph and `expectedCurrent`), `manifest.json`, `graph-summary.txt`, `summary-cases.json`, `agent-prompt.txt` and `decide-cases.json`. `.gitattributes` keeps `conformance/*` at LF.
 - **Old code still in place:** `src/proxy/view.ts` is the old view, deleted in Task 6. It imports from `src/graph/paths.ts`. The old config schemas (`SpotterConfigSchema` and friends) are still in `src/types.ts` for the old runtime and analyzer, and are deleted in Task 9.
-
----
-
-### Task 3: Agent prompt, model call and decisions
-
-**Files:**
-- Create: `src/agent/prompt.ts`, `src/agent/decide.ts`, `src/agent/model.ts`, tests `src/agent/decide.test.ts`, `src/agent/model.test.ts`
-- Create fixture: `conformance/agent-prompt.txt`
-- Modify: `src/agent/types.ts`, `src/agent/conformance.test.ts`
-
-- [ ] **Step 1: Complete `src/agent/types.ts`.**
-
-```ts
-import type { GraphAction } from '../graph/schema'
-import type { NavigateStep } from '../types'
-
-export type Turn = { role: 'user' | 'assistant'; text: string }
-export type ActionManifest = Pick<GraphAction, 'name' | 'description' | 'params' | 'required' | 'confirm'>
-export type NavigateReply = { type: 'navigate'; message: string; steps: NavigateStep[]; path: string; breadcrumb: string[] }
-export type RunReply = { type: 'run'; action: string; args: Record<string, unknown> }
-export type Choice = { label: string; reply: NavigateReply | RunReply }
-export type Offered = { routePath?: string; actionName?: string }
-
-export type AgentResponse =
-  | NavigateReply
-  | RunReply
-  | { type: 'offer'; message: string; choices: Choice[] }
-  | { type: 'answer'; message: string }
-  | { type: 'unhandled'; query: string; message: string }
-  | { type: 'error'; message: string }
-
-export type AgentQuery = {
-  query: string
-  url: string
-  sessionToken?: string
-  role?: string
-  history?: Turn[]
-  actions?: ActionManifest[]
-}
-```
-
-- [ ] **Step 2: Write `src/agent/prompt.ts`.** The text is pinned by conformance. Copy it exactly, including the trailing newline after `App map:`.
-
-```ts
-export const AGENT_PROMPT = `You are the assistant inside a web app. Users ask you to take them somewhere in the app or to get something done.
-Decide what to do with the user's last message, using the app map below and the conversation so far.
-
-Respond with a JSON object, exactly one of:
-- {"type":"go","page":"<page path>"} to take the user to a page
-- {"type":"go","page":"<page path>","element":"<control id>"} to take the user to a page and point at a control there: a tab, a button that opens a dialog, a field
-- {"type":"do","action":"<action name>","args":{...}} to run an action from the Actions list
-- {"type":"choose","message":"<short question>","choices":[...]} when the message could mean different things. choices holds 2 to 4 go or do objects, each with a "label" the user will see, like {"type":"do","action":"change_theme","args":{"theme":"dark"},"label":"Change to dark mode"}
-- {"type":"say","message":"<one or two sentences>"} when the app has nothing that matches, or you need one more detail to run an action. Name the closest thing the app does have
-- {"type":"off_topic"} when the message is not about using this app
-
-Rules:
-- Use only page paths, control ids and action names that appear in the map. Never invent them.
-- A page name or a question ("billing", "where do I pay?") means go.
-- Use do only when the user asks for the change itself and the action is listed. A bare setting name ("dark mode") is ambiguous: use choose with the action and the page where it lives in the UI.
-- When the app has no match but has something close, use choose with that one choice and a message saying what is missing.
-- Take args from the user's words. For a param with listed options, use one of them.
-- Match on page titles, descriptions, keywords and control labels.
-
-App map:
-`
-
-export function buildAgentPrompt(summary: string): string {
-  return AGENT_PROMPT + summary
-}
-```
-
-Create `conformance/agent-prompt.txt` by concatenating `AGENT_PROMPT` and the contents of `conformance/graph-summary.txt`. Generate it once with a throwaway script, read the result, and commit it:
-
-```bash
-npx tsx -e "import('./src/agent/prompt.ts').then(m => process.stdout.write(m.buildAgentPrompt(require('fs').readFileSync('conformance/graph-summary.txt','utf-8').trim()) + '\n'))" > conformance/agent-prompt.txt
-```
-
-(If `tsx` isn't installed, write the file by hand from the two texts.) Add to `src/agent/conformance.test.ts`:
-
-```ts
-import { buildAgentPrompt } from './prompt'
-
-describe('prompt conformance', () => {
-  it('matches agent-prompt.txt', () => {
-    expect(buildAgentPrompt(readConformanceText('graph-summary.txt'))).toBe(readConformanceText('agent-prompt.txt'))
-  })
-})
-```
-
-- [ ] **Step 3: Failing tests for decisions.** `src/agent/decide.test.ts`:
-
-```ts
-import { describe, it, expect } from 'vitest'
-import { NOT_FOUND, parseDecision } from './decide'
-
-describe('parseDecision', () => {
-  it('reads go, with an optional element and label', () => {
-    expect(parseDecision({ type: 'go', page: '/a' })).toEqual({ type: 'go', page: '/a' })
-    expect(parseDecision({ type: 'go', page: '/a', element: 'tab', label: ' Open A ' })).toEqual({ type: 'go', page: '/a', element: 'tab', label: 'Open A' })
-  })
-  it('reads do with args defaulting to {}', () => {
-    expect(parseDecision({ type: 'do', action: 'x' })).toEqual({ type: 'do', action: 'x', args: {} })
-    expect(parseDecision({ type: 'do', action: 'x', args: [1] })).toEqual({ type: 'do', action: 'x', args: {} })
-  })
-  it('keeps up to 4 valid choices and drops the rest', () => {
-    const choices = [{ type: 'go', page: '/a' }, { type: 'go' }, { type: 'nope' }, 'x', ...Array(5).fill({ type: 'do', action: 'y' })]
-    const decision = parseDecision({ type: 'choose', message: 'Which?', choices })
-    expect(decision).toMatchObject({ type: 'choose', message: 'Which?' })
-    expect(decision.type === 'choose' && decision.choices.length).toBe(4)
-  })
-  it('defaults the choose message', () => {
-    expect(parseDecision({ type: 'choose', choices: [] })).toEqual({ type: 'choose', message: 'Which one?', choices: [] })
-  })
-  it('reads say and off_topic', () => {
-    expect(parseDecision({ type: 'say', message: 'Nope.' })).toEqual({ type: 'say', message: 'Nope.' })
-    expect(parseDecision({ type: 'off_topic' })).toEqual({ type: 'off_topic' })
-  })
-  it('turns anything else into not found', () => {
-    for (const raw of [null, 'x', {}, { type: 'navigate', routePath: '/a' }, { type: 'go' }, { type: 'say' }]) {
-      expect(parseDecision(raw)).toEqual({ type: 'say', message: NOT_FOUND })
-    }
-  })
-  it('truncates labels to 60 characters', () => {
-    const decision = parseDecision({ type: 'go', page: '/a', label: 'x'.repeat(80) })
-    expect(decision.type === 'go' && decision.label?.length).toBe(60)
-  })
-})
-```
-
-`src/agent/model.test.ts`:
-
-```ts
-import { describe, it, expect, vi } from 'vitest'
-import { askAgent, MAX_TURNS } from './model'
-
-function client(content: string | Error) {
-  const create = vi.fn(async () => {
-    if (content instanceof Error) throw content
-    return { choices: [{ message: { content } }] }
-  })
-  return { create, client: { chat: { completions: { create } } } as never }
-}
-
-describe('askAgent', () => {
-  it('sends the system prompt, the last turns and the message, and parses the decision', async () => {
-    const { create, client: c } = client('{"type":"go","page":"/a"}')
-    const history = Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `t${i}` }) as const)
-    const decision = await askAgent(c, { model: 'm', system: 'SYS', history, message: 'hi' })
-    expect(decision).toEqual({ type: 'go', page: '/a' })
-    const messages = (create.mock.calls[0] as unknown as [{ messages: { role: string; content: string }[] }])[0].messages
-    expect(messages[0]).toEqual({ role: 'system', content: 'SYS' })
-    expect(messages).toHaveLength(1 + MAX_TURNS + 1)
-    expect(messages.at(-1)).toEqual({ role: 'user', content: 'hi' })
-  })
-  it('returns failed with the error when the call throws', async () => {
-    const { client: c } = client(new Error('400 bad'))
-    expect(await askAgent(c, { model: 'm', system: 'S', history: [], message: 'x' })).toEqual({ type: 'failed', error: '400 bad' })
-  })
-})
-```
-
-Run `npx vitest run src/agent` and expect FAIL.
-
-- [ ] **Step 4: Implement `src/agent/decide.ts`.**
-
-```ts
-export const NOT_FOUND = "I couldn't find that in this app."
-
-const MAX_CHOICES = 4
-const MAX_LABEL = 60
-
-export type GoDecision = { type: 'go'; page: string; element?: string; label?: string }
-export type DoDecision = { type: 'do'; action: string; args: Record<string, unknown>; label?: string }
-export type Decision =
-  | GoDecision
-  | DoDecision
-  | { type: 'choose'; message: string; choices: (GoDecision | DoDecision)[] }
-  | { type: 'say'; message: string }
-  | { type: 'off_topic' }
-  | { type: 'failed'; error: string }
-
-type Raw = Record<string, unknown>
-
-function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined
-}
-
-function labelOf(raw: Raw): { label?: string } {
-  const label = text(raw.label)
-  return label ? { label: label.slice(0, MAX_LABEL) } : {}
-}
-
-function goOf(raw: Raw): GoDecision | null {
-  const page = text(raw.page)
-  if (!page) return null
-  const element = text(raw.element)
-  return { type: 'go', page, ...(element ? { element } : {}), ...labelOf(raw) }
-}
-
-function doOf(raw: Raw): DoDecision | null {
-  const action = text(raw.action)
-  if (!action) return null
-  const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args) ? (raw.args as Record<string, unknown>) : {}
-  return { type: 'do', action, args, ...labelOf(raw) }
-}
-
-function choiceOf(raw: unknown): GoDecision | DoDecision | null {
-  if (!raw || typeof raw !== 'object') return null
-  const r = raw as Raw
-  if (r.type === 'go') return goOf(r)
-  return r.type === 'do' ? doOf(r) : null
-}
-
-export function parseDecision(raw: unknown): Decision {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Raw
-  const notFound: Decision = { type: 'say', message: NOT_FOUND }
-  switch (r.type) {
-    case 'go': return goOf(r) ?? notFound
-    case 'do': return doOf(r) ?? notFound
-    case 'choose': {
-      const choices = (Array.isArray(r.choices) ? r.choices : [])
-        .map(choiceOf)
-        .filter((c): c is GoDecision | DoDecision => c !== null)
-        .slice(0, MAX_CHOICES)
-      return { type: 'choose', message: text(r.message) ?? 'Which one?', choices }
-    }
-    case 'say': return text(r.message) ? { type: 'say', message: text(r.message)! } : notFound
-    case 'off_topic': return { type: 'off_topic' }
-    default: return notFound
-  }
-}
-```
-
-- [ ] **Step 5: Implement `src/agent/model.ts`.**
-
-```ts
-import { jsonRequest, parseModelJson, type ChatClient } from '../proxy/llm-client'
-import { errorMessage } from '../errors'
-import { parseDecision, type Decision } from './decide'
-import type { Turn } from './types'
-
-export const MAX_TURNS = 6
-
-export type AgentRequest = { model: string; system: string; history: Turn[]; message: string }
-
-export async function askAgent(client: ChatClient, request: AgentRequest): Promise<Decision> {
-  try {
-    const response = await client.chat.completions.create({
-      model: request.model,
-      ...jsonRequest(client),
-      messages: [
-        { role: 'system', content: request.system },
-        ...request.history.slice(-MAX_TURNS).map(t => ({ role: t.role, content: t.text })),
-        { role: 'user', content: request.message },
-      ],
-    })
-    const content = response.choices[0]?.message.content
-    if (!content) throw new Error('empty response from the model')
-    return parseDecision(parseModelJson(content))
-  } catch (err) {
-    return { type: 'failed', error: errorMessage(err) }
-  }
-}
-```
-
-- [ ] **Step 6: Verify and commit.** Run the full checks; all PASS.
-
-```bash
-git add -A && git commit -m "feat(agent): prompt, model call with history, and decision parsing"
-```
 
 ---
 
