@@ -19,10 +19,14 @@ export function uniqueId(id: string, taken: Set<string>): string {
   return candidate
 }
 
+export function elementId(key: string): string {
+  return snakeCase(key) || 'control'
+}
+
 function elementFrom(key: string, selector: string, taken: Set<string>): GraphElement {
   const role = selector.match(ROLE_SELECTOR)
   const label = role ? role[2].replace(/\\(.)/g, '$1') : words(key)
-  return { id: uniqueId(snakeCase(key), taken), label, ...(role ? { role: role[1] } : {}), selector }
+  return { id: uniqueId(elementId(key), taken), label, ...(role ? { role: role[1] } : {}), selector }
 }
 
 function elementsOf(route: Route): GraphElement[] {
@@ -34,8 +38,15 @@ function elementsOf(route: Route): GraphElement[] {
 
 function addPageAction(elements: GraphElement[], action: PageAction, taken: Set<string>): void {
   const match = elements.find(e => e.selector === action.selector)
-  if (match) match.description = action.description
-  else elements.push({ ...elementFrom(action.name, action.selector, taken), description: action.description })
+  if (!match) {
+    elements.push({ ...elementFrom(action.name, action.selector, taken), description: action.description })
+    return
+  }
+  match.description = action.description
+  const renamed = elementId(action.name)
+  if (taken.has(renamed)) return
+  taken.delete(match.id)
+  match.id = uniqueId(renamed, taken)
 }
 
 function hiddenFields(route: Route): Partial<Page> {

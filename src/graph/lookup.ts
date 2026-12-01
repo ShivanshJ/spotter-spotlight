@@ -1,7 +1,7 @@
 import { matchPattern } from './paths'
 import type { Graph, GraphElement, Page, Surface } from './schema'
 
-export type PageContext = { graph: Graph; page: Page; pattern?: string }
+export type PageContext = { graph: Graph; page: Page; pattern?: string; opened?: Set<string> }
 export type Located = { element: GraphElement; surface?: Surface }
 
 const CLICKABLE_ROLES = new Set(['tab', 'link'])
@@ -28,12 +28,19 @@ function allElements(graph: Graph): GraphElement[] {
   return [...graph.pages.flatMap(p => p.elements ?? []), ...graph.surfaces.flatMap(s => s.elements)]
 }
 
-function isOn(surface: Surface, pattern: string): boolean {
-  return surface.on!.some(p => p === pattern || matchPattern(p, pattern) !== null)
+export function openedSurfaces(graph: Graph): Set<string> {
+  return new Set(allElements(graph).flatMap(e => (e.opens ? [e.opens] : [])))
 }
 
-export function surfacesOn({ graph, page, pattern = page.path }: PageContext): Surface[] {
-  const opened = new Set(allElements(graph).flatMap(e => (e.opens ? [e.opens] : [])))
+// A param entry like /projects/:projectId names a page, not a family of pages, so only entries
+// with a wildcard match by pattern.
+function isOn(surface: Surface, pattern: string): boolean {
+  return surface.on!.some(entry => entry === pattern || (entry.includes('*') && matchPattern(entry, pattern) !== null))
+}
+
+export function surfacesOn(context: PageContext): Surface[] {
+  const { graph, page, pattern = page.path } = context
+  const opened = context.opened ?? openedSurfaces(graph)
   const present = graph.surfaces.filter(s => (s.on ? isOn(s, pattern) : !opened.has(s.id)))
   const ids = new Set(present.map(s => s.id))
   let grew = true
@@ -41,7 +48,7 @@ export function surfacesOn({ graph, page, pattern = page.path }: PageContext): S
     grew = false
     for (const element of [...(page.elements ?? []), ...present.flatMap(s => s.elements)]) {
       const surface = element.opens && !ids.has(element.opens) ? graph.surfaces.find(s => s.id === element.opens) : undefined
-      if (!surface) continue
+      if (!surface || surface.on) continue
       present.push(surface)
       ids.add(surface.id)
       grew = true

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findControlTo, findElement, isClickable, openerOf, selectorOf, surfacesOn, titleOf } from './lookup'
+import { findControlTo, findElement, isClickable, openedSurfaces, openerOf, selectorOf, surfacesOn, titleOf } from './lookup'
 import { parseGraph } from './load'
 import { readConformanceJson } from '../test-helpers/conformance'
 
@@ -20,6 +20,7 @@ describe('selectorOf and isClickable', () => {
     expect(selectorOf({ id: 'a', label: 'Say "hi"', role: 'button' })).toBe('role=button[name="Say \\"hi\\""]')
     expect(selectorOf({ id: 'a', label: 'X', selector: '#x' })).toBe('#x')
     expect(selectorOf({ id: 'a', label: 'X' })).toBeUndefined()
+    expect(selectorOf({ id: 'a', label: 'a\\b', role: 'button' })).toBe('role=button[name="a\\\\b"]')
   })
   it('clicks tabs, links, navigators, openers and revealers only', () => {
     expect(isClickable({ id: 'a', label: 'A', role: 'tab' })).toBe(true)
@@ -46,5 +47,44 @@ describe('surfaces', () => {
     expect(item.element.id).toBe('billing_item')
     expect(item.surface!.id).toBe('account_menu')
     expect(openerOf({ graph, page: page('/projects') }, 'account_menu')!.id).toBe('account')
+  })
+  it('does not match a param entry against a sibling page', () => {
+    const scoped = { ...graph, surfaces: [{ id: 's', on: ['/projects/:projectId'], elements: [] }] }
+    expect(surfacesOn({ graph: scoped, page: page('/projects/new'), pattern: '/projects/new' }).map(s => s.id)).toEqual([])
+    expect(surfacesOn({ graph: scoped, page: page('/projects/:projectId') }).map(s => s.id)).toEqual(['s'])
+  })
+  it('lets on alone decide, so an opener does not pull in a surface with on', () => {
+    const g = { ...graph, surfaces: [
+      { id: 'shell', elements: [{ id: 'o', label: 'O', role: 'button', opens: 'menu' }] },
+      { id: 'menu', on: ['/settings'], elements: [] },
+    ] }
+    expect(surfacesOn({ graph: g, page: page('/projects') }).map(s => s.id)).toEqual(['shell'])
+  })
+  it('uses a view-wide opened set for surfaces whose opener is not in the graph passed in', () => {
+    const g = { ...graph, pages: [], surfaces: [{ id: 'menu', elements: [] }] }
+    expect(surfacesOn({ graph: g, page: { path: '/x' } }).map(s => s.id)).toEqual(['menu'])
+    expect(surfacesOn({ graph: g, page: { path: '/x' }, opened: new Set(['menu']) }).map(s => s.id)).toEqual([])
+  })
+  it('collects every opened surface id', () => {
+    expect([...openedSurfaces(graph)]).toEqual(['account_menu'])
+  })
+  it('follows surfaces that open surfaces', () => {
+    const g = { ...graph, surfaces: [
+      { id: 'a', elements: [{ id: 'oa', label: 'A', role: 'button', opens: 'b' }] },
+      { id: 'b', elements: [{ id: 'ob', label: 'B', role: 'button', opens: 'c' }] },
+      { id: 'c', elements: [] },
+    ] }
+    expect(surfacesOn({ graph: g, page: { path: '/x' } }).map(s => s.id)).toEqual(['a', 'b', 'c'])
+  })
+  it('prefers the page element when ids collide', () => {
+    const g = { ...graph, surfaces: [{ id: 's', elements: [{ id: 'dup', label: 'Surface' }] }] }
+    const p = { path: '/x', elements: [{ id: 'dup', label: 'Page' }] }
+    expect(findElement({ graph: g, page: p }, 'dup')!.element.label).toBe('Page')
+  })
+  it('skips elements with no selector and no role', () => {
+    const g = { ...graph, surfaces: [{ id: 's', elements: [{ id: 'bare', label: 'Bare', to: '/t', opens: 'm' }, { id: 'm', label: 'M', role: 'link', to: '/t' }] }, { id: 'm', elements: [] }] }
+    const context = { graph: g, page: { path: '/x' } }
+    expect(findControlTo(context, '/t')!.element.id).toBe('m')
+    expect(openerOf(context, 'm')).toBeNull()
   })
 })

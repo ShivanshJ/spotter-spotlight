@@ -15,7 +15,7 @@ describe('upgradeV1', () => {
 
   it('folds a page action into the element with the same selector', () => {
     const graph = upgradeV1(v1([{ path: '/a', description: 'A', selectors: { plan: '#plan' }, actions: [{ name: 'change_plan', description: 'Change it', selector: '#plan' }] }]))
-    expect(graph.pages[0].elements).toEqual([{ id: 'plan', label: 'Plan', selector: '#plan', description: 'Change it' }])
+    expect(graph.pages[0].elements).toEqual([{ id: 'change_plan', label: 'Plan', selector: '#plan', description: 'Change it' }])
   })
 
   it('maps reachableFrom, navigable and note', () => {
@@ -35,6 +35,23 @@ describe('upgradeV1', () => {
   it('keeps element ids unique', () => {
     const graph = upgradeV1(v1([{ path: '/a', description: 'A', selectors: { saveButton: '#a', 'save-button': '#b' } }]))
     expect(graph.pages[0].elements!.map(e => e.id)).toEqual(['save_button', 'save_button_2'])
+  })
+})
+
+describe('upgradeV1 ids and labels', () => {
+  it('names keys that snake-case to nothing control, then control_2', () => {
+    const graph = upgradeV1(v1([{ path: '/a', description: 'A', selectors: { '!!': '#a', '??': '#b' } }]))
+    expect(graph.pages[0].elements!.map(e => e.id)).toEqual(['control', 'control_2'])
+  })
+
+  it('keeps the old id when the action name is already taken on the page', () => {
+    const graph = upgradeV1(v1([{ path: '/a', description: 'A', selectors: { plan: '#plan', change_plan: '#other' }, actions: [{ name: 'change_plan', description: 'D', selector: '#plan' }] }]))
+    expect(graph.pages[0].elements!.map(e => e.id)).toEqual(['plan', 'change_plan'])
+  })
+
+  it('unescapes quotes in a role label', () => {
+    const graph = upgradeV1(v1([{ path: '/a', description: 'A', selectors: { hi: 'role=button[name="Say \\"hi\\""]' } }]))
+    expect(graph.pages[0].elements![0].label).toBe('Say "hi"')
   })
 })
 
