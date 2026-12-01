@@ -1,5 +1,6 @@
 import { findRouteByPath } from './site-map'
-import type { SpotterConfig, Route, NavigateStep } from '../types'
+import type { SpotterConfig, Route } from '../types'
+import type { NavigateStep } from '../agent/types'
 
 function linkStep(route: Route): NavigateStep {
   return {

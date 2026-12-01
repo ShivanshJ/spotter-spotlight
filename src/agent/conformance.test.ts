@@ -6,6 +6,7 @@ import { summarizeView } from './summary'
 import { runnableActions } from './actions'
 import { parseDecision } from './decide'
 import { buildAgentPrompt } from './prompt'
+import { navigateReply } from './steps'
 import type { ActionManifest } from './types'
 
 type ViewCase = {
@@ -18,6 +19,7 @@ type ViewCase = {
   expectedParents?: Record<string, string | null>
   expectedCurrent?: { path: string; pattern: string }
 }
+type StepsCase = { name: string; url: string; page: string; element?: string; expected: Record<string, unknown> }
 type SummaryCase = { name: string; graph: unknown; url?: string; deny?: string[]; manifest?: ActionManifest[]; expected: string }
 
 const denying = (deny: string[] | undefined) => (deny ? (p: { path: string }) => !deny.includes(p.path) : undefined)
@@ -62,6 +64,17 @@ describe('decision conformance', () => {
   for (const c of readConformanceJson<{ name: string; raw: unknown; expected: unknown }[]>('decide-cases.json')) {
     it(c.name, () => {
       expect(parseDecision(c.raw)).toEqual(c.expected)
+    })
+  }
+})
+
+describe('steps conformance', () => {
+  const graph = loadConformanceGraph()
+  for (const c of readConformanceJson<StepsCase[]>('steps-cases.json')) {
+    it(c.name, () => {
+      const view = buildView(graph, { url: c.url })
+      const page = view.graph.pages.find(p => p.path === c.page)!
+      expect(navigateReply(view, { page, elementId: c.element })).toEqual({ type: 'navigate', ...c.expected })
     })
   }
 })

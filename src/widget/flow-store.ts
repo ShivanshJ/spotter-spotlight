@@ -1,4 +1,4 @@
-import type { NavigateStep } from '../types'
+import type { NavigateStep } from '../agent/types'
 
 export const FLOW_STORAGE_KEY = 'spotter:flow'
 
@@ -20,6 +20,7 @@ function isStep(value: unknown): value is NavigateStep {
   return (
     typeof step.selector === 'string' &&
     typeof step.description === 'string' &&
+    (step.path === undefined || typeof step.path === 'string') &&
     typeof step.interactionType === 'string' &&
     INTERACTION_TYPES.includes(step.interactionType)
   )

@@ -1,4 +1,4 @@
-import type { NavigateStep } from '../types'
+import type { NavigateStep } from '../agent/types'
 import type { FlowStore } from './flow-store'
 import { linkPathOf } from './flow-steps'
 
@@ -101,10 +101,14 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
   }
 
   async function runStep(run: Run, step: NavigateStep): Promise<boolean> {
-    const path = linkPathOf(step)
+    const path = step.path ?? linkPathOf(step)
     if (path !== null && path === location.pathname) return true
     const element = await deps.waitForElement(step.selector)
     if (run.cancelled) return false
+    if (element && step.interactionType === 'none') {
+      highlighter.highlightStep(step)
+      return true
+    }
     if (element) {
       await interact(run, step, element)
       return true

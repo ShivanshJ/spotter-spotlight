@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { buildNavigateSteps } from './navigate-steps'
 import { findRouteByPath } from './site-map'
 import { loadConformanceConfig, readConformanceJson } from '../test-helpers/conformance'
-import type { NavigateStep } from '../types'
+import type { NavigateStep } from '../agent/types'
 
 type ConformanceCase = {
   name: string

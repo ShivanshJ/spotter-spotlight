@@ -4,7 +4,7 @@ import { summarizeConfig, findRouteByPath } from './site-map'
 import { buildNavigateSteps } from './navigate-steps'
 import { buildView } from './view'
 import { loadConformanceConfig, readConformanceJson, readConformanceText } from '../test-helpers/conformance'
-import type { NavigateStep } from '../types'
+import type { NavigateStep } from '../agent/types'
 
 type ContextCase = {
   name: string

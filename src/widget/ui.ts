@@ -1,4 +1,4 @@
-import type { NavigateStep } from '../types'
+import type { NavigateStep } from '../agent/types'
 
 export interface UIController {
   container: HTMLElement

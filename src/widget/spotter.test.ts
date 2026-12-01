@@ -5,7 +5,7 @@ vi.mock('./client', () => ({ sendQuery: vi.fn() }))
 import { sendQuery } from './client'
 import { createSpotter } from './spotter'
 import type { FlowEvent } from './flow-runner'
-import type { NavigateStep } from '../types'
+import type { NavigateStep } from '../agent/types'
 
 const step = (selector: string, description: string): NavigateStep => ({ selector, description, interactionType: 'click' })
 const THREE_STEPS = [step('#one', 'First'), step('#two', 'Second'), step('#three', 'Third')]

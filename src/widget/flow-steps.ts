@@ -1,4 +1,4 @@
-import type { NavigateStep } from '../types'
+import type { NavigateStep } from '../agent/types'
 
 const LINK_SELECTOR = /^a\[href="([^"]+)"\]$/
 

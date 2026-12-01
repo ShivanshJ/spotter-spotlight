@@ -47,6 +47,15 @@ describe('createFlowStore', () => {
     expect(createFlowStore(storage).load()).toBeNull()
   })
 
+  it('keeps a step path and rejects a non-string one', () => {
+    const storage = memoryStorage()
+    const withPath: Flow = { ...flow, steps: [{ ...flow.steps[0], path: '/b' }] }
+    createFlowStore(storage).save(withPath)
+    expect(createFlowStore(storage).load()).toEqual(withPath)
+    storage.data.set(FLOW_STORAGE_KEY, JSON.stringify({ ...flow, steps: [{ ...flow.steps[0], path: 7 }] }))
+    expect(createFlowStore(storage).load()).toBeNull()
+  })
+
   it('clear removes the flow', () => {
     const storage = memoryStorage()
     const store = createFlowStore(storage)

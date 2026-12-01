@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createFlowRunner, type FlowEvent, type FlowRunnerDeps } from './flow-runner'
 import { createFlowStore, type Flow } from './flow-store'
-import type { NavigateStep } from '../types'
+import type { NavigateStep } from '../agent/types'
 
 const link = (path: string): NavigateStep => ({ selector: `a[href="${path}"]`, description: `go ${path}`, interactionType: 'click' })
 const button = (id: string): NavigateStep => ({ selector: `#${id}`, description: `click ${id}`, interactionType: 'click' })
@@ -119,6 +119,30 @@ describe('skipping and fallback', () => {
     expect(h.location.assign).toHaveBeenCalledWith('/gone')
     expect(h.store.load()?.index).toBe(1)
     expect(h.highlighter.highlightStep).not.toHaveBeenCalled()
+  })
+
+  it('assigns the step path when its element is missing', async () => {
+    const h = build()
+    await begin(h, [{ selector: '#gone', description: 'Billing', interactionType: 'click', path: '/b' }])
+    expect(h.location.assign).toHaveBeenCalledWith('/b')
+  })
+
+  it('skips a step whose path is the current page', async () => {
+    const h = build()
+    h.location.pathname = '/b'
+    await begin(h, [{ selector: '#gone', description: 'Billing', interactionType: 'click', path: '/b' }, button('b')])
+    expect(h.highlighter.highlightStep).toHaveBeenCalledWith(button('b'))
+  })
+
+  it('highlights a final none step and completes without clicking it', async () => {
+    const h = build()
+    const clicks = vi.fn()
+    document.querySelector('#b')!.addEventListener('click', clicks)
+    const none: NavigateStep = { selector: '#b', description: 'B', interactionType: 'none' }
+    await begin(h, [none])
+    expect(h.highlighter.highlightStep).toHaveBeenCalledWith(none)
+    expect(h.events.at(-1)).toEqual({ type: 'flow_completed', stepIndex: 1, totalSteps: 1 })
+    expect(clicks).not.toHaveBeenCalled()
   })
 
   it('emits flow_step_failed and clears the store when a non-link target is missing', async () => {

@@ -1,0 +1,110 @@
+[
+  {
+    "name": "opens the account menu, then clicks the billing item",
+    "url": "https://app.com/projects",
+    "page": "/settings/billing",
+    "expected": {
+      "message": "Taking you to Settings → Billing.",
+      "breadcrumb": ["Settings", "Billing"],
+      "path": "/settings/billing",
+      "steps": [
+        { "selector": "role=button[name=\"Account\"]", "description": "Account", "interactionType": "click" },
+        { "selector": "role=menuitem[name=\"Billing\"]", "description": "Billing", "interactionType": "click", "path": "/settings/billing" }
+      ]
+    }
+  },
+  {
+    "name": "reveals the control after arriving",
+    "url": "https://app.com/projects",
+    "page": "/settings/billing",
+    "element": "change_plan",
+    "expected": {
+      "message": "Taking you to Settings → Billing.",
+      "breadcrumb": ["Settings", "Billing"],
+      "path": "/settings/billing",
+      "steps": [
+        { "selector": "role=button[name=\"Account\"]", "description": "Account", "interactionType": "click" },
+        { "selector": "role=menuitem[name=\"Billing\"]", "description": "Billing", "interactionType": "click", "path": "/settings/billing" },
+        { "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade the subscription plan", "interactionType": "click" }
+      ]
+    }
+  },
+  {
+    "name": "follows the parent chain by links when no control leads there",
+    "url": "https://app.com/projects",
+    "page": "/settings/appearance",
+    "expected": {
+      "message": "Taking you to Settings → Appearance.",
+      "breadcrumb": ["Settings", "Appearance"],
+      "path": "/settings/appearance",
+      "steps": [
+        { "selector": "a[href=\"/settings\"]", "description": "Go to Settings", "interactionType": "click", "path": "/settings" },
+        { "selector": "a[href=\"/settings/appearance\"]", "description": "Go to Appearance", "interactionType": "click", "path": "/settings/appearance" }
+      ]
+    }
+  },
+  {
+    "name": "prefers a control on the current page, such as a tab",
+    "url": "https://app.com/settings",
+    "page": "/settings/billing",
+    "expected": {
+      "message": "Taking you to Settings → Billing.",
+      "breadcrumb": ["Settings", "Billing"],
+      "path": "/settings/billing",
+      "steps": [
+        { "selector": "role=tab[name=\"Billing\"]", "description": "Billing", "interactionType": "click", "path": "/settings/billing" }
+      ]
+    }
+  },
+  {
+    "name": "uses a shared control for the parent, then a link",
+    "url": "https://app.com/settings",
+    "page": "/projects/new",
+    "expected": {
+      "message": "Taking you to Projects → New project.",
+      "breadcrumb": ["Projects", "New project"],
+      "path": "/projects/new",
+      "steps": [
+        { "selector": "role=link[name=\"Projects\"]", "description": "Projects", "interactionType": "click", "path": "/projects" },
+        { "selector": "a[href=\"/projects/new\"]", "description": "Go to New project", "interactionType": "click", "path": "/projects/new" }
+      ]
+    }
+  },
+  {
+    "name": "only highlights a control that changes data",
+    "url": "https://app.com/settings/billing",
+    "page": "/settings/billing",
+    "element": "cancel_subscription",
+    "expected": {
+      "message": "Here it is: Cancel subscription.",
+      "breadcrumb": ["Settings", "Billing"],
+      "path": "/settings/billing",
+      "steps": [
+        { "selector": "role=button[name=\"Cancel subscription\"]", "description": "Cancel subscription", "interactionType": "none" }
+      ]
+    }
+  },
+  {
+    "name": "says so when the user is already there",
+    "url": "https://app.com/settings/billing",
+    "page": "/settings/billing",
+    "expected": { "message": "You're already on Billing.", "breadcrumb": ["Settings", "Billing"], "path": "/settings/billing", "steps": [] }
+  },
+  {
+    "name": "reaches a record page through filled parents",
+    "url": "https://app.com/projects/42/files/9",
+    "page": "/projects/42/settings",
+    "element": "rename",
+    "expected": {
+      "message": "Taking you to Projects → Project → Project settings.",
+      "breadcrumb": ["Projects", "Project", "Project settings"],
+      "path": "/projects/42/settings",
+      "steps": [
+        { "selector": "role=link[name=\"Projects\"]", "description": "Projects", "interactionType": "click", "path": "/projects" },
+        { "selector": "a[href=\"/projects/42\"]", "description": "Go to Project", "interactionType": "click", "path": "/projects/42" },
+        { "selector": "a[href=\"/projects/42/settings\"]", "description": "Go to Project settings", "interactionType": "click", "path": "/projects/42/settings" },
+        { "selector": "role=button[name=\"Rename\"]", "description": "Rename this project", "interactionType": "none" }
+      ]
+    }
+  }
+]
