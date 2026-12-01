@@ -1,40 +1,36 @@
-# Spotter Application Graph v2
+# Spotter Application Graph v2 and the chat agent
 
-Date: 2026-12-01. Status: proposal.
+Date: 2026-12-01. Status: agreed. First build: map v2 + chat (this document). Next build: operations that run from a request.
 
-Spotter has two halves. The **analyzer** reads an app and writes the graph: pages, UI, and what things mean. The **runtime** (widget plus endpoint) uses the graph to answer one of two ways:
+Spotter has two halves. The **analyzer** reads an app and writes the graph. The **runtime** (widget plus endpoint) answers a user's message with one of two outcomes:
 
-- **Go:** "Taking you to Settings → Billing."
-- **Do:** "Done."
+- **Go:** "Taking you to Settings → Billing." It navigates there, clicks the tab or opens the dialog that holds the goal, and points at the control.
+- **Do:** "Done." It runs an operation from wherever the user is, without visiting its page.
 
-The graph is the contract between them and the thing other people build on. v1 grew one field at a time and is not good enough to carry the "I just gave my legacy SaaS an AI interface" moment. This spec replaces it with a format designed around go and do.
+The graph is the contract between the halves and the thing other people build on.
 
-## What v1 gets wrong
+## The agent
 
-Seen while dogfooding on a real app:
+The widget is a chat. Each message gets one model call, given the graph and the last few turns. Every reply is a message, never a dead end.
 
-1. **The model never sees the UI.** `selectors` is a flat `{ name: selector }` map. `analyze` extracts each control's label and role (`extract.ts`) and then drops them, and the prompt summary leaves selectors out entirely. "How do I pay and upgrade" fails even though a Billing button is on every page.
-2. **No shared UI.** The analyzer skips components that most pages import, and that app shell is exactly where Billing, Profile and Log out live. When shell controls do leak in, they are copied onto every page: the dogfood config has six copies of `#billing-button`.
-3. **Two unrelated kinds of action.** Page actions are a single click. Top-level API actions are never executed. Neither takes parameters, and nothing can be added from code.
-4. **Navigation edges are guessed.** `reachableFrom` lists parents, but the links in the code (`<Link to>`, `href`, `navigate('/x')`) are not recorded. So steps can only look for `a[href]`.
-5. **Keeping human edits relies on a heuristic.** A placeholder description means "unreviewed". Every other field is kept or overwritten by special-case rules.
-6. **Nothing for contributors to target.** There is no schema and no extension points.
+| User types | Agent |
+|---|---|
+| "billing", "take me to billing", "where do I pay?" | **Go.** "Taking you to Settings → Billing." It navigates, clicks the tab or dialog opener that reveals the goal, and highlights the control |
+| "change to dark mode" (a runnable operation exists, intent is clear) | **Do.** Runs it and says "Done.", or the operation's own message. Operations marked `confirm` ask first: "Change to dark mode?" [Yes] [No] |
+| "dark mode" (ambiguous) | **Choose.** "1. Change to dark mode  2. Open Appearance settings". "1", the label, or a click runs that choice straight away. Choosing is the confirmation |
+| "dark mode" when the app has nothing like it | **Say.** "This app doesn't have a dark mode setting." It names the closest thing it does have, as a choice when there is one |
+| Not about using the app | **Off topic.** Goes to `onUnhandled` when the host set it. Otherwise one line on what Spotter can do |
 
-Nothing is published to npm or PyPI yet. A breaking v2 is cheap now and expensive later.
+**Replies to an offer are resolved in the widget, without asking the model again.** A choice can't misfire, and nothing goes over the network. "1".."n" picks by number. The exact label picks by label. When only one choice is offered, yes words (yes, y, yeah, yep, sure, ok, okay, confirm, do it, go ahead) pick it. No words (no, n, nope, cancel, stop, never mind, nevermind) cancel any offer, and the reply is "OK." Any other text is a new message to the model.
 
-## Principles
+**When something can't run, the agent goes there instead.** If the model picks an operation that has no implementation, the endpoint turns it into a Go to the operation's `page` and `element`, when those are set.
 
-- **Two verbs.** Every answer either goes to a page, optionally pointing at an element, or does an action. A field earns its place by making one of those more accurate.
-- **Show the model what the user sees.** Labels, not selectors. A selector is only for finding the element.
-- **Facts in the file, behavior in code.** The JSON describes the app and is generated, then edited. Code holds `execute` functions, auth and filters. The file never contains code.
-- **Small required core.** A page needs only `path`. An action needs only `name`, `description` and one way to run. Everything else is optional and additive.
-- **Open by default.** It has a published JSON Schema. Readers ignore unknown fields, and `x-*` fields are reserved for extensions and kept on re-runs.
+## The graph file
 
-## The file: `spotter.graph.json`
+The file is still `spotter.config.json`, now with `"version": "2"`. A v1 file is upgraded in memory when it is loaded (see [Migration](#migration-from-v1)). `analyze` rewrites it as v2.
 
 ```json
 {
-  "$schema": "./node_modules/spotter-sdk/schema/graph.v2.json",
   "version": "2",
   "app": { "name": "Acme", "description": "Invoicing for small agencies" },
   "pages": [
@@ -43,11 +39,11 @@ Nothing is published to npm or PyPI yet. A breaking v2 is cheap now and expensiv
       "path": "/settings/billing",
       "title": "Billing",
       "description": "Change your plan, update your card and download past invoices",
-      "keywords": ["pay", "upgrade", "subscription", "invoice"],
+      "keywords": ["pay", "upgrade", "subscription"],
       "parent": "/settings",
       "elements": [
-        { "id": "change_plan", "label": "Change plan", "role": "button" },
-        { "id": "download_invoice", "label": "Download invoice", "role": "link", "selector": "[data-testid=\"invoice-dl\"]" }
+        { "id": "change_plan", "label": "Change plan", "role": "button", "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade the subscription plan", "reveals": true },
+        { "id": "invoices_tab", "label": "Invoices", "role": "tab" }
       ]
     },
     { "path": "/loading", "hidden": true, "hiddenReason": "Interstitial" }
@@ -57,107 +53,92 @@ Nothing is published to npm or PyPI yet. A breaking v2 is cheap now and expensiv
       "id": "app_shell",
       "description": "Sidebar on every signed-in page",
       "elements": [
-        { "id": "invoices", "label": "Invoices", "role": "link", "to": "/invoices" },
+        { "id": "billing_link", "label": "Billing", "role": "link", "selector": "a[href=\"/settings/billing\"]", "to": "/settings/billing" },
         { "id": "account", "label": "Account", "role": "button", "opens": "account_menu" }
       ]
     },
     {
       "id": "account_menu",
-      "elements": [
-        { "id": "billing", "label": "Billing", "role": "menuitem", "to": "/settings/billing" },
-        { "id": "log_out", "label": "Log out", "role": "menuitem" }
-      ]
+      "elements": [{ "id": "log_out", "label": "Log out", "role": "menuitem" }]
     }
   ],
   "actions": [
     {
-      "name": "change_plan",
-      "description": "Upgrade or downgrade the subscription plan",
-      "page": "/settings/billing",
-      "steps": [{ "click": "change_plan" }]
-    },
-    {
       "name": "change_theme",
       "description": "Change the application theme",
-      "params": { "theme": { "enum": ["light", "dark"] } }
+      "params": { "theme": { "enum": ["light", "dark"] } },
+      "required": ["theme"],
+      "page": "/settings/appearance",
+      "element": "theme_toggle"
     }
   ]
 }
 ```
 
-`change_theme` has no `steps`, so it must be implemented in code (see [Code actions](#code-actions-the-hackable-part)).
+Readers ignore fields they don't know. `x-*` fields are reserved for extensions and kept by `analyze`.
 
 ### Page
 
 | Field | Required | Meaning |
 |---|---|---|
-| `path` | yes | URL path. Params (`/projects/:projectId`, optional `:lang?`) and a trailing splat, as in v1.3 |
-| `title` | no | Page name, used in breadcrumbs ("Settings → Billing"). Defaults to the last static path segment |
-| `description` | no | What the page is for, in users' words. This is what the model matches against |
+| `path` | yes | URL path. Params (`/projects/:projectId`, optional `:lang?`) and a trailing splat work as in v1.3 |
+| `title` | no | Page name, used in breadcrumbs. Default: the last static path segment, capitalized, with `-` and `_` as spaces; `Home` for `/` |
+| `description` | no | What the page is for, in users' words. What the model matches against |
 | `keywords` | no | Words users type that the description lacks ("pay", "upgrade") |
 | `parent` | no | Breadcrumb parent's path. Replaces `reachableFrom` |
-| `elements` | no | Controls on this page (below) |
-| `hidden` | no | `true` means the page is never offered. Replaces `navigable: false` |
+| `elements` | no | Controls on this page |
+| `hidden` | no | `true`: never offered. Replaces `navigable: false` |
 | `hiddenReason` | no | Why it is hidden. Informational |
-| `source` | no | `{ "file": "app/routes/billing.tsx" }`. Lets people find the page; used by adapters and merges |
+| `source` | no | `{ "file": "<path relative to the project>" }`. Informational |
 
 ### Element
 
-An element is a control the user can see, on a page or in a surface.
+A control the user can see, on a page or in a surface.
 
 | Field | Required | Meaning |
 |---|---|---|
 | `id` | yes | snake_case, unique within its page or surface |
-| `label` | yes | Visible text or accessible name. This is what the model sees |
-| `role` | no | `button`, `link`, `menuitem`, `tab`, `switch`, `checkbox`, `textbox`, `combobox` |
-| `selector` | no | CSS or role selector, as in v1. Defaults to `role=<role>[name="<label>"]` |
-| `description` | no | Only when the label isn't enough ("Opens the account menu") |
-| `to` | no | Path this element navigates to. These are the real navigation edges |
-| `opens` | no | Id of the surface it opens (menu, drawer, dialog) |
+| `label` | yes | Visible text or accessible name. What the model sees |
+| `role` | no | `button`, `link`, `menuitem`, `tab`, `switch`, `checkbox`, `textbox`, `combobox`, or any ARIA role |
+| `selector` | no | CSS or role selector, as in v1. Default: `role=<role>[name="<label>"]`. With no role, the element can't be located |
+| `description` | no | What the control lets the user do ("Upgrade or downgrade the subscription plan"). This replaces v1 page actions |
+| `to` | no | Path the control navigates to. A real navigation edge |
+| `opens` | no | Id of the surface the control opens (menu, drawer) |
+| `reveals` | no | `true` when clicking it shows more UI (a dialog, a panel) rather than changing data |
 
-An element is referenced by `id` from the current page, then from the surfaces present there. To be explicit, write `<surface id>:<id>` or `<page path>:<id>`.
+**Which elements Spotter clicks.** On the way to a goal, and for the goal element itself, Spotter clicks elements whose role is `tab` or `link`, or that have `to`, `opens` or `reveals`. Any other goal element is only highlighted. A "Delete" button is never pressed for the user.
 
 ### Surface
 
-A surface is UI shared by many pages: the app shell, a user menu, a command palette.
+UI that many pages share: the app shell, a user menu, a drawer.
 
 | Field | Required | Meaning |
 |---|---|---|
 | `id` | yes | snake_case |
 | `description` | no | Where it appears and what it holds |
-| `on` | no | Page path patterns where it is present. Default: every page that isn't hidden. A surface that some element `opens` is present wherever that element is |
+| `on` | no | Page path patterns where it is present. Default: every page, except a surface some element `opens`, which is present only where that element is |
 | `elements` | yes | As above |
 
-Shared controls appear in the prompt once, not once per page. Menus become reachable: Billing is two clicks away on every page (Account → Billing).
+An element is looked up by `id` among the target page's elements first, then the elements of the surfaces present on that page.
 
-### Action
+### Action (operation)
+
+Something that can be done without visiting a page.
 
 | Field | Required | Meaning |
 |---|---|---|
 | `name` | yes | snake_case, unique |
-| `description` | yes | What it does, for matching |
+| `description` | yes | What it does |
 | `keywords` | no | As for pages |
-| `params` | no | JSON Schema `properties` subset: `type` (string, number, boolean), `enum`, `description`. Optional `required: [...]` sits next to `params` |
-| `page` | no | Where it happens. The runtime goes there first |
-| `steps` | no | UI recipe the widget runs (below). Without `steps`, the action must be implemented in code, or it is not offered and `analyze` warns |
-| `confirm` | no | Ask the user before running. `analyze` sets it for destructive labels (delete, cancel, remove) |
-| `hidden` | no | As for pages |
+| `params` | no | `{ "<name>": { "type"?: "string" \| "number" \| "boolean", "enum"?: [...], "description"?: "..." } }` |
+| `required` | no | Param names that must be given |
+| `page` | no | Where the same thing is done in the UI |
+| `element` | no | The control on `page` that does it |
+| `confirm` | no | Ask before running |
 
-Steps:
+**Implementations.** In this build, an action runs only if the page registers a browser implementation with the same name (`Spotter.action`, below). The next build adds `request` (the HTTP request the UI would make, sent from the browser with the user's session) and server actions. A file action with no implementation is never offered as Do. It still helps the agent Go to its `page` and `element`.
 
-- `{ "go": "/path" }`
-- `{ "click": "<element ref>" }`
-- `{ "fill": "<element ref>", "value": "{param}" }`
-
-In guided mode the widget highlights each click and waits for the user. In auto mode it performs the clicks and then says "Done." `fill` comes in phase B, because React-controlled inputs need the native value setter plus an `input` event.
-
-v1's top-level API actions (`intent`, `endpoint`) are dropped. They were never executed, and server code actions (below) do the same job with the host's own auth.
-
-## Code actions (the hackable part)
-
-Behavior lives in code and is registered at runtime. A code action can run in the browser or on the server.
-
-**Browser.** It runs as the user, exactly like a click would:
+## Browser actions (the hackable part)
 
 ```ts
 Spotter.init({ proxyUrl: '/api/spotter' })
@@ -166,193 +147,121 @@ Spotter.action({
   name: 'change_theme',
   description: 'Change the application theme',
   params: { theme: { enum: ['light', 'dark'] } },
-  execute: async ({ theme }) => { setTheme(theme); return `Switched to ${theme} mode` },
+  required: ['theme'],
+  execute: async ({ theme }) => { setTheme(theme); return `Switched to ${theme} mode.` },
 })
 ```
 
-**Server.** It runs inside the host's endpoint, after the host's own auth middleware:
-
-```ts
-createSpotterProxy({
-  config, llm,
-  actions: [{
-    name: 'resend_invoice',
-    description: 'Email an invoice to the customer again',
-    params: { invoiceId: { type: 'string' } },
-    required: ['invoiceId'],
-    confirm: true,
-    execute: async ({ invoiceId }, req) => { await invoices.resend(invoiceId, req.user); return 'Sent.' },
-  }],
-})
-```
-
-Python mirrors this: `create_spotter_proxy(actions=[...])`.
-
-How code actions combine with the file:
-
-- **Advertising.** The widget sends a manifest of its browser actions with each query: name, description and params, never `execute`. The endpoint adds them, and its own server actions, to the per-request view.
-- **Precedence.** A code action with the same name as a file action takes over its `execute`. Fields set in the file, such as `description`, `keywords` and `confirm`, still apply, so a non-developer can tune wording without touching code.
-- **Trust.**
-  - A browser manifest can only affect that user's own session.
-  - Server actions validate `args` against `params` before `execute` runs, and they get `req` so the host checks permissions as it would in any API handler.
-  - `confirm` is a UX guard, not authorization.
-- **Packs.** Because an action is just an object, an npm package can export a list of them (`spotter-actions-stripe-portal`). This is how integrations ship.
+- **Manifest.** With each message, the widget sends a manifest of its registered actions: `name`, `description`, `params`, `required`, `confirm`. Never `execute`.
+- **Precedence.** A registered action with the same name as a file action takes the file's `description`, `keywords`, `confirm`, `page` and `element` when the file sets them. Wording can be tuned without code.
+- **Return value.** `execute` may return a string, shown as the reply. Otherwise the reply is "Done." If it throws, the reply is "That didn't work: <message>".
+- **Trust.** The manifest only affects that user's own session. Browser actions run as the user, like a click would.
 
 ## What the model sees
 
-The per-request view (v1.3's params filling and `routeFilter`, unchanged) is rendered as:
+The system message is the routing prompt plus the summary of the per-request view. The last turns of the conversation follow as user and assistant messages (at most 6), then the new message.
 
 ```
-App: Acme. Invoicing for small agencies.
-
 Pages:
   - /settings: "Settings" Account settings hub
-  - /settings/billing: "Billing" Change your plan, update your card and download past invoices (also: pay, upgrade, subscription, invoice) [in: /settings]
-      controls: Change plan (button), Download invoice (link)
+  - /settings/billing: "Billing" Change your plan, update your card and download past invoices (also: pay, upgrade, subscription) [in: /settings]
+      controls: change_plan "Change plan" (button): Upgrade or downgrade the subscription plan; invoices_tab "Invoices" (tab)
 
-On every page (app_shell):
-  controls: Invoices (link → /invoices), Account (button, opens account_menu)
-account_menu:
-  controls: Billing (menuitem → /settings/billing), Log out (menuitem)
+Shared controls:
+  app_shell (every page):
+      controls: billing_link "Billing" (link → /settings/billing); account "Account" (button, opens account_menu)
+  account_menu:
+      controls: log_out "Log out" (menuitem)
 
 Actions:
-  - change_plan [on /settings/billing]: Upgrade or downgrade the subscription plan
-  - change_theme(theme: "light" | "dark"): Change the application theme
-  - resend_invoice(invoiceId: string) [asks first]: Email an invoice to the customer again
+  - change_theme(theme: "light" | "dark"): Change the application theme [in the UI: /settings/appearance]
 ```
 
-The model must return a JSON object, one of:
+- Pages are listed in config order. Each lists at most 20 controls, then `+N more`.
+- `Actions:` lists only runnable actions (registered in the browser). With none, it reads `Actions:\n  (none)`.
+- A param that isn't required is written `name?`.
 
-- `{"type":"navigate","page":"/settings/billing","element":"change_plan"}`, where `element` is optional
-- `{"type":"act","action":"change_theme","args":{"theme":"dark"}}`
-- `{"type":"none"}`
+The model returns a JSON object, one of:
 
-Budget: about 60 pages × 6 controls × 5 tokens, roughly 2 to 3k tokens, and the prefix is cacheable. Each page lists at most 20 controls, ranked with `to` and `opens` links first. Pages with more get a "+N more" note.
+| Output | Meaning |
+|---|---|
+| `{"type":"go","page":"<path>"}` | Take the user to a page |
+| `{"type":"go","page":"<path>","element":"<control id>"}` | Take the user there and reveal or point at a control |
+| `{"type":"do","action":"<name>","args":{...}}` | Run an action |
+| `{"type":"choose","message":"...","choices":[...]}` | 2 to 4 go or do objects, each with a `label`. Also used with 1 choice to offer the closest match after saying something doesn't exist |
+| `{"type":"say","message":"..."}` | Nothing matches, or one detail is missing. Name the closest thing the app has |
+| `{"type":"off_topic"}` | Not about using this app |
+
+The endpoint validates every output against the view: unknown pages, controls and actions are dropped. A `choose` left with no valid choices becomes a `say`. An unknown `go` or `do` becomes "I couldn't find that in this app."
 
 ## Responses (endpoint → widget)
 
-| `type` | Fields | Widget does |
+| `type` | Fields | Widget |
 |---|---|---|
-| `navigate` | `steps`, `breadcrumb` (titles), `message` | Says "Taking you to Settings → Billing." and runs the steps |
-| `act` | `action`, `args`, `confirm?` | Runs the browser action (asks first if `confirm`) and says its return value, or "Done." |
-| `done` | `action`, `message` | The server ran it. Shows the message |
-| `confirm` | `action`, `args`, `message` | Asks the user. On yes, sends the query again with `confirmed: { action, args }`, and the endpoint runs it without asking the model again |
-| `unhandled`, `error` | as v1 | as v1 |
+| `navigate` | `message`, `steps`, `path`, `breadcrumb` | Shows the message, runs the steps |
+| `run` | `action`, `args` | Runs the browser action, shows its result |
+| `offer` | `message`, `choices: [{ label, reply }]` (`reply` is a `navigate` or `run` response) | Shows the message and numbered choice buttons, and remembers the offer |
+| `answer` | `message` | Shows the message |
+| `unhandled` | `query`, `message` | Calls `onUnhandled(query)` if set, otherwise shows the message |
+| `error` | `message` | "Something went wrong. Please try again." |
 
-File actions with `steps` come back as `navigate` with `action` set, so guided and auto mode work as they do today.
+- A `do` on an action with `confirm` becomes an `offer` with one choice, labeled "Yes", and the message "<description>?".
+- A `do` on a non-runnable action becomes a `navigate` to its `page` and `element` when those are set. Otherwise it is "I couldn't find that in this app."
+- Args are checked against `params`: unknown names are dropped, enum values must match, numbers and booleans are coerced from strings. A missing required arg becomes `answer`: "What <param> should I use?"
 
 ## Navigation steps
 
-To reach page P, optionally pointing at element E, from the current page C:
+To reach page P from the current page C, optionally revealing element E:
 
-1. If P is C, skip to E.
-2. **Direct element.** An element on C, or in a surface present on C, has `to: P`. If it sits in a surface some element `opens`, click that opener first (Account, then Billing).
-3. **Parent chain.** Reach P's `parent` the same way, then link from it.
-4. **Fallback.** `a[href="P"]`, otherwise a direct URL change, as today.
-5. **Element.** If E is set, highlight or click it, opening its surface first if it is in one.
+1. If C is P, there are no page steps.
+2. **Direct control.** Find an element with `to: P` on C or in a surface present on C. If it sits in a surface that some element present on C `opens`, click that opener first. Then click the element.
+3. **Parent chain.** Otherwise, the steps to reach P's `parent` (when it is a page in the view), then a link step to P. The chain stops after 3 parents.
+4. A link step is `a[href="<path>"]`. Every step that navigates (a link step, or a control with `to`) carries `path`. If its element isn't on the page, the widget changes the URL to `path` directly. A navigating step whose `path` is the current page is skipped.
+5. **Reveal E.** If E is in a surface that an element on P `opens`, click the opener first. E itself is clicked when it is clickable (see [Element](#element)), otherwise highlighted.
 
-## Analyzer changes
+The message is "Taking you to <breadcrumb>." The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
 
-- **Keep labels and roles.** Each control is already extracted with `label` and `role`. Write them as elements instead of discarding them.
-- **Shared components become surfaces.** A component imported by most pages is analyzed once into `app_shell`, with `on` set to the pages that import it. It is no longer skipped or copied onto every page.
-- **Record link edges.** String paths in `<Link to>`, `<NavLink>`, `<a href>`, `router.push()`, `navigate()` and `redirect()` become `to` on the element.
-- **Menus.** A trigger and content pair, recognized through [semantics packs](#extension-points), becomes a surface plus `opens`.
-- **With a key:** the model writes `title`, `description`, `keywords`, `hidden` and actions whose steps reference element ids.
-- **Without a key:** the description is built from the title and labels ("Billing: Change plan, Download invoice"), instead of "Billing page". Matching then works on day one.
+**Widget modes.** The default mode becomes `auto`: Spotter clicks the steps for the user. `guided` highlights each step and waits for the user's click. In both modes, a highlight-only goal ends the flow with the highlight showing.
 
-## Keeping human edits: three-way merge
+## Analyzer
 
-`analyze` writes what it generated to `.spotter/graph.base.json`, and that file is committed. On a re-run, each field is merged three ways:
-
-| Field in the file | Result |
-|---|---|
-| Same as base (nobody edited it) | Take the fresh value |
-| Different from base (a person edited it) | Keep the edit |
-| Not in base (a person added it) | Keep it |
-
-A page or element that disappeared from code is removed if nobody edited it. If someone did, it is kept and `analyze` reports it. Without a base file, v1's rules apply. This replaces every special-case "kept on re-run" rule.
-
-## Extension points
-
-What the open format lets people contribute:
-
-| Contribution | Mechanism | Phase |
-|---|---|---|
-| Framework adapters (Angular, SvelteKit, Nuxt, Remix) | Adapter module | C |
-| React and Angular component detectors, component semantics (MUI, Radix, Headless UI, internal design systems) | Semantics pack (JSON, no code) | C |
-| Custom actions, integrations | Code actions, action packs (npm) | B |
-| Hosted apps (Salesforce, HubSpot), auth for crawling | Remote adapter: crawls a running app with a login | later, with the live harness |
-| Anything else | `x-*` fields on any object | A |
-
-**Adapter.** It turns a project into a fragment of the graph. The built-in React Router, Vue Router and Next.js analyzers are refactored onto this interface, so contributors copy a working example.
-
-```ts
-export interface SpotterAdapter {
-  name: string
-  detect(project: Project): boolean | Promise<boolean>
-  analyze(project: Project): Promise<GraphFragment>   // same schema; pages, surfaces, actions
-}
-```
-
-Adapters are loaded with `spotter-sdk analyze --adapter <package or path>` or from `"spotter": { "adapters": [...] }` in `package.json`. Their fragments are merged by page path and element id.
-
-**Semantics pack.** It teaches the analyzer what a component library's components are:
-
-```json
-{
-  "name": "radix-ui",
-  "components": {
-    "DropdownMenu.Trigger": { "opens": "menu" },
-    "DropdownMenu.Item": { "role": "menuitem" },
-    "Switch.Root": { "role": "switch" },
-    "Tabs.Trigger": { "role": "tab" }
-  }
-}
-```
+- **Elements.** Each control becomes an element with `id` (snake_case), `label`, `role` and `selector`.
+- **Links.** `<Link to>`, `<NavLink to>`, `<a href>`, `<RouterLink to>`, `<router-link to>` with a static path starting with `/` become `role: "link"` elements with `to`, selector `a[href="<path>"]`. `onClick` handlers calling `navigate('/x')`, `router.push('/x')` or `push('/x')` add `to` to the control.
+- **Reveals.** A tag ending in `DialogTrigger`, `ModalTrigger`, `SheetTrigger`, `PopoverTrigger`, `DrawerTrigger` or `MenuTrigger`, or an `onClick` that calls `set...Open(true)`, `set...Show(true)`, `set...Visible(true)` or `setIs...Open(true)`, sets `reveals: true`.
+- **The app shell.** Components imported by most pages (the existing threshold) are scanned once into the `app_shell` surface. `on` lists the pages that import them, and is left out when that is every page. Their controls no longer repeat on each page.
+- **With a key,** the model writes `title`, `description`, `keywords` (up to 6), `hidden` with a reason, and descriptions for up to 8 key controls by id.
+- **Without a key,** the description is "<title>: <first 5 labels>" when the page has labels, instead of "<Path> page". `hidden` comes from the rules.
+- **Keeping edits on re-run.** The v1 rules carry over:
+  - A page whose description is generated (the placeholder, or the label summary rebuilt from that page's own title and elements in the existing file) is unreviewed and refreshed.
+  - A reviewed page keeps `title`, `description`, `keywords`, `hidden`, `hiddenReason`, `parent` and its element descriptions.
+  - `hidden: false` is always kept.
+  - Elements are rebuilt from the scan.
+  - `actions`, `app` and surfaces other than `app_shell` are kept as written.
 
 ## Migration from v1
-
-The runtime loads v1 by upgrading it in memory. `analyze` rewrites the file as v2 and renames it.
 
 | v1 | v2 |
 |---|---|
 | `routes` | `pages` |
 | `reachableFrom[0]` | `parent` |
 | `navigable: false`, `note` | `hidden: true`, `hiddenReason` |
-| `selectors: { key: sel }` | `elements: [{ id: key, label: <from the role selector's name, else key in words>, selector: sel }]` |
-| route `actions[]` | top-level `actions` with `page` and `steps: [{ click: <element> }]` |
-| top-level `actions` (API) | dropped, with a warning. Use a server code action |
-| `role` | dropped. Use `routeFilter` |
-| `mcpServers` | dropped until MCP tools are actions (later) |
+| `selectors: { key: sel }` | `elements`: `{ id: snake(key), label, role, selector: sel }`. Label and role come from a role selector; otherwise the label is the key in words |
+| route `actions[]` | The element with the same selector gets `description`. With no such element, a new element `{ id: name, label: name in words, selector, description }` is added |
+| top-level `actions` (API) | dropped |
+| `role`, `mcpServers` | dropped |
 
-## Phases
+## Event log and eval
 
-**A. Map v2.** This fixes the dogfood failure.
+- `responseType` gains `run` and `offer`. `actionName` is set for `run`. `element` (new, optional) is the control a `navigate` reveals. `offered` (new, optional) lists the offer's choices as `{ routePath?, actionName? }`.
+- **Matching an expected page.** `eval` counts it as reached when the reply goes there or offers it as a choice.
+- **Matching an expected action.** The question file's `action` column matches a run action, an offered action, or the revealed `element`, so v1 page-action names still score.
+- **Offered hits** are also counted separately.
+- **Declines.** A decline is expected to be an `answer` or `unhandled`.
 
-- Zod schema, the published JSON Schema, and the v1 loader.
-- Analyzer: elements with labels, the app-shell surface, link edges, keywords, and descriptions without a key.
-- The summary, the prompt, the step resolution and the breadcrumb message.
-- Three-way merge.
-- Conformance fixtures for the summary, the prompt and the steps, in TypeScript and Python.
+## Later builds
 
-Done when, on an app analyzed with no key, "how do I pay and upgrade" reaches billing through the shell control, and the `eval` score on the dogfood question set goes up.
-
-**B. Act.**
-
-- File actions with steps, run in auto mode ending in "Done."
-- `Spotter.action`, server actions (Node and Python), and the `act`, `done` and `confirm` responses.
-- `fill` steps.
-- Event log: `responseType: "act"`, `actionName`, the outcome.
-
-**C. Open.**
-
-- Adapter interface (refactoring the built-ins), `--adapter`, semantics packs for Radix, MUI and Headless UI.
-- An adapter authoring guide, and the schema published with the package.
-
-**Later.** Declarative HTTP actions (if code actions prove insufficient), MCP tools as actions, the live crawler with remote and auth adapters, and records ("open invoice 1042").
-
-## Decisions needed
-
-1. **Rename the file** `spotter.config.json` → `spotter.graph.json`. Recommended: it is the graph, not runtime config, and nothing is published yet.
-2. **Drop declarative API actions** in favor of server code actions for now. Recommended: they were never executed, and code gets auth right for free.
-3. **Commit `.spotter/graph.base.json`** for the merge. Recommended: without it, teammates' re-runs can't tell edits from stale output.
+1. **Operations that run from a request.** `request` on actions, from HTML forms (submitted in the background with the user's session, CSRF and hidden fields read from the form's page), API calls traced in handlers, and OpenAPI. Server actions in `createSpotterProxy({ actions })`.
+2. **Open format.** A published JSON Schema, an adapter interface (with the built-in analyzers refactored onto it), semantics packs, an authoring guide.
+3. **Three-way merge** against a committed `.spotter/graph.base.json`, replacing the re-run rules.
+4. **Crawler** for apps without a supported frontend (legacy, server-rendered), and records ("open invoice 1042").
+5. **Rename** `spotter.config.json` to `spotter.graph.json`.
