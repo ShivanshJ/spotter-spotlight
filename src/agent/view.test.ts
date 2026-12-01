@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildView, pageContext } from './view'
+import { buildView, currentContext, pageContext } from './view'
 import { parseGraph } from '../graph/load'
 import { surfacesOn } from '../graph/lookup'
 
@@ -33,5 +33,11 @@ describe('buildView', () => {
     const graph = parseGraph({ version: '1', pages: [{ path: '/p/:id' }] })
     const view = buildView(graph, { url: 'https://a.com/p/3' })
     expect(pageContext(view, view.graph.pages[0]).pattern).toBe('/p/:id')
+  })
+
+  it('gives the current page as a context, even when it is hidden', () => {
+    const graph = parseGraph({ version: '1', pages: [{ path: '/a' }, { path: '/paywall', hidden: true, parent: '/a' }] })
+    const context = currentContext(buildView(graph, { url: 'https://a.com/paywall' }))
+    expect([context.page.path, context.pattern, context.page.parent]).toEqual(['/paywall', '/paywall', '/a'])
   })
 })

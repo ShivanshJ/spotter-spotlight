@@ -94,13 +94,17 @@ export function fillPattern(
   return '/' + out.join('/')
 }
 
-export function paramsFromPath(paths: string[], pathname: string): Record<string, string> {
-  let best: { score: number; params: Record<string, string> } | null = null
+export function bestMatch(paths: string[], pathname: string): { pattern: string; params: Record<string, string> } | null {
+  let best: { pattern: string; params: Record<string, string>; score: number } | null = null
   for (const pattern of paths) {
     const params = matchPattern(pattern, pathname)
     if (!params) continue
     const score = specificity(pattern)
-    if (!best || score > best.score) best = { score, params }
+    if (!best || score > best.score) best = { pattern, params, score }
   }
-  return best?.params ?? {}
+  return best && { pattern: best.pattern, params: best.params }
+}
+
+export function paramsFromPath(paths: string[], pathname: string): Record<string, string> {
+  return bestMatch(paths, pathname)?.params ?? {}
 }

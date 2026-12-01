@@ -1,18 +1,20 @@
 // The per-request view: pages the host's filter allows, with params filled from the current page.
 // Pages it can't fill are left out. Spec: "Routes with params" in docs/graph-format.md.
-import { currentPathname, fillPattern, isDynamic, paramsFromPath } from '../graph/paths'
+import { bestMatch, currentPathname, fillPattern, isDynamic, paramsFromPath } from '../graph/paths'
 import { openedSurfaces, type PageContext } from '../graph/lookup'
 import type { Graph, GraphElement, Page } from '../graph/schema'
 
 // `opened` holds the ids of surfaces some element opens, worked out on the full graph, so a surface
 // whose opener sits on a page this user can't see is not mistaken for one shown on every page.
-export type View = { graph: Graph; patternOf: Map<string, string>; opened: Set<string> }
+//
+// `current` is the full-graph page the user is on, even when it is hidden or filtered out, because
+// navigation starts from it.
+export type View = { graph: Graph; patternOf: Map<string, string>; opened: Set<string>; current: { page: Page; pattern: string } }
 export type ViewOptions = { url?: string; allow?: (page: Page) => boolean }
 
 type Concrete = (path: string) => string | null
 
-function concreteFor(graph: Graph, url: string | undefined): Concrete {
-  const pathname = currentPathname(url)
+function concreteFor(graph: Graph, pathname: string): Concrete {
   const paths = graph.pages.map(p => p.path)
   const known = pathname ? paramsFromPath(paths, pathname) : {}
   const staticPaths = new Set(paths.filter(p => !isDynamic(p)))
@@ -39,21 +41,50 @@ function concretePage(page: Page, path: string, concrete: Concrete): Page {
   }
 }
 
+function withoutAbsentParents(pages: Page[]): Page[] {
+  const present = new Set(pages.map(p => p.path))
+  return pages.map(page => {
+    if (!page.parent || present.has(page.parent)) return page
+    const withoutParent = { ...page }
+    delete withoutParent.parent
+    return withoutParent
+  })
+}
+
+function currentOf(graph: Graph, pathname: string, concrete: Concrete): View['current'] {
+  const match = pathname ? bestMatch(graph.pages.map(p => p.path), pathname) : null
+  const page = match && graph.pages.find(p => p.path === match.pattern)
+  if (!match || !page) return { page: { path: pathname }, pattern: pathname }
+  return { page: concretePage(page, pathname, concrete), pattern: match.pattern }
+}
+
 export function buildView(graph: Graph, options: ViewOptions = {}): View {
-  const concrete = concreteFor(graph, options.url)
+  const pathname = currentPathname(options.url)
+  const concrete = concreteFor(graph, pathname)
+  const staticPaths = new Set(graph.pages.map(p => p.path).filter(p => !isDynamic(p)))
   const patternOf = new Map<string, string>()
-  const pages: Page[] = []
+  const collected: Page[] = []
   for (const page of graph.pages) {
     if (page.hidden === true || (options.allow && !options.allow(page))) continue
     const path = concrete(page.path)
     if (path === null || patternOf.has(path)) continue
+    if (isDynamic(page.path) && staticPaths.has(path)) continue
     patternOf.set(path, page.path)
-    pages.push(concretePage(page, path, concrete))
+    collected.push(concretePage(page, path, concrete))
   }
   const surfaces = graph.surfaces.map(s => ({ ...s, elements: s.elements.map(e => fillTo(e, concrete)) }))
-  return { graph: { ...graph, pages, surfaces }, patternOf, opened: openedSurfaces(graph) }
+  return {
+    graph: { ...graph, pages: withoutAbsentParents(collected), surfaces },
+    patternOf,
+    opened: openedSurfaces(graph),
+    current: currentOf(graph, pathname, concrete),
+  }
 }
 
 export function pageContext(view: View, page: Page): PageContext {
   return { graph: view.graph, page, pattern: view.patternOf.get(page.path) ?? page.path, opened: view.opened }
+}
+
+export function currentContext(view: View): PageContext {
+  return { graph: view.graph, page: view.current.page, pattern: view.current.pattern, opened: view.opened }
 }

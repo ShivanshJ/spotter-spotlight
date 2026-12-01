@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 const paramFields = {
   type: z.enum(['string', 'number', 'boolean']).optional(),
-  enum: z.array(z.union([z.string(), z.number()])).optional(),
+  enum: z.array(z.union([z.string(), z.number()])).min(1).optional(),
   description: z.string().optional(),
 }
 

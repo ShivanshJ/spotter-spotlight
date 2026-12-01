@@ -2,29 +2,180 @@
   {
     "name": "no record context leaves out pages with params, splats and hidden pages",
     "url": "https://app.com/settings",
-    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new"]
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new"
+    ]
   },
   {
     "name": "fills params by name and fills parents",
     "url": "https://app.com/projects/42",
-    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new", "/projects/42", "/projects/42/settings"],
-    "expectedPatterns": { "/projects/42/settings": "/projects/:projectId/settings" },
-    "expectedParents": { "/projects/42/settings": "/projects/42" }
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new",
+      "/projects/42",
+      "/projects/42/settings"
+    ],
+    "expectedPatterns": {
+      "/projects/42/settings": "/projects/:projectId/settings"
+    },
+    "expectedParents": {
+      "/projects/42/settings": "/projects/42"
+    }
   },
   {
     "name": "fills params by position from a page not in the graph",
     "url": "https://app.com/projects/42/files/9",
-    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new", "/projects/42", "/projects/42/settings"]
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new",
+      "/projects/42",
+      "/projects/42/settings"
+    ]
   },
   {
     "name": "a static page is never read as a param",
     "url": "https://app.com/projects/new",
-    "expectedPaths": ["/settings", "/settings/billing", "/settings/appearance", "/projects", "/projects/new"]
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new"
+    ]
   },
   {
     "name": "the host filter removes pages",
     "url": "https://app.com/settings",
-    "deny": ["/settings/billing"],
-    "expectedPaths": ["/settings", "/settings/appearance", "/projects", "/projects/new"]
+    "deny": [
+      "/settings/billing"
+    ],
+    "expectedPaths": [
+      "/settings",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new"
+    ]
+  },
+  {
+    "name": "current is the page matching the path, even when hidden",
+    "url": "https://app.com/paywall",
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new"
+    ],
+    "expectedCurrent": {
+      "path": "/paywall",
+      "pattern": "/paywall"
+    }
+  },
+  {
+    "name": "current is filled to the concrete path",
+    "url": "https://app.com/projects/42/settings",
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new",
+      "/projects/42",
+      "/projects/42/settings"
+    ],
+    "expectedCurrent": {
+      "path": "/projects/42/settings",
+      "pattern": "/projects/:projectId/settings"
+    }
+  },
+  {
+    "name": "current is the bare path when no page matches",
+    "url": "https://app.com/nowhere",
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new"
+    ],
+    "expectedCurrent": {
+      "path": "/nowhere",
+      "pattern": "/nowhere"
+    }
+  },
+  {
+    "name": "a parent that the host filter removed is dropped",
+    "url": "https://app.com/settings",
+    "deny": [
+      "/projects"
+    ],
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/settings/appearance",
+      "/projects/new"
+    ],
+    "expectedParents": {
+      "/projects/new": null,
+      "/settings/billing": "/settings"
+    }
+  },
+  {
+    "name": "a hidden parent is dropped",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/secret",
+          "hidden": true
+        },
+        {
+          "path": "/secret/child",
+          "parent": "/secret"
+        }
+      ]
+    },
+    "url": "https://app.com/",
+    "expectedPaths": [
+      "/secret/child"
+    ],
+    "expectedParents": {
+      "/secret/child": null
+    }
+  },
+  {
+    "name": "a static page wins over a dynamic page that fills to the same path",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/projects/:projectId"
+        },
+        {
+          "path": "/projects/new"
+        },
+        {
+          "path": "/projects/:projectId/tasks/:taskId"
+        }
+      ]
+    },
+    "url": "https://app.com/projects/new/tasks/5",
+    "expectedPaths": [
+      "/projects/new",
+      "/projects/new/tasks/5"
+    ],
+    "expectedPatterns": {
+      "/projects/new": "/projects/new"
+    }
   }
 ]

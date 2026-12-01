@@ -13,4 +13,22 @@ describe('runnableActions', () => {
   it('returns nothing without a manifest', () => {
     expect(runnableActions(graph)).toEqual([])
   })
+  it('lets the last of a repeated name win', () => {
+    expect(runnableActions(graph, [{ name: 'b', description: 'first' }, { name: 'b', description: 'second' }])).toEqual([{ name: 'b', description: 'second' }])
+  })
+  it('keeps only the manifest fields', () => {
+    const extra = { name: 'b', description: 'B', execute: () => 'x', page: '/p', keywords: ['k'] }
+    expect(runnableActions(graph, [extra])).toEqual([{ name: 'b', description: 'B' }])
+  })
+  it('asks first when either side says so', () => {
+    const plain = parseGraph({ version: '1', pages: [], actions: [{ name: 'c', description: 'C' }, { name: 'd', description: 'D', confirm: true }] })
+    expect(runnableActions(plain, [{ name: 'c', description: 'C', confirm: true }, { name: 'd', description: 'D' }, { name: 'e', description: 'E', confirm: false }])).toEqual([
+      { name: 'c', description: 'C', confirm: true },
+      { name: 'd', description: 'D', confirm: true },
+      { name: 'e', description: 'E' },
+    ])
+  })
+  it('prefers manifest params over file params', () => {
+    expect(runnableActions(graph, [{ name: 'a', description: 'A', params: { q: { type: 'number' } } }])[0].params).toEqual({ q: { type: 'number' } })
+  })
 })

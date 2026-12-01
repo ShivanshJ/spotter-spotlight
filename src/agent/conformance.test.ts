@@ -1,21 +1,34 @@
 import { describe, it, expect } from 'vitest'
+import { parseGraph } from '../graph/load'
 import { readConformanceJson, loadConformanceGraph, readConformanceText } from '../test-helpers/conformance'
 import { buildView } from './view'
 import { summarizeView } from './summary'
 import { runnableActions } from './actions'
 import type { ActionManifest } from './types'
 
-type ViewCase = { name: string; url: string; deny?: string[]; expectedPaths: string[]; expectedPatterns?: Record<string, string>; expectedParents?: Record<string, string> }
+type ViewCase = {
+  name: string
+  graph?: unknown
+  url: string
+  deny?: string[]
+  expectedPaths: string[]
+  expectedPatterns?: Record<string, string>
+  expectedParents?: Record<string, string | null>
+  expectedCurrent?: { path: string; pattern: string }
+}
+type SummaryCase = { name: string; graph: unknown; url?: string; deny?: string[]; manifest?: ActionManifest[]; expected: string }
+
+const denying = (deny: string[] | undefined) => (deny ? (p: { path: string }) => !deny.includes(p.path) : undefined)
 
 describe('view conformance', () => {
-  const graph = loadConformanceGraph()
   for (const c of readConformanceJson<ViewCase[]>('view-cases.json')) {
     it(c.name, () => {
-      const deny = new Set(c.deny ?? [])
-      const view = buildView(graph, { url: c.url, allow: c.deny ? p => !deny.has(p.path) : undefined })
+      const graph = c.graph ? parseGraph(c.graph) : loadConformanceGraph()
+      const view = buildView(graph, { url: c.url, allow: denying(c.deny) })
       expect(view.graph.pages.map(p => p.path)).toEqual(c.expectedPaths)
       for (const [path, pattern] of Object.entries(c.expectedPatterns ?? {})) expect(view.patternOf.get(path)).toBe(pattern)
-      for (const [path, parent] of Object.entries(c.expectedParents ?? {})) expect(view.graph.pages.find(p => p.path === path)?.parent).toBe(parent)
+      for (const [path, parent] of Object.entries(c.expectedParents ?? {})) expect(view.graph.pages.find(p => p.path === path)?.parent ?? null).toBe(parent)
+      if (c.expectedCurrent) expect({ path: view.current.page.path, pattern: view.current.pattern }).toEqual(c.expectedCurrent)
     })
   }
 })
@@ -27,4 +40,12 @@ describe('summary conformance', () => {
     const actions = runnableActions(graph, readConformanceJson<ActionManifest[]>('manifest.json'))
     expect(summarizeView(view, actions)).toBe(readConformanceText('graph-summary.txt'))
   })
+
+  for (const c of readConformanceJson<SummaryCase[]>('summary-cases.json')) {
+    it(c.name, () => {
+      const graph = parseGraph(c.graph)
+      const view = buildView(graph, { url: c.url, allow: denying(c.deny) })
+      expect(summarizeView(view, runnableActions(graph, c.manifest))).toBe(c.expected)
+    })
+  }
 })

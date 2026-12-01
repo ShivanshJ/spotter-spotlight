@@ -21,4 +21,9 @@ describe('parseGraph', () => {
     expect(() => parseGraph({ version: '2', pages: [] })).toThrow()
     expect(() => parseGraph(null)).toThrow()
   })
+
+  it('rejects an empty enum', () => {
+    const graph = { version: '1', pages: [], actions: [{ name: 'a', description: 'A', params: { p: { enum: [] } } }] }
+    expect(() => parseGraph(graph)).toThrow()
+  })
 })

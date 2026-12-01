@@ -1,0 +1,388 @@
+[
+  {
+    "name": "an empty graph",
+    "graph": {
+      "version": "1",
+      "pages": []
+    },
+    "expected": "Pages:\n  (none)\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a page lists at most 20 controls",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "c0",
+              "label": "C0",
+              "role": "button"
+            },
+            {
+              "id": "c1",
+              "label": "C1",
+              "role": "button"
+            },
+            {
+              "id": "c2",
+              "label": "C2",
+              "role": "button"
+            },
+            {
+              "id": "c3",
+              "label": "C3",
+              "role": "button"
+            },
+            {
+              "id": "c4",
+              "label": "C4",
+              "role": "button"
+            },
+            {
+              "id": "c5",
+              "label": "C5",
+              "role": "button"
+            },
+            {
+              "id": "c6",
+              "label": "C6",
+              "role": "button"
+            },
+            {
+              "id": "c7",
+              "label": "C7",
+              "role": "button"
+            },
+            {
+              "id": "c8",
+              "label": "C8",
+              "role": "button"
+            },
+            {
+              "id": "c9",
+              "label": "C9",
+              "role": "button"
+            },
+            {
+              "id": "c10",
+              "label": "C10",
+              "role": "button"
+            },
+            {
+              "id": "c11",
+              "label": "C11",
+              "role": "button"
+            },
+            {
+              "id": "c12",
+              "label": "C12",
+              "role": "button"
+            },
+            {
+              "id": "c13",
+              "label": "C13",
+              "role": "button"
+            },
+            {
+              "id": "c14",
+              "label": "C14",
+              "role": "button"
+            },
+            {
+              "id": "c15",
+              "label": "C15",
+              "role": "button"
+            },
+            {
+              "id": "c16",
+              "label": "C16",
+              "role": "button"
+            },
+            {
+              "id": "c17",
+              "label": "C17",
+              "role": "button"
+            },
+            {
+              "id": "c18",
+              "label": "C18",
+              "role": "button"
+            },
+            {
+              "id": "c19",
+              "label": "C19",
+              "role": "button"
+            },
+            {
+              "id": "c20",
+              "label": "C20",
+              "role": "button"
+            },
+            {
+              "id": "c21",
+              "label": "C21",
+              "role": "button"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": "Pages:\n  - /a: \"A\"\n      controls: c0 \"C0\" (button); c1 \"C1\" (button); c2 \"C2\" (button); c3 \"C3\" (button); c4 \"C4\" (button); c5 \"C5\" (button); c6 \"C6\" (button); c7 \"C7\" (button); c8 \"C8\" (button); c9 \"C9\" (button); c10 \"C10\" (button); c11 \"C11\" (button); c12 \"C12\" (button); c13 \"C13\" (button); c14 \"C14\" (button); c15 \"C15\" (button); c16 \"C16\" (button); c17 \"C17\" (button); c18 \"C18\" (button); c19 \"C19\" (button); +2 more\n\nActions:\n  (none)"
+  },
+  {
+    "name": "optional params, asking first and keywords on an action",
+    "graph": {
+      "version": "1",
+      "pages": [],
+      "actions": [
+        {
+          "name": "resend",
+          "description": "Resend an invoice",
+          "keywords": [
+            "email"
+          ]
+        }
+      ]
+    },
+    "manifest": [
+      {
+        "name": "resend",
+        "description": "Resend",
+        "params": {
+          "id": {
+            "type": "string"
+          },
+          "note": {}
+        },
+        "required": [
+          "id"
+        ],
+        "confirm": true
+      }
+    ],
+    "expected": "Pages:\n  (none)\n\nActions:\n  - resend(id: string, note?: string): Resend an invoice (also: email) [asks first]"
+  },
+  {
+    "name": "an arrow is dropped when its target is hidden",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "x",
+              "label": "X",
+              "role": "link",
+              "to": "/hidden"
+            }
+          ]
+        },
+        {
+          "path": "/hidden",
+          "hidden": true
+        }
+      ]
+    },
+    "expected": "Pages:\n  - /a: \"A\"\n      controls: x \"X\" (link)\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a parent is dropped when it is hidden",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/secret",
+          "hidden": true
+        },
+        {
+          "path": "/secret/child",
+          "parent": "/secret"
+        }
+      ]
+    },
+    "expected": "Pages:\n  - /secret/child: \"Child\"\n\nActions:\n  (none)"
+  },
+  {
+    "name": "surface presence: every page, a few pages, many pages, opened, and none",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "open_menu",
+              "label": "Menu",
+              "role": "button",
+              "opens": "menu"
+            }
+          ]
+        },
+        {
+          "path": "/b"
+        },
+        {
+          "path": "/c"
+        },
+        {
+          "path": "/d"
+        },
+        {
+          "path": "/e"
+        },
+        {
+          "path": "/f"
+        },
+        {
+          "path": "/g"
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "shell",
+          "elements": [
+            {
+              "id": "home",
+              "label": "Home",
+              "role": "link"
+            }
+          ]
+        },
+        {
+          "id": "few",
+          "description": "Two pages",
+          "on": [
+            "/a",
+            "/b"
+          ],
+          "elements": [
+            {
+              "id": "f",
+              "label": "F"
+            }
+          ]
+        },
+        {
+          "id": "many",
+          "on": [
+            "/a",
+            "/b",
+            "/c",
+            "/d",
+            "/e",
+            "/f"
+          ],
+          "elements": [
+            {
+              "id": "m",
+              "label": "M"
+            }
+          ]
+        },
+        {
+          "id": "menu",
+          "elements": [
+            {
+              "id": "out",
+              "label": "Out",
+              "role": "menuitem"
+            }
+          ]
+        },
+        {
+          "id": "nowhere",
+          "on": [
+            "/zzz"
+          ],
+          "elements": [
+            {
+              "id": "n",
+              "label": "N"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": "Pages:\n  - /a: \"A\"\n      controls: open_menu \"Menu\" (button, opens menu)\n  - /b: \"B\"\n  - /c: \"C\"\n  - /d: \"D\"\n  - /e: \"E\"\n  - /f: \"F\"\n  - /g: \"G\"\n\nShared controls:\n  shell (every page):\n      controls: home \"Home\" (link)\n  few (on /a, /b): Two pages\n      controls: f \"F\" (element)\n  many (on 6 pages):\n      controls: m \"M\" (element)\n  menu:\n      controls: out \"Out\" (menuitem)\n\nActions:\n  (none)"
+  },
+  {
+    "name": "an action whose page is not in the view has no UI note",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a"
+        },
+        {
+          "path": "/hidden",
+          "hidden": true
+        }
+      ],
+      "actions": [
+        {
+          "name": "go",
+          "description": "Go",
+          "page": "/hidden"
+        }
+      ]
+    },
+    "manifest": [
+      {
+        "name": "go",
+        "description": "Go"
+      }
+    ],
+    "expected": "Pages:\n  - /a: \"A\"\n\nActions:\n  - go: Go"
+  },
+  {
+    "name": "quotes in a label are escaped and newlines in text collapse",
+    "graph": {
+      "version": "1",
+      "app": {
+        "name": "Acme\n Inc",
+        "description": "Line one\r\n\tline two"
+      },
+      "pages": [
+        {
+          "path": "/a",
+          "title": "Say  \"hi\"",
+          "description": "First\nsecond   third",
+          "elements": [
+            {
+              "id": "x",
+              "label": "Say \"hi\"\n now",
+              "role": "button",
+              "description": "Does\n\tthings"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": "App: Acme Inc. Line one line two\n\nPages:\n  - /a: \"Say \\\"hi\\\"\" First second third\n      controls: x \"Say \\\"hi\\\" now\" (button): Does things\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a static page wins over a dynamic page that fills to the same path",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/projects/new",
+          "title": "New project"
+        },
+        {
+          "path": "/projects/:projectId",
+          "title": "Project"
+        },
+        {
+          "path": "/projects/:projectId/tasks/:taskId",
+          "title": "Task"
+        }
+      ]
+    },
+    "url": "https://app.com/projects/new/tasks/5",
+    "expected": "Pages:\n  - /projects/new: \"New project\"\n  - /projects/new/tasks/5: \"Task\"\n\nActions:\n  (none)"
+  }
+]

@@ -1,15 +1,24 @@
-import { titleOf } from '../graph/lookup'
+import { surfacesOn, titleOf } from '../graph/lookup'
 import type { GraphAction, GraphElement, Page, Param, Surface } from '../graph/schema'
-import type { View } from './view'
+import { pageContext, type View } from './view'
 
 const MAX_CONTROLS = 20
 const MAX_LISTED_PAGES = 5
 
+// Collapses whitespace so free text can't break the line layout. The explicit class (not \s) is part of the shared contract.
+function inline(text: string): string {
+  return text.replace(/[ \t\r\n]+/g, ' ').trim()
+}
+
+function quoted(text: string): string {
+  return JSON.stringify(inline(text))
+}
+
 function controlText(element: GraphElement, pagePaths: Set<string>): string {
   const target = element.to && pagePaths.has(element.to) ? ` → ${element.to}` : ''
   const opens = element.opens ? `, opens ${element.opens}` : ''
-  const description = element.description ? `: ${element.description}` : ''
-  return `${element.id} "${element.label}" (${element.role ?? 'element'}${target}${opens})${description}`
+  const description = inline(element.description ?? '')
+  return `${element.id} ${quoted(element.label)} (${element.role ?? 'element'}${target}${opens})${description ? `: ${description}` : ''}`
 }
 
 function controlsLine(elements: GraphElement[], pagePaths: Set<string>): string[] {
@@ -20,22 +29,31 @@ function controlsLine(elements: GraphElement[], pagePaths: Set<string>): string[
 }
 
 function pageLines(page: Page, pagePaths: Set<string>): string[] {
-  const text = [`"${titleOf(page)}"`, page.description].filter(Boolean).join(' ')
-  const keywords = page.keywords?.length ? ` (also: ${page.keywords.join(', ')})` : ''
+  const text = [quoted(titleOf(page)), inline(page.description ?? '')].filter(Boolean).join(' ')
+  const keywords = page.keywords?.length ? ` (also: ${page.keywords.map(inline).join(', ')})` : ''
   const parent = page.parent ? ` [in: ${page.parent}]` : ''
   return [`  - ${page.path}: ${text}${keywords}${parent}`, ...controlsLine(page.elements ?? [], pagePaths)]
 }
 
-function where(surface: Surface, opened: Set<string>): string {
-  if (surface.on) {
-    return surface.on.length > MAX_LISTED_PAGES ? ` (on ${surface.on.length} pages)` : ` (on ${surface.on.join(', ')})`
-  }
-  return opened.has(surface.id) ? '' : ' (every page)'
+function presence(surface: Surface, view: View, presentOn: string[]): string {
+  if (view.opened.has(surface.id)) return ''
+  if (presentOn.length === view.graph.pages.length) return ' (every page)'
+  return presentOn.length > MAX_LISTED_PAGES ? ` (on ${presentOn.length} pages)` : ` (on ${presentOn.join(', ')})`
 }
 
-function surfaceLines(surface: Surface, opened: Set<string>, pagePaths: Set<string>): string[] {
-  const description = surface.description ? ` ${surface.description}` : ''
-  return [`  ${surface.id}${where(surface, opened)}:${description}`, ...controlsLine(surface.elements, pagePaths)]
+function surfaceLines(surface: Surface, view: View, presentOn: string[], pagePaths: Set<string>): string[] {
+  const description = inline(surface.description ?? '')
+  return [`  ${surface.id}${presence(surface, view, presentOn)}:${description ? ` ${description}` : ''}`, ...controlsLine(surface.elements, pagePaths)]
+}
+
+function sharedLines(view: View, pagePaths: Set<string>): string[] {
+  const presentIn = new Map<string, string[]>()
+  for (const page of view.graph.pages) {
+    for (const surface of surfacesOn(pageContext(view, page))) presentIn.set(surface.id, [...(presentIn.get(surface.id) ?? []), page.path])
+  }
+  return view.graph.surfaces
+    .filter(s => s.elements.length > 0 && presentIn.has(s.id))
+    .flatMap(s => surfaceLines(s, view, presentIn.get(s.id)!, pagePaths))
 }
 
 function paramText(name: string, param: Param, required: Set<string>): string {
@@ -43,29 +61,34 @@ function paramText(name: string, param: Param, required: Set<string>): string {
   return `${name}${required.has(name) ? '' : '?'}: ${type}`
 }
 
-function actionLine(action: GraphAction): string {
+function uiPath(action: GraphAction, view: View): string | undefined {
+  return [...view.patternOf].find(([, pattern]) => pattern === action.page)?.[0]
+}
+
+function actionLine(action: GraphAction, view: View): string {
   const required = new Set(action.required ?? [])
   const params = Object.entries(action.params ?? {}).map(([name, param]) => paramText(name, param, required))
   const signature = params.length ? `(${params.join(', ')})` : ''
-  const keywords = action.keywords?.length ? ` (also: ${action.keywords.join(', ')})` : ''
-  const ui = action.page ? ` [in the UI: ${action.page}]` : ''
+  const keywords = action.keywords?.length ? ` (also: ${action.keywords.map(inline).join(', ')})` : ''
+  const path = uiPath(action, view)
+  const ui = path ? ` [in the UI: ${path}]` : ''
   const confirm = action.confirm ? ' [asks first]' : ''
-  return `  - ${action.name}${signature}: ${action.description}${keywords}${ui}${confirm}`
+  return `  - ${action.name}${signature}: ${inline(action.description)}${keywords}${ui}${confirm}`
 }
 
 function appLine(view: View): string {
   const app = view.graph.app
-  if (!app?.name) return ''
-  return `App: ${app.name}${app.description ? `. ${app.description}` : ''}\n\n`
+  const name = inline(app?.name ?? '')
+  if (!name) return ''
+  const description = inline(app?.description ?? '')
+  return `App: ${name}${description ? `. ${description}` : ''}\n\n`
 }
 
 export function summarizeView(view: View, actions: GraphAction[]): string {
-  const { pages, surfaces } = view.graph
-  const pagePaths = new Set(pages.map(p => p.path))
-  const opened = view.opened
-  const pageText = pages.flatMap(p => pageLines(p, pagePaths)).join('\n') || '  (none)'
-  const surfaceText = surfaces.filter(s => s.elements.length > 0).flatMap(s => surfaceLines(s, opened, pagePaths))
+  const pagePaths = new Set(view.graph.pages.map(p => p.path))
+  const pageText = view.graph.pages.flatMap(p => pageLines(p, pagePaths)).join('\n') || '  (none)'
+  const surfaceText = sharedLines(view, pagePaths)
   const shared = surfaceText.length ? `Shared controls:\n${surfaceText.join('\n')}\n\n` : ''
-  const actionText = actions.map(actionLine).join('\n') || '  (none)'
+  const actionText = actions.map(a => actionLine(a, view)).join('\n') || '  (none)'
   return `${appLine(view)}Pages:\n${pageText}\n\n${shared}Actions:\n${actionText}`
 }
