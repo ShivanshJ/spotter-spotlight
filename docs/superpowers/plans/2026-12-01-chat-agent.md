@@ -73,11 +73,11 @@ The product is unreleased. This is the code we hand to the open-source community
 ### Tasks 1–2: The graph format, view and summary (done)
 
 **What exists now:**
-- **`src/graph/schema.ts`:** `GraphSchema` with `version: '1'`, pages, surfaces and actions. Parsing keeps unknown and `x-*` fields at every level. The exported types `Graph`, `Page`, `GraphElement`, `Surface`, `GraphAction` and `Param` are strict.
-- **`src/graph/load.ts`:** `parseGraph(raw)` and `loadGraph(file)`. A pre-release config (it has `routes`) throws: "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it."
-- **`src/graph/ids.ts`:** `snakeCase`, `words`, `elementId(key)` (falls back to `control`), and `claimId(id, taken)` (adds `_2`, `_3`, ... and records the id in `taken`).
+- **`src/graph/schema.ts`:** `GraphSchema` with `version: '1'`, pages, surfaces and actions. Parsing keeps unknown and `x-*` fields at every level. The exported types `Graph`, `Page`, `GraphElement`, `Surface`, `GraphAction` and `Param` are strict. `IdentifierSchema`, `RoleSchema` and `PathSchema` constrain ids, names, param keys, roles and paths (spec: "Identifiers and paths"). Reuse them; never write the patterns again.
+- **`src/graph/load.ts`:** `parseGraph(raw)` and `loadGraph(file)`. A pre-release config (it has `routes`) throws: "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it." Any other version throws `Unsupported graph version <v>`.
+- **`src/graph/ids.ts`:** `snakeCase`, `words`, `elementId(key)` (falls back to `control`), and `claimId(id, taken)` (adds `_2`, `_3`, ... and records the id in `taken`). Also `IDENTIFIER`, `ROLE_PATTERN` and `ROLE`.
 - **`src/graph/selector.ts`:** `roleSelector(role, name)` and `parseRoleSelector(selector)`. The widget's `locate.ts` uses them too.
-- **`src/graph/paths.ts`:** path patterns. `paramsFromPath(paths, pathname)` takes paths.
+- **`src/graph/paths.ts`:** path patterns. `paramsFromPath(paths, pathname)` takes paths. `fillPattern(pattern, pathname, { known, staticPaths? })`.
 - **`src/graph/lookup.ts`:**
   - `PageContext` is `{ graph, page, pattern?, opened? }`.
   - `surfacesOn(context)`: a surface with `on` is present only where an entry equals the page pattern, or where a splat entry matches it. A surface without `on` is present everywhere, unless some element in the full graph opens it; then it is present only where that opener is.
@@ -86,10 +86,10 @@ The product is unreleased. This is the code we hand to the open-source community
 - **`src/agent/view.ts`:**
   - `buildView(graph, { url, allow })` returns `{ graph, patternOf, opened, current }`.
   - `opened` is computed on the full graph.
-  - `current` is `{ page, pattern }` for the page the user is on, taken from the full graph even when it is hidden or denied, or a bare `{ path }` page.
+  - `current` is `{ page, pattern }` for the page the user is on, taken from the full graph even when it is hidden or denied, or a bare `{ path }` page. With no URL it is `{ page: { path: '' }, pattern: '' }`.
   - A page's `parent` is dropped when the parent isn't in the view.
   - A dynamic fill never replaces a static page.
-  - `pageContext(view, page)` and `currentContext(view)`.
+  - `pageContext(view, page)`, `currentContext(view)` and `pathOfPattern(view, pattern)` (the view path filled from a file pattern).
 - **`src/agent/summary.ts`:** `summarizeView(view, actions)`. It lists only what the user can reach, and collapses whitespace in free text. Titles and labels are written as JSON strings. It is pinned by `conformance/graph-summary.txt` and `summary-cases.json`.
 - **`src/agent/actions.ts`:** `runnableActions(graph, manifest)`. It takes only the manifest's own fields, the last repeat of a name wins, the file overrides wording and UI location, and `confirm` holds if either side sets it.
 - **`src/agent/types.ts`:** `Turn` and `ActionManifest`. Task 3 adds the rest.
