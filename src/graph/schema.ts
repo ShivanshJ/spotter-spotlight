@@ -25,7 +25,7 @@ const pageFields = {
   parent: z.string().optional(),
   hidden: z.boolean().optional(),
   hiddenReason: z.string().optional(),
-  source: z.object({ file: z.string() }).passthrough().optional(),
+  source: z.object({ file: z.string() }).optional(),
 }
 
 const surfaceFields = {
@@ -50,7 +50,9 @@ const appFields = { name: z.string().optional(), description: z.string().optiona
 // schemas used to parse are passthrough. The exported types come from the plain shapes below.
 export const ParamSchema = z.object(paramFields).passthrough()
 export const ElementSchema = z.object(elementFields).passthrough()
-export const PageSchema = z.object({ ...pageFields, elements: z.array(ElementSchema).optional() }).passthrough()
+export const PageSchema = z
+  .object({ ...pageFields, source: pageFields.source.unwrap().passthrough().optional(), elements: z.array(ElementSchema).optional() })
+  .passthrough()
 export const SurfaceSchema = z.object({ ...surfaceFields, elements: z.array(ElementSchema) }).passthrough()
 export const GraphActionSchema = z.object({ ...actionFields, params: z.record(ParamSchema).optional() }).passthrough()
 export const GraphSchema = z

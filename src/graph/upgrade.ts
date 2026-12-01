@@ -43,8 +43,8 @@ function addPageAction(elements: GraphElement[], action: PageAction, taken: Set<
     return
   }
   match.description = action.description
-  const renamed = elementId(action.name)
-  if (taken.has(renamed)) return
+  const renamed = snakeCase(action.name)
+  if (!renamed || taken.has(renamed)) return
   taken.delete(match.id)
   match.id = uniqueId(renamed, taken)
 }

@@ -2679,6 +2679,7 @@ function mergePage(draft: PageDraft, prior: Page | undefined, derivedParent: str
   - `derivedParent` comes from `deriveReachableFrom(paths).get(path)?.[0]`.
   - **Surfaces.** With `shell`, write `app_shell` as `{ id: 'app_shell', description: prior app_shell description ?? 'Shared navigation and menus', on: shell.pages (left out when it covers every page), elements: toElements(shell.controls, prior app_shell element descriptions) }`. Keep every prior surface whose id isn't `app_shell`.
   - Keep `actions` and `app` from the prior file. `version: '2'`.
+  - **Keep unknown fields.** `mergePage` starts from the prior page's fields (minus `elements`) and lays the known fields on top. Prior elements' unknown fields carry over by id. `writeGraph` spreads the prior graph before `version`, `pages`, `surfaces` and `actions`, so top-level `x-*` fields survive. Add a test: `x-*` fields on the graph, a page and an element survive a re-run.
   - Update `config-writer.test.ts` to cover:
     - writing v2 from drafts;
     - a v1 existing file merges (reviewed descriptions kept);
@@ -2730,6 +2731,7 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
 - `opened_surfaces(graph)` is worked out on the full graph and carried on the view, as in `src/graph/lookup.ts` and `src/agent/view.ts`.
 - `on` entries match by equality, or by `match_pattern` only when the entry contains `*`. When `on` is set, openers don't add the surface.
 - Raise a `ValueError("Unsupported graph version <v>")` for unknown versions.
+- JavaScript lists number-like object keys first (`{save, "2"}` iterates `'2'` first), while Python dicts keep file order. Iterate v1 `selectors` in JavaScript's order (integer-like keys ascending first, then the rest in insertion order), so element order and `_2` suffixes match.
 
 - [ ] **Step 1: `paths.py`.** Move the pattern helpers from `view.py` into `paths.py`: `_segments`, `_parse`, `is_dynamic`, `current_pathname`, `match_pattern`, `_specificity`, `fill_pattern` and helpers. Add `params_from_path(paths: list[str], pathname: str)` (takes paths). Make `view.py` import them from `paths.py`, keeping its old `params_from_path(routes, pathname)` as a wrapper so existing tests pass.
 
