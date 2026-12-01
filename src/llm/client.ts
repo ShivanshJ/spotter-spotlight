@@ -17,17 +17,19 @@ type ChatParams = {
 type ChatCompletion = { choices: { message: { content: string | null } }[] }
 
 // The slice of the OpenAI client we use, so tests can fake it without casts.
-export type ChatClient = { chat: { completions: { create(params: ChatParams): Promise<ChatCompletion> } } }
+export type ChatClient = {
+  baseURL?: string
+  chat: { completions: { create(params: ChatParams): Promise<ChatCompletion> } }
+}
 
 export const DEFAULT_MODEL = 'gpt-4o-mini'
 
-export function createLLMClient(config: LLMConfig): OpenAI {
+export function createLLMClient(config: LLMConfig): ChatClient {
   return new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL })
 }
 
 function isAnthropic(client: ChatClient): boolean {
-  const base = (client as { baseURL?: unknown }).baseURL
-  return typeof base === 'string' && base.includes('api.anthropic.com')
+  return client.baseURL?.includes('api.anthropic.com') ?? false
 }
 
 function jsonRequest(client: ChatClient): { response_format?: { type: 'json_object' }; temperature?: number } {

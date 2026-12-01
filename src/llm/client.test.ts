@@ -3,7 +3,7 @@ import { completeJson, type ChatClient } from './client'
 
 function fake(content: string | null, baseURL?: string) {
   const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => ({ choices: [{ message: { content } }] }))
-  return { create, client: Object.assign({ chat: { completions: { create } } }, { baseURL }) }
+  return { create, client: { baseURL, chat: { completions: { create } } } }
 }
 
 const messages = [{ role: 'user' as const, content: 'hi' }]

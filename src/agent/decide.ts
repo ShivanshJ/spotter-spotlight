@@ -1,4 +1,4 @@
-import { trimText } from './text'
+import { cutText, trimText } from './text'
 
 export const NOT_FOUND = "I couldn't find that in this app."
 
@@ -6,10 +6,10 @@ const MAX_LABEL = 60
 
 export type GoDecision = { type: 'go'; page: string; element?: string; label?: string }
 export type DoDecision = { type: 'do'; action: string; args: Record<string, unknown>; label?: string }
-export type Choice = GoDecision | DoDecision
+export type ChoiceDecision = GoDecision | DoDecision
 export type Decision =
-  | Choice
-  | { type: 'choose'; message: string; choices: Choice[] }
+  | ChoiceDecision
+  | { type: 'choose'; message: string; choices: ChoiceDecision[] }
   | { type: 'say'; message: string }
   | { type: 'off_topic' }
 
@@ -22,7 +22,7 @@ function text(value: unknown): string | undefined {
 
 function labelOf(raw: Raw): { label?: string } {
   const label = text(raw.label)
-  return label ? { label: Array.from(label).slice(0, MAX_LABEL).join('') } : {}
+  return label ? { label: cutText(label, MAX_LABEL) } : {}
 }
 
 function goOf(raw: Raw): GoDecision | undefined {
@@ -44,7 +44,7 @@ function sayOf(raw: Raw): Decision | undefined {
   return message ? { type: 'say', message } : undefined
 }
 
-function choiceOf(raw: unknown): Choice | undefined {
+function choiceOf(raw: unknown): ChoiceDecision | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const r = raw as Raw
   if (r.type === 'go') return goOf(r)
@@ -54,7 +54,7 @@ function choiceOf(raw: unknown): Choice | undefined {
 function chooseOf(raw: Raw): Decision {
   const choices = (Array.isArray(raw.choices) ? raw.choices : [])
     .map(choiceOf)
-    .filter((choice): choice is Choice => choice !== undefined)
+    .filter((choice): choice is ChoiceDecision => choice !== undefined)
   return { type: 'choose', message: text(raw.message) ?? 'Which one?', choices }
 }
 

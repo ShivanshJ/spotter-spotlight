@@ -558,8 +558,7 @@ Run them and expect FAIL.
 ```ts
 import { findControlTo, findElement, isClickable, openerOf, selectorOf, titleOf, type Located, type PageContext } from '../graph/lookup'
 import type { GraphElement, Page } from '../graph/schema'
-import type { NavigateStep } from '../types'
-import type { NavigateReply } from './types'
+import type { NavigateReply, NavigateStep } from './types'
 import { currentContext, pageContext, type View } from './view'
 
 const MAX_PARENTS = 3
@@ -1080,20 +1079,21 @@ git add -A && git commit -m "feat(agent): turn decisions into navigate, run, off
 
 **Files:**
 - Create: `src/agent/answer.ts`, test `src/agent/answer.test.ts`
-- Modify: `src/types.ts`, `src/proxy/index.ts`, `src/proxy/index.test.ts`, `src/proxy/analytics.ts`, `src/proxy.ts`, `src/cli/command.ts`, `src/cli/dev/server.ts`, `src/cli/dev/dev.test.ts`, `src/cli/eval/scoring.ts`, `src/cli/eval/scoring.test.ts`, `src/cli/eval/output.ts`, `src/cli/report/data.ts`, `src/cli/report/data.test.ts`, `src/cli/report/command.ts`, `src/widget/spotter.ts` (compile only), `src/widget/client.ts`
-- Delete: `src/proxy/answer.ts`, `src/proxy/view.ts`, `src/proxy/view.test.ts`, `src/proxy/site-map.ts`, `src/proxy/site-map.test.ts`, `src/proxy/navigate-steps.ts`, `src/proxy/navigate-steps.test.ts`, `src/proxy/routing-prompt.conformance.test.ts`. Also delete `routeQuery`, `buildRoutingPrompt`, `ROUTING_PROMPT_HEADER` and `RouteResult` from `src/proxy/llm-client.ts`, plus their tests in `src/proxy/llm-client.test.ts`. Keep `createLLMClient`, `jsonRequest`, `parseModelJson`, `askForJson`, `DEFAULT_MODEL` and `ChatClient`.
+- Modify: `src/types.ts`, `src/proxy/index.ts`, `src/proxy/index.test.ts`, `src/proxy/analytics.ts`, `src/proxy.ts`, `src/cli/command.ts`, `src/cli/dev/server.ts`, `src/cli/dev/dev.test.ts`, `src/cli/eval/scoring.ts`, `src/cli/eval/scoring.test.ts`, `src/cli/eval/output.ts`, `src/cli/report/data.ts`, `src/cli/report/data.test.ts`, `src/cli/report/command.ts`, `src/widget/spotter.ts` (compile only), `src/widget/client.ts`, `src/widget/client.test.ts`, `src/widget/spotter.test.ts`
+- Delete: `src/proxy/answer.ts`, `src/proxy/view.ts`, `src/proxy/view.test.ts`, `src/proxy/site-map.ts`, `src/proxy/site-map.test.ts`, `src/proxy/navigate-steps.ts`, `src/proxy/navigate-steps.test.ts`, `src/proxy/routing-prompt.conformance.test.ts`, `src/proxy/llm-client.ts` and `src/proxy/llm-client.test.ts` (after Task 3 they hold only the old pipeline; the client lives in `src/llm/client.ts`). Take every deleted or rewritten file off the `max-params` override list.
 
 - [ ] **Step 1: Write `src/agent/answer.ts`.**
 
 ```ts
-import { DEFAULT_MODEL, type ChatClient } from '../proxy/llm-client'
+import { DEFAULT_MODEL, type ChatClient } from '../llm/client'
 import { GraphActionSchema, type Graph, type Page } from '../graph/schema'
 import { runnableActions } from './actions'
-import { askAgent, MAX_TURNS } from './model'
+import { askAgent } from './model'
 import { buildAgentPrompt } from './prompt'
 import { respond, type Responded } from './respond'
 import { summarizeView } from './summary'
-import type { ActionManifest, Turn } from './types'
+import { cutText } from './text'
+import { MAX_TURNS, type ActionManifest, type Turn } from './types'
 import { buildView } from './view'
 
 const MAX_TURN_CHARS = 2000
@@ -1115,9 +1115,13 @@ function isTurn(value: unknown): value is Turn {
   return !!t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string'
 }
 
+// The server can't trust the client's history, so it trims again (same MAX_TURNS as the widget).
+// It keeps the last turns before cutting text, and the kept turns start with a user turn.
 export function parseHistory(raw: unknown): Turn[] {
   if (!Array.isArray(raw)) return []
-  return raw.filter(isTurn).map(t => ({ role: t.role, text: t.text.slice(0, MAX_TURN_CHARS) })).slice(-MAX_TURNS)
+  const turns = raw.filter(isTurn).slice(-MAX_TURNS).map(t => ({ role: t.role, text: cutText(t.text, MAX_TURN_CHARS) }))
+  const firstUser = turns.findIndex(t => t.role === 'user')
+  return firstUser === -1 ? [] : turns.slice(firstUser)
 }
 
 export function parseManifest(raw: unknown): ActionManifest[] {
@@ -1147,25 +1151,17 @@ Test `src/agent/answer.test.ts` with a fake client (same pattern as `model.test.
 - `answerMessage` with model output `{"type":"go","page":"/settings/billing"}` on the conformance graph, with `url: 'https://app.com/projects'`, returns a `navigate` response, `path: '/settings/billing'`, `routePath: '/settings/billing'` and a numeric `latencyMs`.
 - the system message contains `change_theme(` when `actions` includes the conformance manifest, and doesn't without it.
 - `allow` that rejects `/settings/billing` makes the same model output return `answer` with `NOT_FOUND`.
-- `parseHistory` drops bad turns, truncates text to 2000 characters and keeps the last 6.
+- `parseHistory` drops bad turns, truncates text to 2000 code points (an emoji at the boundary stays whole), keeps the last 6, and drops leading assistant turns.
 - `parseManifest` drops items without `name` or `description` and strips `execute`.
 
-- [ ] **Step 2: Switch the wire types.** In `src/types.ts`, replace `SpotterQuery` and `SpotterResponse` with:
-
-```ts
-export type { Graph, Page, GraphElement, Surface, GraphAction, Param } from './graph/schema'
-export type { Turn, ActionManifest, NavigateReply, RunReply, Choice, Offered } from './agent/types'
-import type { AgentQuery, AgentResponse } from './agent/types'
-export type SpotterQuery = AgentQuery
-export type SpotterResponse = AgentResponse
-```
+- [ ] **Step 2: Switch the wire types.** Delete `SpotterQuery` and `SpotterResponse` from `src/types.ts`. The wire types have one name, `AgentQuery` and `AgentResponse`, from `src/agent/types.ts`. Rename every use (widget, endpoint, CLI, tests) and import from `src/agent/types.ts` directly. No aliases, and no re-exports from `src/types.ts`. `grep -rn "SpotterQuery\|SpotterResponse" src` must find nothing.
 
 The old config schemas stay in `src/types.ts` until Task 9 deletes them with the old analyzer code.
 
 - [ ] **Step 3: Rewrite the endpoint.** `src/proxy/index.ts`:
 
 ```ts
-import { createLLMClient, type LLMConfig } from './llm-client'
+import { createLLMClient, type LLMConfig } from '../llm/client'
 import { emitEvent, noopAnalytics, type AnalyticsHandler } from './analytics'
 import { recordLLM, type SpotterDebug } from './debug'
 import { answerMessage, parseHistory, parseManifest } from '../agent/answer'
@@ -1238,10 +1234,11 @@ export function createSpotterProxy<Req extends RequestLike = RequestLike>(option
 export { createSpotterProxy } from './proxy/index'
 export type { SpotterProxyOptions, RouteFilter, RequestLike } from './proxy/index'
 export { createNdjsonLogger } from './proxy/analytics'
-export type { LLMConfig } from './proxy/llm-client'
+export type { LLMConfig } from './llm/client'
 export type { AnalyticsHandler, SpotterEvent } from './proxy/analytics'
 export { parseGraph, loadGraph } from './graph/load'
-export type { Graph, Page, GraphElement, Surface, GraphAction, SpotterQuery, SpotterResponse } from './types'
+export type { Graph, Page, GraphElement, Surface, GraphAction } from './graph/schema'
+export type { AgentQuery, AgentResponse } from './agent/types'
 ```
 
 Rewrite `src/proxy/index.test.ts` around the new behavior, mocking `askAgent` via `vi.mock('../agent/model')`:
@@ -1271,7 +1268,7 @@ function logQuery(event: SpotterEvent): void {
 ```
 
 - `src/cli/eval/scoring.ts`:
-  - `Got` becomes `{ type: SpotterResponse['type']; path?: string; routePath?: string; actionName?: string; element?: string; offered?: Offered[]; error?: string }`.
+  - `Got` becomes `{ type: AgentResponse['type']; path?: string; routePath?: string; actionName?: string; element?: string; offered?: Offered[]; error?: string }`.
   - `ask` calls `answerMessage(options.client, graph, { query: question.query, url: question.url, model: options.model })`.
   - Matching changes as follows:
 
@@ -1299,7 +1296,7 @@ function pickedExpectedAction(got: Got, action: string): boolean {
   - Count `run` and `offer` events with the existing per-type counts. Count `run` as reaching its action.
   - Update `data.test.ts` and `report/command.ts`, which load the graph with `loadGraph`.
 - `src/cli/dev/dev.test.ts`: rewrite the fake config in the current format (`{ version: '1', pages: [{ path: '/billing', description: 'Change your plan' }] }`). Update the fake LLM server to answer `{"type":"go","page":"/billing"}` and assert the new `navigate` response shape (`message`, `steps`, `path`, `breadcrumb`).
-- `src/widget/client.ts` and `src/widget/spotter.ts`: compile against the new `SpotterResponse` with the smallest change. `answer` shows `response.message`. `unhandled` shows `response.message` when there is no `onUnhandled`. `run` and `offer` show `response.type === 'offer' ? response.message : 'Done.'` for now (Task 7 replaces this). Fix `src/widget/client.test.ts` and `src/widget/spotter.test.ts` for the new shape (`navigate` responses now need `message`, `path` and `breadcrumb`).
+- `src/widget/client.ts` and `src/widget/spotter.ts`: compile against `AgentResponse` with the smallest change. `answer` shows `response.message`. `unhandled` shows `response.message` when there is no `onUnhandled`. `run` and `offer` show `response.type === 'offer' ? response.message : 'Done.'` for now (Task 7 replaces this). Fix `src/widget/client.test.ts` and `src/widget/spotter.test.ts` for the new shape (`navigate` responses now need `message`, `path` and `breadcrumb`).
 
 - [ ] **Step 5: Delete the old pipeline.** Delete the files listed above. Run `grep -rn "proxy/view\|site-map\|navigate-steps\|routeQuery\|buildRoutingPrompt\|answerQuery" src` and expect no hits.
 
@@ -1400,9 +1397,8 @@ Run them and expect FAIL.
 - [ ] **Step 2: Implement `src/widget/conversation.ts`.**
 
 ```ts
-import type { Choice, Turn } from '../agent/types'
+import { MAX_TURNS, type Choice, type Turn } from '../agent/types'
 
-const MAX_TURNS = 6
 const YES = new Set(['yes', 'y', 'yeah', 'yep', 'sure', 'ok', 'okay', 'confirm', 'do it', 'go ahead'])
 const NO = new Set(['no', 'n', 'nope', 'cancel', 'stop', 'never mind', 'nevermind'])
 
@@ -1536,7 +1532,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     ui.showChoices(choices, i => void pick(choices[i]))
   }
 
-  async function handle(response: SpotterResponse, query: string): Promise<void> {
+  async function handle(response: AgentResponse, query: string): Promise<void> {
     switch (response.type) {
       case 'navigate':
       case 'run': return perform(response)
@@ -1558,7 +1554,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       userSaid(text)
       return say('OK.')
     }
-    const body: SpotterQuery = {
+    const body: AgentQuery = {
       query: text,
       url: window.location.href,
       sessionToken: options.sessionToken?.(),
@@ -1870,7 +1866,7 @@ git add -A && git commit -m "feat(analyze): write the graph with elements, links
 ### Task 10: Python graph format, view and summary
 
 **Files:**
-- Create: `packages/python/spotter_sdk/graph.py`, `ids.py`, `selector.py`, `paths.py`, `lookup.py`, `graph_view.py`, `summary.py`
+- Create: `packages/python/spotter_sdk/graph.py`, `ids.py`, `selector.py`, `paths.py`, `lookup.py`, `graph_view.py`, `text.py`, `summary.py`
 - Create tests: `packages/python/tests/test_graph.py`, `test_lookup.py`, `test_graph_view.py`, `test_summary.py`
 - Leave the existing modules (`types.py`, `view.py`, `site_map.py`, `navigate_steps.py`, `proxy.py`) untouched in this task.
 
@@ -1887,7 +1883,7 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
 - Identifier and path fields use the exact patterns from `src/graph/ids.ts` (`IDENTIFIER`, `ROLE`, `PATH`), copied into `ids.py`. The classes are written out in ASCII. Never `\w`: in Python and in pydantic's Rust regex it matches Unicode letters, which TypeScript rejects.
 - At most 3 parameters per function here too. Port `fill_pattern` and friends with the same grouped arguments as `src/graph/paths.ts`.
 - `JSON.stringify` vs `json.dumps`: titles and labels use `json.dumps(text, ensure_ascii=False)`. Enum values print as JSON too. JSON `1.0` parses as `1` in JavaScript, so print a float that is a whole number as an int (`1.0` → `1`). `summary-cases.json` pins this.
-- `inline()` uses the explicit class `[ \t\r\n]+`, not `\s`.
+- `text.py` mirrors `src/agent/text.ts`: `trim_text(text)` is `text.strip(" \t\r\n")`, never bare `strip()`, and `inline` collapses `[ \t\r\n]+` and then calls `trim_text`. Never `\s`.
 
 - [ ] **Step 1: `paths.py`.** Move the pattern helpers from `view.py` into `paths.py`: `_segments`, `_parse`, `is_dynamic`, `current_pathname`, `match_pattern`, `_specificity`, `fill_pattern` and helpers. Add `params_from_path(paths: list[str], pathname: str)` (takes paths). Make the old `view.py` import them from `paths.py` and call `params_from_path([r.path for r in config.routes], ...)` directly, updating its tests. No wrapper: the old module is deleted in Task 11.
 
@@ -1999,12 +1995,13 @@ git add -A && git commit -m "feat(python): graph format, view and summary"
 **Files:**
 - Create: `packages/python/spotter_sdk/prompt.py`, `decide.py`, `steps.py`, `respond.py`
 - Create tests: `tests/test_prompt.py`, `tests/test_decide.py`, `tests/test_steps.py`, `tests/test_respond.py`
-- Modify: `spotter_sdk/llm_client.py` (keep `LLMConfig`, `DEFAULT_MODEL`, `create_llm_client`, `_json_request`, `_parse_model_json`; replace `route_query` with `ask_agent(client, model, system, history, message)`, written with keyword-only args after `client`), `spotter_sdk/types.py` (only `SpotterQuery`, which gains `history: list[Turn] = []` and `actions: list[ActionManifest] = []`), `spotter_sdk/proxy.py`, `spotter_sdk/analytics.py` (event fields `element`, `offered`; new response types), `spotter_sdk/__init__.py`, `spotter_sdk/fastapi_router.py` (unchanged unless types moved), `tests/test_proxy.py`, `tests/test_llm_client.py`, `tests/test_fastapi_router.py`, `tests/test_public_api.py`, `packages/python/README.md`
+- Create: `packages/python/spotter_sdk/model.py` (`ask_agent(client, *, model, system, history, message)`, mirroring `src/agent/model.ts`). `decide.py` trims with `trim_text` from `text.py` (Task 10)
+- Modify: `spotter_sdk/llm_client.py` (mirror `src/llm/client.ts`: `LLMConfig`, `DEFAULT_MODEL`, `create_llm_client`, and one `complete_json(client, *, model, messages)` that raises "empty response from the model" and "the model did not return JSON" exactly as TypeScript; delete `route_query`), `spotter_sdk/types.py` (`SpotterQuery` is renamed `AgentQuery`, as in TypeScript, and gains `history: list[Turn] = []` and `actions: list[ActionManifest] = []`; `MAX_TURNS = 6` lives here), `spotter_sdk/proxy.py`, `spotter_sdk/analytics.py` (event fields `element`, `offered`; new response types), `spotter_sdk/__init__.py`, `spotter_sdk/fastapi_router.py` (uses the renamed `AgentQuery`), `tests/test_proxy.py`, `tests/test_llm_client.py`, `tests/test_fastapi_router.py`, `tests/test_public_api.py`, `packages/python/README.md`
 - Rename: `graph_view.py` → `view.py` (replacing the old one) and update imports
 - Delete: `site_map.py`, `navigate_steps.py`, `tests/test_site_map.py`, `tests/test_navigate_steps.py`, the old `tests/test_view.py` (replaced by `test_graph_view.py`, renamed to `test_view.py`), and `tests/test_types.py`'s old config cases
 - Delete fixtures: `conformance/config.json`, `conformance/summary.txt`, `conformance/routing-prompt.txt`, `conformance/navigate-cases.json`, `conformance/context-cases.json`. TypeScript stopped using them in Task 6. Delete the old config models from `types.py`.
 
-Port from `src/agent/{prompt,decide,model,steps,respond,answer}.ts` and `src/proxy/index.ts`.
+Port from `src/agent/{text,prompt,decide,model,steps,respond,answer}.ts`, `src/llm/client.ts` and `src/proxy/index.ts`.
 
 - [ ] **Step 1: Prompt and decisions.**
   - `prompt.py`: `AGENT_PROMPT` copied character for character from `src/agent/prompt.ts`, and `build_agent_prompt(summary)`.
@@ -2020,7 +2017,17 @@ def test_prompt_matches_conformance():
     assert build_agent_prompt(read_conformance_text("graph-summary.txt")) == read_conformance_text("agent-prompt.txt")
 ```
 
-`tests/test_decide.py` mirrors every case in `src/agent/decide.test.ts`.
+`tests/test_decide.py` runs every case in `conformance/decide-cases.json` through `parse_decision` and compares with `==`.
+
+**Porting traps (from the Task 3 review):**
+- Trim with `trim_text` (`text.strip(" \t\r\n")`), never bare `strip()`: Python strips U+0085 and U+001C–U+001F, JavaScript strips U+FEFF. `inline` collapses `[ \t\r\n]+` and then calls `trim_text`.
+- Labels: trim, then cut to 60 with `label[:60]` (code points, like the TypeScript `Array.from`), with no second trim.
+- Leave keys out; never set them to `None` (`element`, `label`). Build a fresh `{}` for missing `args` on every call.
+- Check types, not truthiness: `isinstance(raw, dict)` (a top-level list or string is not found), `isinstance(args, dict)` (so `[1]` gives `{}`), and `isinstance(choices, list)` (a string must not be iterated).
+- `json.loads` accepts `NaN` and `Infinity`, and JavaScript rejects them. Pass `parse_constant` that raises, so both SDKs fail the same way ("the model did not return JSON").
+- In `check_args`, `bool` is a subclass of `int`: test `isinstance(value, bool)` before number handling. `String(v)` in TypeScript vs `str(v)` in Python differ for booleans and floats (`true` vs `True`, `1` vs `1.0`). Format args for the confirm message the way JavaScript does.
+- `ask_agent` returns `{"type": "failed", "error": ...}` with the same messages as TypeScript for empty content and non-JSON. `choices[0]` on an empty list must not raise `IndexError`.
+- History is trimmed once, by the endpoint's history parser: last 6 valid turns, text cut to 2000 code points, leading assistant turns dropped. `ask_agent` sends what it is given.
 
 - [ ] **Step 2: Steps and responses.**
   - `steps.py`: `navigate_reply(view, page, element_id=None) -> dict` (the current page comes from the view) and `breadcrumb(view, page)`. Steps are dicts and `path` is included only when set.
@@ -2069,7 +2076,7 @@ Add the args-coercion and failed-model cases from `src/agent/respond.test.ts` to
 
 - [ ] **Step 3: Endpoint.** `proxy.py`:
   - `create_spotter_proxy(*, config, llm, on_analytics=None, route_filter=None)`. `config` may be a path, a dict or a `Graph`. `route_filter(page, request)` receives a `Page`.
-  - The handler parses `history` (last 6 valid turns, text truncated to 2000) and `actions` (valid manifest items only) from the body.
+  - The handler parses `history` (mirroring `parseHistory`: last 6 valid turns, text cut to 2000 code points, leading assistant turns dropped) and `actions` (valid manifest items only, using the same identifier rules) from the body.
   - It builds the view, gets the runnable actions, writes the summary, calls `ask_agent`, then `respond`.
   - It emits the event with `responseType`, `ts`, `latencyMs`, `routePath`, `actionName`, `element`, `offered` and `error` (absent keys left out).
   - It returns `response`. On exception it logs and returns `{"type": "error", "message": "Spotter could not process this request"}`, as today.
@@ -2084,7 +2091,7 @@ Rewrite `tests/test_proxy.py` with a fake client returning fixed JSON:
 - a model error → `{"type": "error", "message": MODEL_FAILED}` and the event `error` set;
 - `history` is passed to the model as prior messages.
 
-Update `__init__.py` exports: `create_spotter_proxy`, `RouteFilter`, `load_graph`, `parse_graph`, `Graph`, `Page`, `SpotterQuery`, `SpotterEvent`, `AnalyticsHandler`, `LLMConfig`, `ndjson_logger`. Remove `load_config` and `SpotterConfig`. Update `tests/test_public_api.py`.
+Update `__init__.py` exports: `create_spotter_proxy`, `RouteFilter`, `load_graph`, `parse_graph`, `Graph`, `Page`, `AgentQuery`, `SpotterEvent`, `AnalyticsHandler`, `LLMConfig`, `ndjson_logger`. Remove `load_config` and `SpotterConfig`. Update `tests/test_public_api.py`.
 
 - [ ] **Step 4: README.** In `packages/python/README.md`:
   - replace the old config examples with the current format (a page with elements);

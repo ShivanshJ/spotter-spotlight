@@ -14,9 +14,8 @@ export type SpotterDebug = {
 export type DebugRecorder = { client: ChatClient; snapshot: () => SpotterDebug }
 
 function hostOf(client: ChatClient): string | undefined {
-  const base = (client as { baseURL?: unknown }).baseURL
   try {
-    return typeof base === 'string' ? new URL(base).host : undefined
+    return client.baseURL ? new URL(client.baseURL).host : undefined
   } catch {
     return undefined
   }
@@ -30,7 +29,7 @@ function systemPrompt(params: Params): string | undefined {
 export function recordLLM(client: ChatClient): DebugRecorder {
   const debug: SpotterDebug = { host: hostOf(client) }
   const wrapped = {
-    baseURL: (client as { baseURL?: unknown }).baseURL,
+    baseURL: client.baseURL,
     chat: {
       completions: {
         async create(params: Params) {

@@ -482,5 +482,42 @@
       "type": "say",
       "message": "I couldn't find that in this app."
     }
+  },
+  {
+    "name": "say keeps a byte order mark and edge spaces are trimmed",
+    "raw": {
+      "type": "say",
+      "message": "﻿Hi "
+    },
+    "expected": {
+      "type": "say",
+      "message": "﻿Hi"
+    }
+  },
+  {
+    "name": "label keeps NEL and unit separator",
+    "raw": {
+      "type": "go",
+      "page": "/a",
+      "label": "Open\u001f"
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a",
+      "label": "Open\u001f"
+    }
+  },
+  {
+    "name": "label is not trimmed again after the cut",
+    "raw": {
+      "type": "go",
+      "page": "/a",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx y"
+    },
+    "expected": {
+      "type": "go",
+      "page": "/a",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx "
+    }
   }
 ]
