@@ -1,0 +1,141 @@
+[
+  {
+    "name": "no page context leaves out routes with params",
+    "url": "https://app.com/settings",
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/rewards",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new"
+    ]
+  },
+  {
+    "name": "fills params by name from the current page",
+    "url": "https://app.com/projects/42",
+    "routePath": "/projects/42/settings",
+    "actionName": "rename_project",
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/rewards",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new",
+      "/projects/42",
+      "/projects/42/settings"
+    ],
+    "expectedRoutePath": "/projects/:projectId/settings",
+    "expectedSteps": [
+      {
+        "selector": "a[href=\"/projects/42\"]",
+        "description": "Navigate to /projects/42 — This project's tasks and activity",
+        "interactionType": "click"
+      },
+      {
+        "selector": "a[href=\"/projects/42/settings\"]",
+        "description": "Navigate to /projects/42/settings — This project's settings",
+        "interactionType": "click"
+      },
+      {
+        "selector": "role=button[name=\"Rename\"]",
+        "description": "Rename this project",
+        "interactionType": "click"
+      }
+    ]
+  },
+  {
+    "name": "fills params by position from a page not in the config",
+    "url": "https://app.com/projects/42/files/9",
+    "routePath": "/projects/42/settings",
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/rewards",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new",
+      "/projects/42",
+      "/projects/42/settings"
+    ],
+    "expectedRoutePath": "/projects/:projectId/settings",
+    "expectedSteps": [
+      {
+        "selector": "a[href=\"/projects/42\"]",
+        "description": "Navigate to /projects/42 — This project's tasks and activity",
+        "interactionType": "click"
+      },
+      {
+        "selector": "a[href=\"/projects/42/settings\"]",
+        "description": "Navigate to /projects/42/settings — This project's settings",
+        "interactionType": "click"
+      }
+    ]
+  },
+  {
+    "name": "a static page is not a record id",
+    "url": "https://app.com/projects/new",
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/rewards",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new"
+    ]
+  },
+  {
+    "name": "hash routes are read from the fragment",
+    "url": "https://app.com/#/projects/7?tab=1",
+    "routePath": "/projects/7",
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/rewards",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new",
+      "/projects/7",
+      "/projects/7/settings"
+    ],
+    "expectedRoutePath": "/projects/:projectId",
+    "expectedSteps": [
+      {
+        "selector": "a[href=\"/projects\"]",
+        "description": "Navigate to /projects — All your projects",
+        "interactionType": "click"
+      },
+      {
+        "selector": "a[href=\"/projects/7\"]",
+        "description": "Navigate to /projects/7 — This project's tasks and activity",
+        "interactionType": "click"
+      }
+    ]
+  },
+  {
+    "name": "the host filter hides routes as written in the config",
+    "url": "https://app.com/projects/42",
+    "deny": [
+      "/projects/:projectId",
+      "/settings/billing"
+    ],
+    "routePath": "/projects/42/settings",
+    "expectedPaths": [
+      "/settings",
+      "/rewards",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new",
+      "/projects/42/settings"
+    ],
+    "expectedRoutePath": "/projects/:projectId/settings",
+    "expectedSteps": [
+      {
+        "selector": "a[href=\"/projects/42/settings\"]",
+        "description": "Navigate to /projects/42/settings — This project's settings",
+        "interactionType": "click"
+      }
+    ]
+  }
+]

@@ -46,7 +46,7 @@ interface Run {
   release: (() => void) | null
 }
 
-export const MAX_FLOW_AGE_MS = 5 * 60 * 1000
+const MAX_FLOW_AGE_MS = 5 * 60 * 1000
 
 export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
   const { highlighter, store, location } = deps

@@ -48,9 +48,10 @@ npx spotter-sdk analyze
 This writes `spotter.config.json`, a readable list of your pages. Commit it.
 
 - **Route paths come from your code, never from a model.** `analyze` parses your route definitions without running the app. It follows routes across files: nested `children`, imported and spread route arrays, React Router `routes.ts` (`route`/`index`/`layout`/`prefix`/`flatRoutes`), `<Route>` trees, nested `<Routes>` under `path="x/*"`, and the Next.js `app/` and `pages/` folders (also under `src/`).
-- **Controls come from your code too:** buttons, tabs and menu items in each page and in the components it imports, found by test id, `aria-label` or visible text.
-- **A small model does the judgment calls.** It reads each page and writes a description in the words users type. It hides routes nobody asks for (paywalls, loading screens, test pages), and it generates page actions ("change plan", "invite teammate") tied to the controls it found. It uses the LLM key you already have: `OPENAI_API_KEY` or `SPOTTER_LLM_API_KEY`, from your shell or a `.env` file up to the repo root. That's one small request per page.
-- **Without a key**, you still get every route and control, and API, resource and dynamic routes are hidden by rule. Descriptions are placeholders until you add a key and re-run.
+- **Controls come from your code too:** buttons, tabs and menu items in each page and in the components it imports, found by test id, `aria-label` or visible text. Labels written as `t('billing.changePlan')` are looked up in your translation files (i18next, next-intl, react-intl, vue-i18n). English is read by default; pass `--locale de` for another.
+- **Pages for one record work too.** A route like `/projects/:projectId/settings` is offered when the user is already on that project, e.g. on `/projects/42`. "Settings for this project" then goes to `/projects/42/settings`.
+- **A small model does the judgment calls.** It reads each page and writes a description in the words users type. It hides routes nobody asks for (paywalls, loading screens, test pages), and it generates page actions ("change plan", "invite teammate") tied to the controls it found. It uses your own LLM key: `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, from your shell or a `.env` file up to the repo root. If there is none, `analyze` asks for one, works out the provider from it, and offers to save it to `.env.local` (and adds that file to `.gitignore` if it isn't already ignored). That's one small request per page.
+- **Without a key** (`--no-llm`, or no terminal to ask in), you still get every route and control, and API, resource and catch-all routes are hidden by rule. Descriptions are placeholders until you add a key and re-run. In CI, `analyze` fails with a one-line error if it finds no key, unless you pass `--no-llm`.
 - **Re-run it whenever routes change.** Anything you edited is kept, and placeholders get replaced.
 
 Prefer your coding agent to do the judgment calls? Install the Claude Code plugin and ask it to "set up spotter.config.json":
@@ -74,7 +75,7 @@ Spotter dev proxy
   Model     gpt-4o-mini via OPENAI_API_KEY in .env
 ```
 
-Open `http://localhost:4400`. It's your app, hot reload included, with **✦ Ask Spotter** in the corner. Ask for a page or an action. Each question is logged in the terminal, and edits to `spotter.config.json` apply to the next question. Nothing in your code changes.
+Open `http://localhost:4400`. It's your app, hot reload included, with **✦ Ask Spotter** in the corner. Ask for a page or an action. Each question is logged in the terminal, and edits to `spotter.config.json` apply to the next question. Nothing in your code changes. Under each question the terminal also lists the prompt, the LLM request and the raw response (never the API key). Press `1`, `2` or `3` to open or close one. Add `--log spotter-events.ndjson` to keep the questions for [`eval` and `report`](#measure-accuracy).
 
 `dev` looks for a dev server on ports 5173, 3000, 8080, 5174, 4200 and 8000. Pass `--target http://localhost:<port>` otherwise.
 
@@ -147,6 +148,60 @@ Open your app, click **✦ Ask Spotter**, and ask for a page. Spotter highlights
 
 Install `spotter-sdk` as a regular dependency (not `-D`) once the widget and endpoint import it.
 
+## Measure accuracy
+
+Before you ship, find out how often Spotter gets it right on your app. Collect 50 to 100 real questions, from support tickets, your in-app search log, or a `dev --log` session, and run them:
+
+```bash
+npx spotter-sdk eval questions.csv
+```
+
+```
+Spotter eval: 80 questions, gpt-4o-mini
+
+  Page         61/70   87%   went to the right page
+  Action       18/24   75%   picked the right page action
+  Declined      9/10   90%   said it can't help, as it should (expect: none)
+  Overall      69/80   86%   right on every labeled column
+
+Misses (11):
+  "where do I update my card"   expected /settings/billing · update_card   got /settings
+  ...
+```
+
+`questions.csv` has a `query` column. Everything else is optional:
+
+| Column | Meaning |
+|---|---|
+| `expect` | The page it should go to: `/settings/billing`, `/projects/42/settings` or `/projects/:projectId/settings`. `none` when Spotter should say it can't help |
+| `action` | The page action it should pick, e.g. `change_plan` |
+| `url` | The page the user was on, which matters for routes with ids |
+
+You don't have to label from scratch. Questions without `expect` get Spotter's answer filled in, in `questions.review.csv`, marked `prefilled`. Check each row, fix the wrong ones, clear the `review` column, and run `eval` on that file. Prefilled rows are never scored, so the number reflects only answers a person checked. An event log (`.ndjson`) works as input too.
+
+Misses usually mean a description doesn't use the words users type. Fix the description and run it again. `eval` uses the same code as the endpoint, and `--min 0.85` makes it exit non-zero below that accuracy, so it can gate CI. `--json` and `--out results.json` are there for sharing.
+
+## Show each user only their pages
+
+Pass `routeFilter` to decide, per request, which routes Spotter may offer. It gets each route as written in the config and the incoming request, so it can read what your auth middleware set:
+
+```ts
+const spotter = createSpotterProxy<express.Request>({
+  config: './spotter.config.json',
+  llm: { apiKey: process.env.OPENAI_API_KEY! },
+  routeFilter: (route, req) => !route.path.startsWith('/admin') || req.user?.isAdmin === true,
+})
+```
+
+```python
+handle = create_spotter_proxy(
+    config=..., llm=...,
+    route_filter=lambda route, request: not route.path.startswith("/admin") or request.state.user.is_admin,
+)
+```
+
+Filtered routes never reach the model, and steps never pass through them. If the filter throws, the request returns an error rather than a full map. The filter isn't a security boundary: your app still guards its pages. It keeps Spotter from offering pages a user can't open. The FastAPI router passes the `Request`. If you call `handle(query, request)` yourself, pass whatever your filter needs.
+
 ## Using other LLMs
 
 Any OpenAI-compatible API works. The default model is `gpt-4o-mini`.
@@ -161,7 +216,7 @@ llm: {
 llm: { apiKey: 'ollama', baseURL: 'http://localhost:11434/v1', model: 'llama3' }
 ```
 
-Python: `LLMConfig(api_key=..., base_url=..., model=...)`. For `analyze` and `dev`, set `SPOTTER_LLM_API_KEY` (or `OPENAI_API_KEY`), `SPOTTER_LLM_BASE_URL` and `SPOTTER_LLM_MODEL`, in your shell or `.env`. `--model` overrides the model for one run.
+Python: `LLMConfig(api_key=..., base_url=..., model=...)`. For the CLI, set `SPOTTER_LLM_API_KEY`, `SPOTTER_LLM_BASE_URL` and `SPOTTER_LLM_MODEL`, in your shell or `.env`; or paste the key when asked. Keys starting `sk-ant-` (Anthropic) and `sk-or-` (OpenRouter) get their base URL and a small default model automatically. `--model` overrides the model for one run.
 
 ## Page actions
 
@@ -185,23 +240,35 @@ To hide a route, set `"navigable": false`. To show one that `analyze` hid, set `
 
 ## See what users ask
 
-Pass `onAnalytics` to log every request. `unhandled` means the map had no answer, which tells you what to add.
+Log every question to a file, then turn the log into a report:
 
 ```ts
-import fs from 'node:fs'
+import { createSpotterProxy, createNdjsonLogger } from 'spotter-sdk/proxy'
 
-createSpotterProxy({
-  config: './spotter.config.json',
-  llm: { apiKey: process.env.OPENAI_API_KEY! },
-  onAnalytics: (event) => fs.appendFileSync('spotter.ndjson', JSON.stringify(event) + '\n'),
-})
+createSpotterProxy({ config: ..., llm: ..., onAnalytics: createNdjsonLogger('logs/spotter-events.ndjson') })
 ```
 
 ```python
-handle = create_spotter_proxy(config=..., llm=..., on_analytics=lambda event: print(event))
+from spotter_sdk import create_spotter_proxy, ndjson_logger
+
+handle = create_spotter_proxy(config=..., llm=..., on_analytics=ndjson_logger("logs/spotter-events.ndjson"))
 ```
 
-Each event is `{ type: 'query', query, responseType: 'navigate' | 'answer' | 'unhandled' | 'error', url, role? }`. Python handlers can be sync or async, and a handler that raises never breaks the response. The widget's `onFlowEvent` reports whether each navigation completed, failed or was abandoned.
+```bash
+npx spotter-sdk report logs/spotter-events.ndjson     # writes spotter-report.html
+```
+
+The report is one static HTML file. It shows:
+
+- the share of questions sent to a page
+- the questions Spotter couldn't help with, grouped
+- where users were sent
+- model errors
+- with `spotter.config.json` present, the pages nobody reached
+
+The unanswered questions are what to add to your eval file. `spotter-sdk eval logs/spotter-events.ndjson` turns them into a review file.
+
+Each line is `{ type: 'query', query, responseType: 'navigate' | 'answer' | 'unhandled' | 'error', url, role?, ts, latencyMs, routePath?, actionName?, error? }`. `routePath` is the route as written in the config. Fields are only ever added. Any `onAnalytics` function works too. Handlers can be async, and one that throws never breaks the response. Questions are what users typed, so treat the log like any log that may hold personal data. The widget's `onFlowEvent` reports whether each navigation completed, failed or was abandoned.
 
 ## Troubleshooting
 
@@ -211,20 +278,23 @@ Each event is `{ type: 'query', query, responseType: 'navigate' | 'answer' | 'un
 | `Found 0 routes` or routes missing | Check with `analyze --dry-run`, then name the route files: `--routes src/router.tsx --routes src/admin/routes.tsx@/admin`. |
 | A page is hidden that shouldn't be (or the reverse) | Set `"navigable": true` (or `false`) on it in `spotter.config.json`. Re-runs keep it. |
 | Descriptions say "Billing page" | No LLM key was found. Set `OPENAI_API_KEY` or `SPOTTER_LLM_API_KEY` and re-run `analyze`. |
-| A button has no selector | Its text comes from code (e.g. `t('save')`), so it can't be read statically. Add a `data-testid` or `aria-label`. |
+| A button has no selector | Its text is computed (`{label}`, `{isNew ? 'Create' : 'Save'}`), or its translation key wasn't found in your locale files (`analyze` prints which ones it read). Add a `data-testid` or `aria-label`. |
+| A page for one record (`/projects/:id`) is never offered | It's only offered when the current page says which record, e.g. from `/projects/42`. `eval` rows need a `url` for these. |
 | `dev`: no dev server found | Start your app first, or pass `--target http://localhost:<port>`. |
 | Every query is `unhandled` | Usually a bad LLM key, wrong `baseURL`/`model`, or no routes in the config. `spotter-sdk dev` prints the LLM error next to each question. Python logs the cause under the `spotter_sdk` logger; in Node, the analytics event carries `error`. |
 | Config not found | The path resolves from the server's working directory. Use an absolute path, or `Path(__file__).parent / ...` in Python. |
-| Wrong page chosen | Edit that route's `description` in `spotter.config.json`. It's what the LLM matches against. |
+| Wrong page chosen | Edit that route's `description` in `spotter.config.json`. It's what the LLM matches against. Then re-run `eval` to check that nothing else broke. |
 | Widget can't reach the endpoint | Check `proxyUrl`, that JSON body parsing is on (`express.json()`), and CORS if the widget is on another origin. |
 
 ## Known limitations
 
 - Steps click links by `href`. If the link isn't on the page, the widget navigates directly.
-- Dynamic routes such as `/invoices/:id` are hidden, because Spotter can't fill in a record id yet.
+- Routes with ids, such as `/invoices/:id`, are offered only when the current page says which record. Spotter doesn't search for records ("open invoice 1042") yet.
 - Controls are found from your source code, so buttons whose text is computed at runtime need a `data-testid` or `aria-label`.
+- Selectors built from translated text match only when the page is shown in the locale `analyze` read. For multilingual users, prefer a `data-testid`.
+- `eval` checks the page and action Spotter picks, not that the selector is found in a real browser.
 - Top-level `actions` (API calls) are matched but not executed yet.
-- `role` is only a hint to the LLM and analytics. Keep enforcing permissions in your app.
+- `role` is only a hint to the LLM and analytics. Use `routeFilter` to limit what a user is offered, and keep enforcing permissions in your app.
 - Routes created dynamically at runtime aren't found by `analyze`.
 
 ## Reference
@@ -252,12 +322,34 @@ spotter-sdk analyze [options]
   --dry-run                 print what was found, write nothing (--json for machine output)
   --no-llm                  don't call an LLM, even if a key is set
   --model <name>            model for descriptions and actions (default: gpt-4o-mini)
+  --locale <code>           translation files to read labels from (default: en; "none" to skip)
 
 spotter-sdk dev [options]
   --target <url>            your running dev server (default: first found on common ports)
   --port <n>                port for the dev proxy (default: 4400)
   --config <path>           config to serve (default: ./spotter.config.json)
   --model <name>            model that routes questions (default: gpt-4o-mini)
+  --log <file>              append every question to an NDJSON event log
+
+spotter-sdk eval <questions.csv | .jsonl | events.ndjson> [options]
+  --config <path>           config to test (default: ./spotter.config.json)
+  --model <name>            model that routes questions (default: gpt-4o-mini)
+  --min <0-1>               exit 1 if overall accuracy is below this
+  --json / --out <file>     machine-readable results
+  --concurrency <n>         questions in flight (default: 6)
+
+spotter-sdk report <events.ndjson> [options]
+  --config <path>           also list pages nobody reached (default: ./spotter.config.json if present)
+  --out <file.html>         output file (default: spotter-report.html)
+```
+
+```ts
+createSpotterProxy({
+  config: string | SpotterConfig,          // path (re-read on every request) or object
+  llm: { apiKey, baseURL?, model? },
+  onAnalytics?: (event: SpotterEvent) => void | Promise<void>,
+  routeFilter?: (route: Route, req) => boolean | Promise<boolean>,
+})
 ```
 
 The config format is documented in [docs/graph-format.md](docs/graph-format.md). It is language-neutral, and shared fixtures in [`/conformance`](conformance) keep the TypeScript and Python SDKs identical.

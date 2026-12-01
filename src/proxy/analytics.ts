@@ -1,12 +1,38 @@
+import fs from 'fs/promises'
+import path from 'path'
+
+// One line of the event log. Fields are only ever added, so old logs stay readable.
 export type SpotterEvent = {
   type: 'query'
   query: string
   responseType: 'navigate' | 'answer' | 'unhandled' | 'error'
   url: string
   role?: string
-  error?: string  // set when the LLM call failed, e.g. a bad key or model name
+  ts?: string          // ISO time the answer was sent
+  latencyMs?: number   // time spent choosing the answer, mostly the LLM call
+  routePath?: string   // route chosen, as written in the config (e.g. /projects/:projectId)
+  actionName?: string  // page action chosen on that route
+  error?: string       // set when the LLM call or the request failed, e.g. a bad key or model name
 }
 
-export type AnalyticsHandler = (event: SpotterEvent) => void
+export type AnalyticsHandler = (event: SpotterEvent) => void | Promise<void>
 
 export const noopAnalytics: AnalyticsHandler = () => {}
+
+export async function emitEvent(handler: AnalyticsHandler, event: SpotterEvent): Promise<void> {
+  try {
+    await handler(event)
+  } catch {
+    return
+  }
+}
+
+export function createNdjsonLogger(file: string): AnalyticsHandler {
+  let ready: Promise<unknown> | null = null
+  let queue: Promise<void> = Promise.resolve()
+  return event => {
+    ready ??= fs.mkdir(path.dirname(path.resolve(file)), { recursive: true })
+    queue = queue.then(() => ready).then(() => fs.appendFile(file, JSON.stringify(event) + '\n', 'utf-8')).catch(() => {})
+    return queue
+  }
+}

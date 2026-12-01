@@ -1,9 +1,12 @@
 export type FlagSpec = 'value' | 'list' | 'boolean'
 
+export type NumberRule = { integer?: boolean; min?: number; max?: number }
+
 export type ParsedArgs = {
   has(flag: string): boolean
   value(flag: string): string | undefined
   list(flag: string): string[]
+  number(flag: string, rule?: NumberRule): number | undefined
 }
 
 export class ArgError extends Error {}
@@ -36,9 +39,24 @@ export function parseArgs(argv: string[], spec: Record<string, FlagSpec>): Parse
     const parts = kind === 'list' ? value.split(',').map(v => v.trim()).filter(Boolean) : [value]
     values.set(name, kind === 'list' ? [...(values.get(name) ?? []), ...parts] : parts)
   }
+  const first = (flag: string) => values.get(flag)?.[0]
   return {
     has: flag => values.has(flag),
-    value: flag => values.get(flag)?.[0],
+    value: first,
     list: flag => values.get(flag) ?? [],
+    number: (flag, rule = {}) => parseNumber(flag, first(flag), rule),
   }
+}
+
+function parseNumber(flag: string, raw: string | undefined, rule: NumberRule): number | undefined {
+  if (raw === undefined) return undefined
+  const n = Number(raw)
+  const valid = raw.trim() !== '' && Number.isFinite(n) && (!rule.integer || Number.isInteger(n))
+    && (rule.min === undefined || n >= rule.min) && (rule.max === undefined || n <= rule.max)
+  if (!valid) {
+    const range = rule.min !== undefined && rule.max !== undefined ? ` between ${rule.min} and ${rule.max}`
+      : rule.min !== undefined ? ` of at least ${rule.min}` : ''
+    throw new ArgError(`${flag} must be ${rule.integer ? 'a whole number' : 'a number'}${range}, got "${raw}".`)
+  }
+  return n
 }

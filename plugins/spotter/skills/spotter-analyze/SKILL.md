@@ -29,7 +29,10 @@ This writes nothing. For each route it prints:
 - `path`, `sourceFile` (where the route is defined), and `componentFile` (the page component)
 - `files`: the page component plus the local components it imports
 - `controls`: buttons, tabs and menu items found in those files, each with a `key`, a `selector` and the `label` a user sees
-- `hidden`: set when a rule says the route isn't a page (API, resource and dynamic routes), or the path looks like one (`/paywall`, `/loading`, `*-test`)
+- `hidden`: set when a rule says the route isn't a page (API, resource and catch-all routes), or the path looks like one (`/paywall`, `/loading`, `*-test`)
+- `locale`: the translation files the CLI read button labels from (`t('key')` calls). It is `null` if none were found
+
+Routes with params (`/projects/:projectId/settings`) are pages. At runtime they are offered only when the user is on a page that says which record, so describe them as "this project's settings".
 
 ## 3. Check the routes against the code
 
@@ -102,7 +105,7 @@ For each navigable route, read its `files` and write:
   { "name": "change_plan", "description": "Upgrade or downgrade your plan", "selector": "role=button[name=\"Change plan\"]" }
   ```
 
-  Copy the `selector` exactly from the route's `selectors`. Never write a selector yourself. Skip generic controls (close, cancel, back, open menu) and links to other pages. If an important control has no selector because its text is computed (`t('save')`), tell the user that a `data-testid` or `aria-label` on it would make it reachable.
+  Copy the `selector` exactly from the route's `selectors`. Never write a selector yourself. Skip generic controls (close, cancel, back, open menu) and links to other pages. If an important control has no selector because its text is computed, or its translation key wasn't in the locale files, tell the user that a `data-testid` or `aria-label` on it would make it reachable.
 
 Edit only `title`, `description`, `navigable`, `note` and `actions`. Leave `path` and `selectors` as the CLI wrote them. Re-runs keep these fields once a route has a real description.
 
@@ -123,4 +126,4 @@ Tell the user:
 - how many pages and actions were written, and from which route files
 - which routes you hid and why, and which ones you asked them about
 - any routes you mounted or added by hand, and anything you couldn't resolve
-- the next step: start their dev server and run `spotter-sdk dev` to try the widget on their app with no code changes (it needs an LLM key at runtime, because it answers questions). Then see the README to add the endpoint and widget for production.
+- the next step: start their dev server and run `spotter-sdk dev --log spotter-events.ndjson` to try the widget on their app with no code changes. It needs an LLM key at runtime, because it answers questions. Then run `spotter-sdk eval` on 50 to 100 real questions to measure accuracy. See the README to add the endpoint and widget for production.

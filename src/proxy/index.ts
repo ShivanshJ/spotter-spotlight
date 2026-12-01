@@ -1,65 +1,68 @@
-import { createLLMClient, routeQuery } from './llm-client'
+import { createLLMClient } from './llm-client'
 import type { LLMConfig } from './llm-client'
-import { summarizeConfig, findRouteByPath, findActionByIntent } from './site-map'
-import { noopAnalytics } from './analytics'
+import { emitEvent, noopAnalytics } from './analytics'
 import type { AnalyticsHandler } from './analytics'
+import { answerQuery } from './answer'
+import { recordLLM, type SpotterDebug } from './debug'
+import { loadConfig } from './site-map'
+import { errorMessage } from '../errors'
 import { SpotterConfigSchema } from '../types'
-import { buildNavigateSteps } from './navigate-steps'
-import type { SpotterConfig, SpotterQuery, SpotterResponse } from '../types'
+import type { Route, SpotterConfig, SpotterQuery } from '../types'
 
-export interface SpotterProxyOptions {
+export type RequestLike = { body: SpotterQuery }
+type ResponseLike = { json: (data: unknown) => void; status: (code: number) => ResponseLike }
+
+export type RouteFilter<Req extends RequestLike = RequestLike> = (route: Route, req: Req) => boolean | Promise<boolean>
+
+export interface SpotterProxyOptions<Req extends RequestLike = RequestLike> {
   config: string | SpotterConfig
   llm: LLMConfig
   onAnalytics?: AnalyticsHandler
+  routeFilter?: RouteFilter<Req>
+  onDebug?: (debug: SpotterDebug) => void
 }
 
-type RequestLike = { body: SpotterQuery }
-type ResponseLike = { json: (data: unknown) => void; status: (code: number) => ResponseLike }
+function now(): string {
+  return new Date().toISOString()
+}
 
-export function createSpotterProxy(
-  options: SpotterProxyOptions
-): (req: RequestLike, res: ResponseLike) => Promise<void> {
+async function allowedRoutes<Req extends RequestLike>(
+  config: SpotterConfig,
+  filter: RouteFilter<Req> | undefined,
+  req: Req
+): Promise<((route: Route) => boolean) | undefined> {
+  if (!filter) return undefined
+  const verdicts = await Promise.all(config.routes.map(route => filter(route, req)))
+  const allowed = new Set(config.routes.filter((_, i) => verdicts[i] === true))
+  return route => allowed.has(route)
+}
+
+export function createSpotterProxy<Req extends RequestLike = RequestLike>(
+  options: SpotterProxyOptions<Req>
+): (req: Req, res: ResponseLike) => Promise<void> {
   const llmClient = createLLMClient(options.llm)
   const analytics = options.onAnalytics ?? noopAnalytics
 
   async function resolveConfig(): Promise<SpotterConfig> {
-    if (typeof options.config === 'string') {
-      const { loadConfig } = await import('./site-map')
-      return loadConfig(options.config)
-    }
-    return SpotterConfigSchema.parse(options.config)
+    return typeof options.config === 'string' ? loadConfig(options.config) : SpotterConfigSchema.parse(options.config)
   }
 
-  return async (req: RequestLike, res: ResponseLike) => {
+  return async (req: Req, res: ResponseLike) => {
+    const { query, url, role } = req.body ?? ({} as Partial<SpotterQuery>)
+    const base = { type: 'query' as const, query: String(query ?? ''), url: String(url ?? ''), ...(role ? { role } : {}) }
     try {
-      const { query, url, role } = req.body
       const config = await resolveConfig()
-      const summary = summarizeConfig(config)
-      const result = await routeQuery(llmClient, query, summary, options.llm.model)
-
-      let response: SpotterResponse
-
-      if (result.type === 'navigate') {
-        const route = findRouteByPath(config, result.routePath)
-        response = route
-          ? { type: 'navigate', steps: buildNavigateSteps(config, route, result.actionName) }
-          : { type: 'unhandled', query }
-      } else if (result.type === 'action') {
-        const action = findActionByIntent(config, result.actionIntent)
-        if (!action) {
-          response = { type: 'unhandled', query }
-        } else {
-          response = { type: 'answer', content: `Action available but not enabled on this plan: ${action.endpoint}` }
-        }
-      } else {
-        response = { type: 'unhandled', query }
-      }
-
-      const error = result.type === 'general' ? result.error : undefined
-      analytics({ type: 'query', query, responseType: response.type, url, role, ...(error ? { error } : {}) })
+      const allow = await allowedRoutes(config, options.routeFilter, req)
+      const recorder = options.onDebug ? recordLLM(llmClient) : undefined
+      const { response, latencyMs, routePath, actionName, error } =
+        await answerQuery(recorder?.client ?? llmClient, config, query, { url, allow }, options.llm.model)
+      await emitEvent(analytics, { ...base, responseType: response.type, ts: now(), latencyMs, routePath, actionName, error })
+      if (recorder) options.onDebug?.(recorder.snapshot())
       res.json(response)
     } catch (err) {
-      res.json({ type: 'error', message: err instanceof Error ? err.message : 'Unknown error' })
+      const message = errorMessage(err)
+      await emitEvent(analytics, { ...base, responseType: 'error', ts: now(), error: message })
+      res.json({ type: 'error', message })
     }
   }
 }

@@ -74,4 +74,5 @@ describe('createUI', () => {
     ui.destroy()
     expect(document.querySelector('[data-spotter-root]')).toBeNull()
   })
+
 })

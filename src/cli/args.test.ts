@@ -24,4 +24,14 @@ describe('parseArgs', () => {
   it('rejects stray arguments', () => {
     expect(() => parseArgs(['src/router.tsx'], spec)).toThrow('Unexpected argument "src/router.tsx"')
   })
+
+  it('parses numbers with optional rules', () => {
+    const spec = { '--port': 'value', '--min': 'value' } as const
+    const flags = parseArgs(['--port', '4400', '--min=0.8'], spec)
+    expect(flags.number('--port', { integer: true, min: 0, max: 65535 })).toBe(4400)
+    expect(flags.number('--min', { min: 0, max: 1 })).toBe(0.8)
+    expect(flags.number('--missing')).toBeUndefined()
+    expect(() => parseArgs(['--port', 'abc'], spec).number('--port', { integer: true })).toThrow('--port must be a whole number, got "abc".')
+    expect(() => parseArgs(['--min', '2'], spec).number('--min', { min: 0, max: 1 })).toThrow('between 0 and 1')
+  })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { routeQuery } from './llm-client'
+import { jsonRequest, parseModelJson, routeQuery } from './llm-client'
 import type { RouteResult } from './llm-client'
 
 const makeMockClient = (result: RouteResult) => ({
@@ -85,5 +85,20 @@ describe('routeQuery', () => {
     expect(client.chat.completions.create).toHaveBeenCalledWith(
       expect.objectContaining({ model: 'gpt-4-turbo' })
     )
+  })
+})
+
+describe('provider-safe requests', () => {
+  it('asks for JSON mode and temperature 0, except on Anthropic', () => {
+    expect(jsonRequest({} as any)).toEqual({ response_format: { type: 'json_object' }, temperature: 0 })
+    expect(jsonRequest({ baseURL: 'https://api.openai.com/v1' } as any)).toHaveProperty('response_format')
+    expect(jsonRequest({ baseURL: 'https://api.anthropic.com/v1/' } as any)).toEqual({})
+  })
+
+  it('parses JSON wrapped in code fences or prose', () => {
+    expect(parseModelJson('{"type":"general"}')).toEqual({ type: 'general' })
+    expect(parseModelJson('```json\n{"type":"navigate","routePath":"/a"}\n```')).toEqual({ type: 'navigate', routePath: '/a' })
+    expect(parseModelJson('Sure! {"type":"general"} Hope that helps')).toEqual({ type: 'general' })
+    expect(() => parseModelJson('no json here')).toThrow(/did not return JSON/)
   })
 })

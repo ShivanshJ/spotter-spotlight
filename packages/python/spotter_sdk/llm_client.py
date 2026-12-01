@@ -13,13 +13,13 @@ Given a user query and the app's site map, determine:
 2. If navigate: which route path best matches, and which page action (if any) the user wants to perform there?
 3. If action: which action intent best matches?
 
-Return one of:
+Respond with a JSON object, exactly one of:
 - {"type":"navigate","routePath":"/exact/path"}
 - {"type":"navigate","routePath":"/exact/path","actionName":"exact page action name"}
 - {"type":"action","actionIntent":"exact intent string"}
 - {"type":"general"}
 
-Only return "navigate" or "action" if there is a clear match. When unsure, return "general".
+Only return "navigate" or "action" if you are confident in the match. When unsure, return "general".
 
 Site map:
 """
@@ -34,6 +34,22 @@ class LLMConfig:
     api_key: str
     base_url: str | None = None
     model: str | None = None
+
+
+def _json_request(client: AsyncOpenAI) -> dict[str, Any]:
+    if "api.anthropic.com" in str(getattr(client, "base_url", "")):
+        return {}
+    return {"response_format": {"type": "json_object"}, "temperature": 0}
+
+
+def _parse_model_json(content: str) -> Any:
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        start, end = content.find("{"), content.rfind("}")
+        if start < 0 or end <= start:
+            raise
+        return json.loads(content[start : end + 1])
 
 
 def build_routing_prompt(site_map_summary: str) -> str:
@@ -53,7 +69,7 @@ async def route_query(
     try:
         response = await client.chat.completions.create(
             model=model,
-            response_format={"type": "json_object"},
+            **_json_request(client),
             messages=[
                 {"role": "system", "content": build_routing_prompt(site_map_summary)},
                 {"role": "user", "content": query},
@@ -62,8 +78,8 @@ async def route_query(
         content = response.choices[0].message.content
         if not content:
             return dict(_GENERAL)
-        result = json.loads(content)
+        result = _parse_model_json(content)
         return result if isinstance(result, dict) else dict(_GENERAL)
-    except Exception:
+    except Exception as err:
         _logger.warning("spotter LLM routing failed", exc_info=True)
-        return dict(_GENERAL)
+        return {"type": "general", "error": str(err).split("\n")[0] or type(err).__name__}

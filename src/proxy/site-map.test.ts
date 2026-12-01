@@ -1,3 +1,4 @@
+import { buildView } from './view'
 import { describe, it, expect } from 'vitest'
 import { summarizeConfig, findRouteByPath, findActionByIntent } from './site-map'
 import type { SpotterConfig } from '../types'
@@ -66,7 +67,7 @@ describe('findActionByIntent', () => {
 
 describe('summarizeConfig conformance', () => {
   it('matches the shared conformance summary', () => {
-    expect(summarizeConfig(loadConformanceConfig())).toBe(readConformanceText('summary.txt'))
+    expect(summarizeConfig(buildView(loadConformanceConfig()).config)).toBe(readConformanceText('summary.txt'))
   })
 
   it('appends role after reachability', () => {

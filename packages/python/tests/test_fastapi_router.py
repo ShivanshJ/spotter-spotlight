@@ -41,3 +41,21 @@ def test_rejects_a_malformed_body(monkeypatch):
     client = make_app(monkeypatch, {"type": "general"})
     response = client.post("/api/spotter", json={"url": "https://app.com"})
     assert response.status_code == 422
+
+
+def test_passes_the_request_to_the_route_filter(monkeypatch):
+    async def fake_route_query(client, query, summary, model):
+        return {"type": "navigate", "routePath": "/rewards"}
+
+    monkeypatch.setattr(proxy_module, "route_query", fake_route_query)
+    handle = create_spotter_proxy(
+        config=read_conformance_json("config.json"),
+        llm=LLMConfig(api_key="t"),
+        route_filter=lambda route, request: request.headers.get("x-plan") == "pro" or route.path != "/rewards",
+    )
+    app = FastAPI()
+    app.include_router(create_spotter_router(handle))
+    client = TestClient(app)
+    body = {"query": "points", "url": "https://app.com"}
+    assert client.post("/api/spotter", json=body).json()["type"] == "unhandled"
+    assert client.post("/api/spotter", json=body, headers={"x-plan": "pro"}).json()["type"] == "navigate"

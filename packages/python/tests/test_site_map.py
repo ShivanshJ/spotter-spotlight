@@ -5,11 +5,12 @@ from spotter_sdk.site_map import (
     summarize_config,
 )
 from spotter_sdk.types import SpotterConfig
+from spotter_sdk.view import build_view
 from tests.helpers import CONFORMANCE_DIR, read_conformance_text
 
 
 def test_summary_matches_conformance_fixture(conformance_config):
-    assert summarize_config(conformance_config) == read_conformance_text("summary.txt")
+    assert summarize_config(build_view(conformance_config).config) == read_conformance_text("summary.txt")
 
 
 def test_summary_appends_role_after_reachability():
@@ -17,18 +18,14 @@ def test_summary_appends_role_after_reachability():
         {
             "version": "1",
             "actions": [],
-            "routes": [
-                {"path": "/admin/users", "description": "Users", "reachableFrom": ["/admin"], "role": "admin"}
-            ],
+            "routes": [{"path": "/admin/users", "description": "Users", "reachableFrom": ["/admin"], "role": "admin"}],
         }
     )
     assert '"Users" [reachable from: /admin] [role: admin]' in summarize_config(config)
 
 
 def test_summary_of_empty_config():
-    config = SpotterConfig.model_validate(
-        {"version": "1", "actions": [], "routes": []}
-    )
+    config = SpotterConfig.model_validate({"version": "1", "actions": [], "routes": []})
     assert summarize_config(config) == "Routes:\n  (none)\n\nActions:\n  (none)"
 
 

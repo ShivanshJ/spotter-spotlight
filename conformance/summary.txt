@@ -5,6 +5,8 @@ Routes:
       action download_invoice: Download an invoice PDF
   - /rewards: "Points balance and rewards history"
   - /settings/appearance: "Theme and display preferences"
+  - /projects: "All your projects"
+  - /projects/new: "Create a project"
 
 Actions:
   - "get user points balance" → GET /api/user/rewards

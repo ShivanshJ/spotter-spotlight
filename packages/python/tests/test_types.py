@@ -16,9 +16,7 @@ def test_parses_route_with_page_actions_and_reachability():
                     "description": "Manage subscription",
                     "title": "Billing",
                     "reachableFrom": ["/settings"],
-                    "actions": [
-                        {"name": "change_plan", "description": "Change plan", "selector": "[data-testid=x]"}
-                    ],
+                    "actions": [{"name": "change_plan", "description": "Change plan", "selector": "[data-testid=x]"}],
                 }
             ],
         }
@@ -30,9 +28,7 @@ def test_parses_route_with_page_actions_and_reachability():
 
 
 def test_v1_0_route_defaults():
-    config = SpotterConfig.model_validate(
-        {**BASE, "routes": [{"path": "/rewards", "description": "Points"}]}
-    )
+    config = SpotterConfig.model_validate({**BASE, "routes": [{"path": "/rewards", "description": "Points"}]})
     route = config.routes[0]
     assert route.actions is None
     assert route.reachable_from is None

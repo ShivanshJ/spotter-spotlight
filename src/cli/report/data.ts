@@ -1,0 +1,110 @@
+import fs from 'fs'
+import { currentPathname } from '../../proxy/view'
+import { listWithMore } from '../util'
+import type { SpotterEvent } from '../../proxy/analytics'
+import type { SpotterConfig } from '../../types'
+
+export type Counted = { label: string; count: number; detail?: string }
+
+export type ReportData = {
+  total: number
+  skippedLines: number
+  from?: string
+  to?: string
+  byType: Record<SpotterEvent['responseType'], number>
+  couldntHelp: number
+  failed: number
+  unhandled: Counted[]
+  destinations: Counted[]
+  actions: Counted[]
+  errors: Counted[]
+  days: Counted[]
+  latency?: { p50: number; p95: number; samples: number }
+  unreached?: string[]
+}
+
+export function readEvents(text: string): { events: SpotterEvent[]; skipped: number } {
+  const events: SpotterEvent[] = []
+  let skipped = 0
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const e = JSON.parse(line) as Partial<SpotterEvent>
+      if (e && e.type === 'query' && typeof e.query === 'string' && typeof e.responseType === 'string') events.push(e as SpotterEvent)
+      else skipped++
+    } catch {
+      skipped++
+    }
+  }
+  return { events, skipped }
+}
+
+function normalizeQuery(q: string): string {
+  return q.toLowerCase().replace(/\s+/g, ' ').replace(/[?.!]+$/, '').trim()
+}
+
+function countBy<T>(
+  items: T[],
+  keyOf: (item: T) => string | undefined,
+  labelOf: (key: string, group: T[]) => string = key => key,
+  detailOf: (group: T[]) => string | undefined = () => undefined
+): Counted[] {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const key = keyOf(item)
+    if (key !== undefined) groups.set(key, [...(groups.get(key) ?? []), item])
+  }
+  return [...groups]
+    .map(([key, group]): Counted => {
+      const detail = detailOf(group)
+      return { label: labelOf(key, group), count: group.length, ...(detail ? { detail } : {}) }
+    })
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+}
+
+function percentile(sorted: number[], p: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]
+}
+
+function pagesAskedOn(events: SpotterEvent[]): string | undefined {
+  const pages = [...new Set(events.map(e => currentPathname(e.url)).filter(Boolean))]
+  return pages.length ? `asked on ${listWithMore(pages, 3)}` : undefined
+}
+
+function unansweredQuestions(events: SpotterEvent[]): Counted[] {
+  return countBy(events, e => normalizeQuery(e.query), (_, group) => group[group.length - 1].query, pagesAskedOn)
+}
+
+function latencyOf(events: SpotterEvent[]): ReportData['latency'] {
+  const sorted = events.map(e => e.latencyMs).filter((n): n is number => typeof n === 'number').sort((a, b) => a - b)
+  return sorted.length ? { p50: percentile(sorted, 50), p95: percentile(sorted, 95), samples: sorted.length } : undefined
+}
+
+export function buildReport(events: SpotterEvent[], skippedLines = 0, config?: SpotterConfig): ReportData {
+  const byType = { navigate: 0, answer: 0, unhandled: 0, error: 0 }
+  for (const e of events) if (e.responseType in byType) byType[e.responseType]++
+  const times = events.map(e => e.ts).filter((t): t is string => !!t).sort()
+  const unanswered = events.filter(e => e.responseType === 'unhandled' && !e.error)
+  const reached = new Set(events.map(e => e.routePath))
+  return {
+    total: events.length,
+    skippedLines,
+    from: times[0],
+    to: times[times.length - 1],
+    byType,
+    couldntHelp: unanswered.length,
+    failed: events.filter(e => e.responseType === 'error' || !!e.error).length,
+    unhandled: unansweredQuestions(unanswered),
+    destinations: countBy(events, e => e.routePath),
+    actions: countBy(events, e => (e.routePath && e.actionName ? `${e.actionName} on ${e.routePath}` : undefined)),
+    errors: countBy(events, e => e.error),
+    days: countBy(events, e => e.ts?.slice(0, 10)).sort((a, b) => a.label.localeCompare(b.label)),
+    latency: latencyOf(events),
+    unreached: config?.routes.filter(r => r.navigable !== false && !reached.has(r.path)).map(r => r.path),
+  }
+}
+
+export function readLog(file: string): { events: SpotterEvent[]; skipped: number } {
+  if (!fs.existsSync(file)) throw new Error(`${file} not found`)
+  return readEvents(fs.readFileSync(file, 'utf-8'))
+}

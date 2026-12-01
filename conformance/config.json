@@ -40,6 +40,44 @@
       }
     },
     {
+      "path": "/projects",
+      "description": "All your projects",
+      "selectors": {}
+    },
+    {
+      "path": "/projects/new",
+      "description": "Create a project",
+      "selectors": {}
+    },
+    {
+      "path": "/projects/:projectId",
+      "description": "This project's tasks and activity",
+      "reachableFrom": [
+        "/projects"
+      ],
+      "selectors": {}
+    },
+    {
+      "path": "/projects/:projectId/settings",
+      "description": "This project's settings",
+      "reachableFrom": [
+        "/projects/:projectId"
+      ],
+      "selectors": {},
+      "actions": [
+        {
+          "name": "rename_project",
+          "description": "Rename this project",
+          "selector": "role=button[name=\"Rename\"]"
+        }
+      ]
+    },
+    {
+      "path": "/docs/*",
+      "description": "Help articles",
+      "selectors": {}
+    },
+    {
       "path": "/paywall",
       "description": "Upgrade prompt shown when a feature needs a paid plan",
       "navigable": false,

@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
-import { noopAnalytics } from './analytics'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { createNdjsonLogger, emitEvent, noopAnalytics } from './analytics'
 import type { AnalyticsHandler, SpotterEvent } from './analytics'
 
 describe('analytics', () => {
@@ -17,5 +20,20 @@ describe('analytics', () => {
     const handler: AnalyticsHandler = vi.fn()
     handler({ type: 'query', query: 'test', responseType: 'unhandled', url: 'https://app.com', role: 'admin' })
     expect(handler).toHaveBeenCalledOnce()
+  })
+
+  it('createNdjsonLogger appends one JSON line per event, in order', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spotter-log-'))
+    const file = path.join(dir, 'nested', 'events.ndjson')
+    const log = createNdjsonLogger(file)
+    const base = { type: 'query' as const, responseType: 'unhandled' as const, url: '/' }
+    void log({ ...base, query: 'a' })
+    await log({ ...base, query: 'b' })
+    expect(fs.readFileSync(file, 'utf-8').trim().split('\n').map(l => JSON.parse(l).query)).toEqual(['a', 'b'])
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('emitEvent swallows handler errors', async () => {
+    await expect(emitEvent(() => { throw new Error('x') }, { type: 'query', query: 'q', responseType: 'error', url: '/' })).resolves.toBeUndefined()
   })
 })

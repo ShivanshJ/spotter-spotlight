@@ -1,0 +1,60 @@
+import { describe, it, expect } from 'vitest'
+import { buildReport, readEvents } from './data'
+import { renderReport } from './html'
+import type { SpotterConfig } from '../../types'
+
+const line = (e: object) => JSON.stringify({ type: 'query', url: 'https://app.com/home', ...e })
+
+const log = [
+  line({ query: 'Change my plan', responseType: 'navigate', routePath: '/settings/billing', actionName: 'change_plan', ts: '2026-11-24T10:00:00Z', latencyMs: 400 }),
+  line({ query: 'billing', responseType: 'navigate', routePath: '/settings/billing', ts: '2026-11-25T10:00:00Z', latencyMs: 600 }),
+  line({ query: 'export to <b>CSV</b>?', responseType: 'unhandled', ts: '2026-11-25T11:00:00Z', url: 'https://app.com/reports' }),
+  line({ query: 'Export to <b>csv</b>', responseType: 'unhandled', ts: '2026-11-25T12:00:00Z' }),
+  line({ query: 'x', responseType: 'unhandled', error: '401 Incorrect API key', ts: '2026-11-25T12:30:00Z' }),
+  'not json',
+  JSON.stringify({ type: 'flow_started' }),
+  '',
+].join('\n')
+
+const config: SpotterConfig = {
+  version: '1', actions: [], mcpServers: [],
+  routes: [
+    { path: '/settings/billing', description: 'Billing', selectors: {} },
+    { path: '/reports', description: 'Reports', selectors: {} },
+    { path: '/paywall', description: 'Paywall', selectors: {}, navigable: false },
+  ],
+}
+
+describe('report', () => {
+  it('reads events and counts unreadable lines', () => {
+    const { events, skipped } = readEvents(log)
+    expect(events).toHaveLength(5)
+    expect(skipped).toBe(2)
+  })
+
+  it('groups unhandled questions and separates failures from misses', () => {
+    const { events, skipped } = readEvents(log)
+    const data = buildReport(events, skipped, config)
+    expect(data.total).toBe(5)
+    expect(data.couldntHelp).toBe(2)
+    expect(data.failed).toBe(1)
+    expect(data.unhandled).toEqual([{ label: 'Export to <b>csv</b>', count: 2, detail: 'asked on /reports, /home' }])
+    expect(data.destinations).toEqual([{ label: '/settings/billing', count: 2 }])
+    expect(data.actions).toEqual([{ label: 'change_plan on /settings/billing', count: 1 }])
+    expect(data.errors).toEqual([{ label: '401 Incorrect API key', count: 1 }])
+    expect(data.days.map(d => d.label)).toEqual(['2026-11-24', '2026-11-25'])
+    expect(data.latency).toEqual({ p50: 600, p95: 600, samples: 2 })
+    expect(data.unreached).toEqual(['/reports'])
+  })
+
+  it('renders static, escaped HTML with no scripts', () => {
+    const { events, skipped } = readEvents(log)
+    const html = renderReport(buildReport(events, skipped, config), { source: 'events.ndjson', generatedAt: '2026-11-26T09:00:00.000Z' })
+    expect(html).toContain('<title>Spotter report</title>')
+    expect(html).toContain('Export to &lt;b&gt;csv&lt;/b&gt;')
+    expect(html).not.toContain('<b>csv</b>')
+    expect(html).not.toMatch(/<script/i)
+    expect(html).toContain('Pages nobody reached')
+    expect(html).toContain('2 unreadable lines skipped')
+  })
+})

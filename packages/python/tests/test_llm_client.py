@@ -11,6 +11,7 @@ from spotter_sdk.llm_client import (
     route_query,
 )
 from spotter_sdk.site_map import summarize_config
+from spotter_sdk.view import build_view
 from tests.helpers import read_conformance_text
 
 
@@ -23,7 +24,7 @@ def make_client(content):
 
 
 def test_routing_prompt_matches_conformance_fixture(conformance_config):
-    prompt = build_routing_prompt(summarize_config(conformance_config))
+    prompt = build_routing_prompt(summarize_config(build_view(conformance_config).config))
     assert prompt == read_conformance_text("routing-prompt.txt")
 
 
@@ -64,7 +65,9 @@ async def test_falls_back_to_general_on_empty_content():
 
 async def test_falls_back_to_general_on_invalid_json():
     client, _ = make_client("not json")
-    assert await route_query(client, "q", "s") == {"type": "general"}
+    result = await route_query(client, "q", "s")
+    assert result["type"] == "general"
+    assert "error" in result
 
 
 async def test_falls_back_to_general_when_json_is_not_an_object():
@@ -75,7 +78,7 @@ async def test_falls_back_to_general_when_json_is_not_an_object():
 async def test_falls_back_to_general_when_the_call_raises():
     client, create = make_client("{}")
     create.side_effect = RuntimeError("network failure")
-    assert await route_query(client, "q", "s") == {"type": "general"}
+    assert await route_query(client, "q", "s") == {"type": "general", "error": "network failure"}
 
 
 async def test_logs_a_warning_when_the_call_raises(caplog):
@@ -91,3 +94,16 @@ async def test_logs_a_warning_when_the_call_raises(caplog):
 def test_create_llm_client_passes_base_url():
     client = create_llm_client(LLMConfig(api_key="k", base_url="https://openrouter.ai/api/v1"))
     assert str(client.base_url).startswith("https://openrouter.ai/api/v1")
+
+
+async def test_anthropic_requests_omit_json_mode_and_temperature():
+    client, create = make_client(json.dumps({"type": "general"}))
+    client.base_url = "https://api.anthropic.com/v1/"
+    await route_query(client, "q", "s")
+    assert "response_format" not in create.call_args.kwargs
+    assert "temperature" not in create.call_args.kwargs
+
+
+async def test_parses_json_wrapped_in_a_code_fence():
+    client, _ = make_client('```json\n{"type": "navigate", "routePath": "/a"}\n```')
+    assert await route_query(client, "q", "s") == {"type": "navigate", "routePath": "/a"}

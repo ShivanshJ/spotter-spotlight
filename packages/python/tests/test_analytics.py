@@ -1,3 +1,4 @@
+import json
 import logging
 import threading
 
@@ -58,3 +59,14 @@ async def test_logs_and_swallows_async_handler_failures(caplog):
     with caplog.at_level(logging.ERROR, logger="spotter_sdk"):
         await emit_event(handler, EVENT)
     assert any(r.getMessage() == "spotter analytics handler failed" for r in caplog.records)
+
+
+def test_ndjson_logger_appends_one_line_per_event(tmp_path):
+    from spotter_sdk.analytics import ndjson_logger
+
+    log = tmp_path / "logs" / "events.ndjson"
+    write = ndjson_logger(log)
+    write({"type": "query", "query": "café", "responseType": "unhandled", "url": "/"})
+    write({"type": "query", "query": "b", "responseType": "navigate", "url": "/", "routePath": "/x"})
+    lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [line["query"] for line in lines] == ["café", "b"]
