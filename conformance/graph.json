@@ -1,0 +1,55 @@
+{
+  "version": "2",
+  "app": { "name": "Acme", "description": "Invoicing for small agencies" },
+  "pages": [
+    {
+      "path": "/settings", "title": "Settings", "description": "Account settings hub",
+      "elements": [{ "id": "billing_tab", "label": "Billing", "role": "tab", "to": "/settings/billing" }]
+    },
+    {
+      "path": "/settings/billing", "title": "Billing", "description": "Manage subscription and payment",
+      "keywords": ["pay", "upgrade"], "parent": "/settings",
+      "elements": [
+        { "id": "change_plan", "label": "Change plan", "role": "button", "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade the subscription plan", "reveals": true },
+        { "id": "cancel_subscription", "label": "Cancel subscription", "role": "button" }
+      ]
+    },
+    {
+      "path": "/settings/appearance", "description": "Theme and display preferences", "parent": "/settings",
+      "elements": [{ "id": "theme_toggle", "label": "Dark mode", "role": "switch", "selector": "[data-testid=\"theme-toggle\"]" }]
+    },
+    { "path": "/projects", "title": "Projects", "description": "All your projects" },
+    { "path": "/projects/new", "title": "New project", "description": "Create a project", "parent": "/projects" },
+    { "path": "/projects/:projectId", "title": "Project", "description": "This project's tasks and activity", "parent": "/projects" },
+    {
+      "path": "/projects/:projectId/settings", "title": "Project settings", "description": "This project's settings", "parent": "/projects/:projectId",
+      "elements": [{ "id": "rename", "label": "Rename", "role": "button", "description": "Rename this project" }]
+    },
+    { "path": "/docs/*", "description": "Help articles" },
+    { "path": "/paywall", "hidden": true, "hiddenReason": "Interstitial" }
+  ],
+  "surfaces": [
+    {
+      "id": "app_shell", "description": "Sidebar",
+      "elements": [
+        { "id": "projects_link", "label": "Projects", "role": "link", "to": "/projects" },
+        { "id": "account", "label": "Account", "role": "button", "opens": "account_menu" }
+      ]
+    },
+    {
+      "id": "account_menu",
+      "elements": [
+        { "id": "billing_item", "label": "Billing", "role": "menuitem", "to": "/settings/billing" },
+        { "id": "log_out", "label": "Log out", "role": "menuitem" }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "name": "change_theme", "description": "Change the application theme",
+      "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"],
+      "page": "/settings/appearance", "element": "theme_toggle"
+    },
+    { "name": "delete_account", "description": "Delete your account", "confirm": true }
+  ]
+}

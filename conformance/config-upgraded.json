@@ -1,0 +1,29 @@
+{
+  "version": "2",
+  "pages": [
+    { "path": "/settings", "description": "Account settings hub" },
+    {
+      "path": "/settings/billing", "title": "Billing", "description": "Manage subscription and payment", "parent": "/settings",
+      "elements": [
+        { "id": "change_plan", "label": "Change plan", "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade subscription plan" },
+        { "id": "download_invoice", "label": "Download invoice", "selector": "[aria-label=\"Download invoice\"]", "description": "Download an invoice PDF" }
+      ]
+    },
+    { "path": "/rewards", "description": "Points balance and rewards history" },
+    {
+      "path": "/settings/appearance", "description": "Theme and display preferences",
+      "elements": [{ "id": "theme_toggle", "label": "Theme toggle", "selector": "[data-testid=\"theme-toggle\"]" }]
+    },
+    { "path": "/projects", "description": "All your projects" },
+    { "path": "/projects/new", "description": "Create a project" },
+    { "path": "/projects/:projectId", "description": "This project's tasks and activity", "parent": "/projects" },
+    {
+      "path": "/projects/:projectId/settings", "description": "This project's settings", "parent": "/projects/:projectId",
+      "elements": [{ "id": "rename_project", "label": "Rename", "role": "button", "selector": "role=button[name=\"Rename\"]", "description": "Rename this project" }]
+    },
+    { "path": "/docs/*", "description": "Help articles" },
+    { "path": "/paywall", "description": "Upgrade prompt shown when a feature needs a paid plan", "hidden": true, "hiddenReason": "Users are sent here by the app; it is not a page they ask for" }
+  ],
+  "surfaces": [],
+  "actions": []
+}
