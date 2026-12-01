@@ -31,20 +31,20 @@ export function currentPathname(url: string | undefined): string {
   }
 }
 
-function matchFrom(segs: Segment[], parts: string[], s: number, p: number): Record<string, string> | null {
-  if (s === segs.length) return p === parts.length ? {} : null
-  const seg = segs[s]
+function matchFrom(segs: Segment[], parts: string[]): Record<string, string> | null {
+  if (segs.length === 0) return parts.length === 0 ? {} : null
+  const [seg, ...restSegs] = segs
   if (seg.kind === 'splat') return {}
-  if (seg.kind === 'static') return parts[p] === seg.value ? matchFrom(segs, parts, s + 1, p + 1) : null
-  if (parts[p] !== undefined) {
-    const rest = matchFrom(segs, parts, s + 1, p + 1)
-    if (rest) return { [seg.name]: parts[p], ...rest }
+  if (seg.kind === 'static') return parts[0] === seg.value ? matchFrom(restSegs, parts.slice(1)) : null
+  if (parts.length > 0) {
+    const rest = matchFrom(restSegs, parts.slice(1))
+    if (rest) return { [seg.name]: parts[0], ...rest }
   }
-  return seg.optional ? matchFrom(segs, parts, s + 1, p) : null
+  return seg.optional ? matchFrom(restSegs, parts) : null
 }
 
 export function matchPattern(pattern: string, pathname: string): Record<string, string> | null {
-  return matchFrom(parse(pattern), segmentsOf(pathname), 0, 0)
+  return matchFrom(parse(pattern), segmentsOf(pathname))
 }
 
 function specificity(pattern: string): number {
@@ -64,21 +64,21 @@ function sharesStaticPrefix(segs: Segment[], parts: string[], index: number): bo
   return sawStatic
 }
 
-function valueByPosition(segs: Segment[], index: number, parts: string[], staticPaths: Set<string>): string | undefined {
+type Target = { parts: string[]; staticPaths: Set<string> }
+
+function valueByPosition(segs: Segment[], index: number, target: Target): string | undefined {
+  const { parts, staticPaths } = target
   const value = parts[index]
   if (value === undefined || !sharesStaticPrefix(segs, parts, index)) return undefined
   const isStaticRoute = staticPaths.has('/' + parts.slice(0, index + 1).join('/'))
   return isStaticRoute ? undefined : value
 }
 
-export function fillPattern(
-  pattern: string,
-  pathname: string,
-  known: Record<string, string>,
-  staticPaths: Set<string> = new Set()
-): string | null {
+export type FillOptions = { known: Record<string, string>; staticPaths?: Set<string> }
+
+export function fillPattern(pattern: string, pathname: string, options: FillOptions): string | null {
   const segs = parse(pattern)
-  const parts = segmentsOf(pathname)
+  const target = { parts: segmentsOf(pathname), staticPaths: options.staticPaths ?? new Set<string>() }
   const out: string[] = []
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i]
@@ -87,7 +87,7 @@ export function fillPattern(
       out.push(seg.value)
       continue
     }
-    const value = known[seg.name] ?? valueByPosition(segs, i, parts, staticPaths)
+    const value = options.known[seg.name] ?? valueByPosition(segs, i, target)
     if (value !== undefined) out.push(value)
     else if (!seg.optional) return null
   }

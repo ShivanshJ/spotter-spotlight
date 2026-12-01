@@ -177,5 +177,19 @@
     "expectedPatterns": {
       "/projects/new": "/projects/new"
     }
+  },
+  {
+    "name": "with no URL there is no current page",
+    "expectedPaths": [
+      "/settings",
+      "/settings/billing",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new"
+    ],
+    "expectedCurrent": {
+      "path": "",
+      "pattern": ""
+    }
   }
 ]

@@ -1,6 +1,6 @@
 import { surfacesOn, titleOf } from '../graph/lookup'
 import type { GraphAction, GraphElement, Page, Param, Surface } from '../graph/schema'
-import { pageContext, type View } from './view'
+import { pageContext, pathOfPattern, type View } from './view'
 
 const MAX_CONTROLS = 20
 const MAX_LISTED_PAGES = 5
@@ -30,30 +30,32 @@ function controlsLine(elements: GraphElement[], pagePaths: Set<string>): string[
 
 function pageLines(page: Page, pagePaths: Set<string>): string[] {
   const text = [quoted(titleOf(page)), inline(page.description ?? '')].filter(Boolean).join(' ')
-  const keywords = page.keywords?.length ? ` (also: ${page.keywords.map(inline).join(', ')})` : ''
   const parent = page.parent ? ` [in: ${page.parent}]` : ''
-  return [`  - ${page.path}: ${text}${keywords}${parent}`, ...controlsLine(page.elements ?? [], pagePaths)]
+  return [`  - ${page.path}: ${text}${keywordsNote(page.keywords)}${parent}`, ...controlsLine(page.elements ?? [], pagePaths)]
 }
 
 function presence(surface: Surface, view: View, presentOn: string[]): string {
-  if (view.opened.has(surface.id)) return ''
+  if (!surface.on && view.opened.has(surface.id)) return ''
   if (presentOn.length === view.graph.pages.length) return ' (every page)'
   return presentOn.length > MAX_LISTED_PAGES ? ` (on ${presentOn.length} pages)` : ` (on ${presentOn.join(', ')})`
 }
 
-function surfaceLines(surface: Surface, view: View, presentOn: string[], pagePaths: Set<string>): string[] {
+function surfaceLines(surface: Surface, note: string, pagePaths: Set<string>): string[] {
   const description = inline(surface.description ?? '')
-  return [`  ${surface.id}${presence(surface, view, presentOn)}:${description ? ` ${description}` : ''}`, ...controlsLine(surface.elements, pagePaths)]
+  return [`  ${surface.id}${note}:${description ? ` ${description}` : ''}`, ...controlsLine(surface.elements, pagePaths)]
 }
 
 function sharedLines(view: View, pagePaths: Set<string>): string[] {
   const presentIn = new Map<string, string[]>()
   for (const page of view.graph.pages) {
-    for (const surface of surfacesOn(pageContext(view, page))) presentIn.set(surface.id, [...(presentIn.get(surface.id) ?? []), page.path])
+    for (const surface of surfacesOn(pageContext(view, page))) {
+      if (!presentIn.has(surface.id)) presentIn.set(surface.id, [])
+      presentIn.get(surface.id)!.push(page.path)
+    }
   }
   return view.graph.surfaces
     .filter(s => s.elements.length > 0 && presentIn.has(s.id))
-    .flatMap(s => surfaceLines(s, view, presentIn.get(s.id)!, pagePaths))
+    .flatMap(s => surfaceLines(s, presence(s, view, presentIn.get(s.id)!), pagePaths))
 }
 
 function paramText(name: string, param: Param, required: Set<string>): string {
@@ -61,19 +63,19 @@ function paramText(name: string, param: Param, required: Set<string>): string {
   return `${name}${required.has(name) ? '' : '?'}: ${type}`
 }
 
-function uiPath(action: GraphAction, view: View): string | undefined {
-  return [...view.patternOf].find(([, pattern]) => pattern === action.page)?.[0]
+function keywordsNote(keywords: string[] | undefined): string {
+  const words = (keywords ?? []).map(inline).filter(Boolean)
+  return words.length ? ` (also: ${words.join(', ')})` : ''
 }
 
 function actionLine(action: GraphAction, view: View): string {
   const required = new Set(action.required ?? [])
   const params = Object.entries(action.params ?? {}).map(([name, param]) => paramText(name, param, required))
   const signature = params.length ? `(${params.join(', ')})` : ''
-  const keywords = action.keywords?.length ? ` (also: ${action.keywords.map(inline).join(', ')})` : ''
-  const path = uiPath(action, view)
+  const path = action.page ? pathOfPattern(view, action.page) : undefined
   const ui = path ? ` [in the UI: ${path}]` : ''
   const confirm = action.confirm ? ' [asks first]' : ''
-  return `  - ${action.name}${signature}: ${inline(action.description)}${keywords}${ui}${confirm}`
+  return `  - ${action.name}${signature}: ${inline(action.description)}${keywordsNote(action.keywords)}${ui}${confirm}`
 }
 
 function appLine(view: View): string {

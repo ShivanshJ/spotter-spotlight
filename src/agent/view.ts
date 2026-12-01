@@ -1,5 +1,5 @@
 // The per-request view: pages the host's filter allows, with params filled from the current page.
-// Pages it can't fill are left out. Spec: "Routes with params" in docs/graph-format.md.
+// Pages it can't fill are left out. Spec: "The per-request view" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
 import { bestMatch, currentPathname, fillPattern, isDynamic, paramsFromPath } from '../graph/paths'
 import { openedSurfaces, type PageContext } from '../graph/lookup'
 import type { Graph, GraphElement, Page } from '../graph/schema'
@@ -14,11 +14,10 @@ export type ViewOptions = { url?: string; allow?: (page: Page) => boolean }
 
 type Concrete = (path: string) => string | null
 
-function concreteFor(graph: Graph, pathname: string): Concrete {
+function concreteFor(graph: Graph, pathname: string, staticPaths: Set<string>): Concrete {
   const paths = graph.pages.map(p => p.path)
   const known = pathname ? paramsFromPath(paths, pathname) : {}
-  const staticPaths = new Set(paths.filter(p => !isDynamic(p)))
-  return path => (isDynamic(path) ? (pathname ? fillPattern(path, pathname, known, staticPaths) : null) : path)
+  return path => (isDynamic(path) ? (pathname ? fillPattern(path, pathname, { known, staticPaths }) : null) : path)
 }
 
 function fillTo(element: GraphElement, concrete: Concrete): GraphElement {
@@ -60,8 +59,8 @@ function currentOf(graph: Graph, pathname: string, concrete: Concrete): View['cu
 
 export function buildView(graph: Graph, options: ViewOptions = {}): View {
   const pathname = currentPathname(options.url)
-  const concrete = concreteFor(graph, pathname)
   const staticPaths = new Set(graph.pages.map(p => p.path).filter(p => !isDynamic(p)))
+  const concrete = concreteFor(graph, pathname, staticPaths)
   const patternOf = new Map<string, string>()
   const collected: Page[] = []
   for (const page of graph.pages) {
@@ -87,4 +86,8 @@ export function pageContext(view: View, page: Page): PageContext {
 
 export function currentContext(view: View): PageContext {
   return { graph: view.graph, page: view.current.page, pattern: view.current.pattern, opened: view.opened }
+}
+
+export function pathOfPattern(view: View, pattern: string): string | undefined {
+  return [...view.patternOf].find(([, candidate]) => candidate === pattern)?.[0]
 }

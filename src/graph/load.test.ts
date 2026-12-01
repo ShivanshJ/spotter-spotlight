@@ -14,16 +14,27 @@ describe('parseGraph', () => {
   })
 
   it('explains how to fix a pre-release config', () => {
-    expect(() => parseGraph({ version: '1', routes: [], actions: [] })).toThrow('Re-run `spotter-sdk analyze`')
+    expect(() => parseGraph({ version: '1', routes: [], actions: [] })).toThrow(
+      'This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it.'
+    )
   })
 
   it('rejects other versions and non-objects', () => {
-    expect(() => parseGraph({ version: '2', pages: [] })).toThrow()
+    expect(() => parseGraph({ version: '2', pages: [] })).toThrow('Unsupported graph version 2')
+    expect(() => parseGraph({ pages: [] })).toThrow('Unsupported graph version undefined')
     expect(() => parseGraph(null)).toThrow()
   })
 
   it('rejects an empty enum', () => {
     const graph = { version: '1', pages: [], actions: [{ name: 'a', description: 'A', params: { p: { enum: [] } } }] }
     expect(() => parseGraph(graph)).toThrow()
+  })
+
+  it('rejects identifiers, roles and paths that could break a printed line', () => {
+    const page = (extra: object) => ({ version: '1', pages: [{ path: '/a', ...extra }] })
+    expect(() => parseGraph(page({ elements: [{ id: 'a b', label: 'A' }] }))).toThrow()
+    expect(() => parseGraph(page({ elements: [{ id: 'a', label: 'A', role: 'Button' }] }))).toThrow()
+    expect(() => parseGraph(page({ parent: '/a b' }))).toThrow()
+    expect(() => parseGraph({ version: '1', pages: [{ path: 'a' }] })).toThrow()
   })
 })

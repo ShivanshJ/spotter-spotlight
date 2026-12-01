@@ -384,5 +384,142 @@
     },
     "url": "https://app.com/projects/new/tasks/5",
     "expected": "Pages:\n  - /projects/new: \"New project\"\n  - /projects/new/tasks/5: \"Task\"\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a surface with on is present only there, even when an element opens it",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "o",
+              "label": "O",
+              "role": "button",
+              "opens": "side"
+            }
+          ]
+        },
+        {
+          "path": "/b"
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "side",
+          "on": [
+            "/b"
+          ],
+          "elements": [
+            {
+              "id": "s",
+              "label": "S"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": "Pages:\n  - /a: \"A\"\n      controls: o \"O\" (button, opens side)\n  - /b: \"B\"\n\nShared controls:\n  side (on /b):\n      controls: s \"S\" (element)\n\nActions:\n  (none)"
+  },
+  {
+    "name": "keywords that are empty after cleanup are dropped",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "keywords": [
+            "  ",
+            "pay\n now"
+          ]
+        },
+        {
+          "path": "/b",
+          "keywords": [
+            "\t"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "x",
+          "description": "X",
+          "keywords": [
+            "\n",
+            "go"
+          ]
+        },
+        {
+          "name": "y",
+          "description": "Y",
+          "keywords": [
+            " "
+          ]
+        }
+      ]
+    },
+    "manifest": [
+      {
+        "name": "x",
+        "description": "X"
+      },
+      {
+        "name": "y",
+        "description": "Y"
+      }
+    ],
+    "expected": "Pages:\n  - /a: \"A\" (also: pay now)\n  - /b: \"B\"\n\nActions:\n  - x: X (also: go)\n  - y: Y"
+  },
+  {
+    "name": "the manifest merge: last repeat wins at the first position, extra fields are ignored, confirm and params fall back to the file",
+    "graph": {
+      "version": "1",
+      "pages": [],
+      "actions": [
+        {
+          "name": "a",
+          "description": "File A",
+          "confirm": true,
+          "params": {
+            "p": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "p"
+          ]
+        }
+      ]
+    },
+    "manifest": [
+      {
+        "name": "a",
+        "description": "first"
+      },
+      {
+        "name": "b",
+        "description": "B",
+        "execute": "x",
+        "x-foo": 1
+      },
+      {
+        "name": "a",
+        "description": "second"
+      },
+      {
+        "name": "c",
+        "description": "C",
+        "params": {
+          "n": {
+            "enum": [
+              1.0,
+              2
+            ]
+          }
+        }
+      }
+    ],
+    "expected": "Pages:\n  (none)\n\nActions:\n  - a(p: number): File A [asks first]\n  - b: B\n  - c(n?: 1 | 2): C"
   }
 ]

@@ -50,22 +50,22 @@ describe('matchPattern', () => {
 
 describe('fillPattern', () => {
   it('fills by name, then by position after a matching static prefix', () => {
-    expect(fillPattern('/projects/:projectId/settings', '/projects/42', { projectId: '42' })).toBe('/projects/42/settings')
-    expect(fillPattern('/projects/:id/settings', '/projects/42/unknown-page', {})).toBe('/projects/42/settings')
+    expect(fillPattern('/projects/:projectId/settings', '/projects/42', { known: { projectId: '42' } })).toBe('/projects/42/settings')
+    expect(fillPattern('/projects/:id/settings', '/projects/42/unknown-page', { known: {} })).toBe('/projects/42/settings')
   })
 
   it('does not fill when nothing on the current page says which record', () => {
-    expect(fillPattern('/projects/:projectId/settings', '/teams/5', {})).toBeNull()
-    expect(fillPattern('/:workspace/billing', '/settings', {})).toBeNull()
-    expect(fillPattern('/docs/*', '/docs/a', {})).toBeNull()
+    expect(fillPattern('/projects/:projectId/settings', '/teams/5', { known: {} })).toBeNull()
+    expect(fillPattern('/:workspace/billing', '/settings', { known: {} })).toBeNull()
+    expect(fillPattern('/docs/*', '/docs/a', { known: {} })).toBeNull()
   })
 
   it('does not treat a static page as a record id', () => {
-    expect(fillPattern('/projects/:id/settings', '/projects/new', {}, new Set(['/projects/new']))).toBeNull()
+    expect(fillPattern('/projects/:id/settings', '/projects/new', { known: {}, staticPaths: new Set(['/projects/new']) })).toBeNull()
   })
 
   it('drops an optional param it cannot fill', () => {
-    expect(fillPattern('/:lang?/about', '/', {})).toBe('/about')
+    expect(fillPattern('/:lang?/about', '/', { known: {} })).toBe('/about')
   })
 })
 

@@ -19,7 +19,22 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'error',
       'no-console': 'error',
       eqeqeq: 'error',
+      'max-params': ['error', 3],
     },
+  },
+  {
+    // Code the chat-agent plan replaces or rewrites; each task removes its files from this list.
+    files: [
+      'src/proxy/answer.ts',
+      'src/proxy/llm-client.ts',
+      'src/cli/analyze/page-inspect.ts',
+      'src/cli/dev/http-proxy.ts',
+      'src/cli/dev/server.ts',
+      'src/cli/llm/setup.ts',
+      'src/cli/report/data.ts',
+      'src/cli/report/html.ts',
+    ],
+    rules: { 'max-params': 'off' },
   },
   {
     files: ['src/cli/**/*.ts'],

@@ -9,7 +9,7 @@ import type { ActionManifest } from './types'
 type ViewCase = {
   name: string
   graph?: unknown
-  url: string
+  url?: string
   deny?: string[]
   expectedPaths: string[]
   expectedPatterns?: Record<string, string>

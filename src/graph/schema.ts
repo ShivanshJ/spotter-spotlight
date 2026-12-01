@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import { IDENTIFIER, ROLE } from './ids'
+
+export const IdentifierSchema = z.string().regex(IDENTIFIER)
+export const RoleSchema = z.string().regex(ROLE)
+export const PathSchema = z.string().regex(/^\/\S*$/)
 
 const paramFields = {
   type: z.enum(['string', 'number', 'boolean']).optional(),
@@ -7,40 +12,40 @@ const paramFields = {
 }
 
 const elementFields = {
-  id: z.string().min(1),
+  id: IdentifierSchema,
   label: z.string(),
-  role: z.string().optional(),
+  role: RoleSchema.optional(),
   selector: z.string().optional(),
   description: z.string().optional(),
   to: z.string().optional(),
-  opens: z.string().optional(),
+  opens: IdentifierSchema.optional(),
   reveals: z.boolean().optional(),
 }
 
 const pageFields = {
-  path: z.string(),
+  path: PathSchema,
   title: z.string().optional(),
   description: z.string().optional(),
   keywords: z.array(z.string()).optional(),
-  parent: z.string().optional(),
+  parent: PathSchema.optional(),
   hidden: z.boolean().optional(),
   hiddenReason: z.string().optional(),
   source: z.object({ file: z.string() }).optional(),
 }
 
 const surfaceFields = {
-  id: z.string().min(1),
+  id: IdentifierSchema,
   description: z.string().optional(),
-  on: z.array(z.string()).optional(),
+  on: z.array(PathSchema).optional(),
 }
 
 const actionFields = {
-  name: z.string().min(1),
+  name: IdentifierSchema,
   description: z.string(),
   keywords: z.array(z.string()).optional(),
-  required: z.array(z.string()).optional(),
-  page: z.string().optional(),
-  element: z.string().optional(),
+  required: z.array(IdentifierSchema).optional(),
+  page: PathSchema.optional(),
+  element: IdentifierSchema.optional(),
   confirm: z.boolean().optional(),
 }
 
@@ -54,7 +59,7 @@ export const PageSchema = z
   .object({ ...pageFields, source: pageFields.source.unwrap().passthrough().optional(), elements: z.array(ElementSchema).optional() })
   .passthrough()
 export const SurfaceSchema = z.object({ ...surfaceFields, elements: z.array(ElementSchema) }).passthrough()
-export const GraphActionSchema = z.object({ ...actionFields, params: z.record(ParamSchema).optional() }).passthrough()
+export const GraphActionSchema = z.object({ ...actionFields, params: z.record(IdentifierSchema, ParamSchema).optional() }).passthrough()
 export const GraphSchema = z
   .object({
     version: z.literal('1'),

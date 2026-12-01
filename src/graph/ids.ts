@@ -1,3 +1,8 @@
+// What an id, an action name or a param name may be made of, and what a role may be. Printed fields can't hold whitespace or quotes.
+export const IDENTIFIER = /^[A-Za-z0-9_]+$/
+export const ROLE_PATTERN = '[a-z]+'
+export const ROLE = new RegExp(`^${ROLE_PATTERN}$`)
+
 // Ids are snake_case and unique within their page or surface. The analyzer and hand-written graphs use the same rule.
 export function snakeCase(name: string): string {
   return name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase()

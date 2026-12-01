@@ -1,6 +1,6 @@
 // The per-request view of the graph: routes the host's filter allows, with params filled from the
 // current page (`/projects/:projectId/settings` → `/projects/42/settings` on `/projects/42`).
-// Routes it can't fill are left out. Spec: docs/graph-format.md, "The per-request view".
+// Routes it can't fill are left out. Spec: "The per-request view" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
 import type { Route, SpotterConfig } from '../types'
 import { currentPathname, fillPattern, isDynamic, paramsFromPath } from '../graph/paths'
 
@@ -20,7 +20,7 @@ export function buildView(config: SpotterConfig, options: ViewOptions = {}): Vie
   const staticPaths = new Set(config.routes.filter(r => !isDynamic(r.path)).map(r => r.path))
   const concrete = (path: string): string | null => {
     if (!isDynamic(path)) return path
-    return pathname ? fillPattern(path, pathname, known, staticPaths) : null
+    return pathname ? fillPattern(path, pathname, { known, staticPaths }) : null
   }
 
   const patternOf = new Map<string, string>()
