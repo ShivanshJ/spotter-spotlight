@@ -487,11 +487,11 @@
     "name": "say keeps a byte order mark and edge spaces are trimmed",
     "raw": {
       "type": "say",
-      "message": "﻿Hi "
+      "message": "\ufeffHi "
     },
     "expected": {
       "type": "say",
-      "message": "﻿Hi"
+      "message": "\ufeffHi"
     }
   },
   {
@@ -499,12 +499,12 @@
     "raw": {
       "type": "go",
       "page": "/a",
-      "label": "Open\u001f"
+      "label": "\u0085Open\u001f"
     },
     "expected": {
       "type": "go",
       "page": "/a",
-      "label": "Open\u001f"
+      "label": "\u0085Open\u001f"
     }
   },
   {

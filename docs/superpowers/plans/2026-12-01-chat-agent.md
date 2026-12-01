@@ -95,7 +95,7 @@ The product is unreleased. This is the code we hand to the open-source community
 - **`src/agent/summary.ts`:** `summarizeView(view, actions)`. It lists only what the user can reach, and collapses whitespace in free text. Titles and labels are written as JSON strings. It is pinned by `conformance/graph-summary.txt` and `summary-cases.json`.
 - **`src/agent/actions.ts`:** `runnableActions(graph, manifest)`. It takes only the manifest's own fields, the last repeat of a name wins, the file overrides wording and UI location, and `confirm` holds if either side sets it.
 - **`src/agent/types.ts`:** the wire types `Turn`, `ActionManifest`, `NavigateReply`, `RunReply`, `Choice` (`{ label, reply }`), `Offered`, `AgentResponse`, `AgentQuery`, and `MAX_TURNS = 6`. No runtime imports. `NavigateStep` still comes from `src/types.ts` until Task 4 moves it here.
-- **`src/agent/text.ts`:** `trimText` (strips only `[ \t\r\n]`, linear), `inline` (collapses `[ \t\r\n]+`, then trims) and `cutText(text, max)` (first `max` code points). Use these; never `String.prototype.trim`, `\s` or `.slice` on user or model text.
+- **`src/agent/text.ts`:** `trimText` (strips only `[ \t\r\n]`, linear), `inline` (collapses `[ \t\r\n]+`, then trims) and `cutText(text, max)` (first `max` code points). Use these; never `String.prototype.trim`, `\s` or `.slice` on user or model text, in the agent or in the widget.
 - **`src/agent/prompt.ts`:** `AGENT_PROMPT` and `buildAgentPrompt(summary)`, pinned by `conformance/agent-prompt.txt`.
 - **`src/agent/decide.ts`:** `parseDecision(raw): Decision` with `GoDecision`, `DoDecision`, `ChoiceDecision`, and `NOT_FOUND`. It checks only shape (never the view), keeps every valid choice in order (Task 5 caps), cuts labels to 60 code points. Pinned by `conformance/decide-cases.json`.
 - **`src/agent/model.ts`:** `askAgent(client, { model, system, history, message }): Promise<Decision | ModelFailure>`. It sends the history it is given (the endpoint trims). `ModelFailure` is `{ type: 'failed'; error }`.
@@ -676,7 +676,7 @@ Run them and expect FAIL.
 ```ts
 import { findElement, titleOf } from '../graph/lookup'
 import type { GraphAction, Page, Param } from '../graph/schema'
-import { NOT_FOUND, type Decision, type DoDecision, type GoDecision } from './decide'
+import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
 import type { ModelFailure } from './model'
 import { navigateReply } from './steps'
 import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
@@ -750,7 +750,7 @@ function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
   return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, actionName: action.name }
 }
 
-function resolve(decision: GoDecision | DoDecision, context: RespondContext): Outcome {
+function resolve(decision: ChoiceDecision, context: RespondContext): Outcome {
   return decision.type === 'go' ? resolveGo(decision, context) : resolveDo(decision, context)
 }
 
@@ -771,7 +771,7 @@ function confirmOffer(action: GraphAction, run: RunReply): Responded {
   }
 }
 
-function single(decision: GoDecision | DoDecision, context: RespondContext): Responded {
+function single(decision: ChoiceDecision, context: RespondContext): Responded {
   const outcome = resolve(decision, context)
   if (!outcome) return answer(NOT_FOUND)
   if ('message' in outcome) return answer(outcome.message)
@@ -817,6 +817,7 @@ git add -A && git commit -m "feat(agent): turn decisions into navigate, run, off
 **Files:**
 - Create: `src/agent/answer.ts`, test `src/agent/answer.test.ts`
 - Modify: `src/types.ts`, `src/proxy/index.ts`, `src/proxy/index.test.ts`, `src/proxy/analytics.ts`, `src/proxy.ts`, `src/cli/command.ts`, `src/cli/dev/server.ts`, `src/cli/dev/dev.test.ts`, `src/cli/eval/scoring.ts`, `src/cli/eval/scoring.test.ts`, `src/cli/eval/output.ts`, `src/cli/report/data.ts`, `src/cli/report/data.test.ts`, `src/cli/report/command.ts`, `src/widget/spotter.ts` (compile only), `src/widget/client.ts`, `src/widget/client.test.ts`, `src/widget/spotter.test.ts`
+- Tidy: `src/proxy/debug.ts` drops its casts now that `ChatClient` is typed (`const wrapped: ChatClient = { ... }`, read `response.choices[0]?.message.content` directly, no `as unknown as`).
 - Delete: `src/proxy/answer.ts`, `src/proxy/view.ts`, `src/proxy/view.test.ts`, `src/proxy/site-map.ts`, `src/proxy/site-map.test.ts`, `src/proxy/navigate-steps.ts`, `src/proxy/navigate-steps.test.ts`, `src/proxy/routing-prompt.conformance.test.ts`, `src/proxy/llm-client.ts` and `src/proxy/llm-client.test.ts` (after Task 3 they hold only the old pipeline; the client lives in `src/llm/client.ts`). Take every deleted or rewritten file off the `max-params` override list.
 
 - [ ] **Step 1: Write `src/agent/answer.ts`.**
@@ -1134,6 +1135,7 @@ Run them and expect FAIL.
 - [ ] **Step 2: Implement `src/widget/conversation.ts`.**
 
 ```ts
+import { inline, trimText } from '../agent/text'
 import { MAX_TURNS, type Choice, type Turn } from '../agent/types'
 
 const YES = new Set(['yes', 'y', 'yeah', 'yep', 'sure', 'ok', 'okay', 'confirm', 'do it', 'go ahead'])
@@ -1142,7 +1144,7 @@ const NO = new Set(['no', 'n', 'nope', 'cancel', 'stop', 'never mind', 'nevermin
 export type ReplyMatch = { kind: 'choice'; choice: Choice } | { kind: 'cancel' } | { kind: 'none' }
 
 function normalize(text: string): string {
-  return text.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ')
+  return inline(text).toLowerCase().replace(/[.!?]+$/, '')
 }
 
 export function matchReply(text: string, choices: Choice[]): ReplyMatch {
@@ -1174,6 +1176,7 @@ export type Conversation = ReturnType<typeof createConversation>
 - [ ] **Step 3: Implement `src/widget/actions.ts`.**
 
 ```ts
+import { trimText } from '../agent/text'
 import type { ActionManifest } from '../agent/types'
 import { errorMessage } from '../errors'
 import { IDENTIFIER } from '../graph/ids'
@@ -1199,7 +1202,7 @@ export function createActionRegistry() {
       if (!action) return "That action isn't available on this page."
       try {
         const result = await action.execute(args)
-        return typeof result === 'string' && result.trim() ? result : 'Done.'
+        return typeof result === 'string' && trimText(result) ? result : 'Done.'
       } catch (err) {
         return `That didn't work: ${errorMessage(err)}`
       }
