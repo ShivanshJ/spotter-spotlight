@@ -1,5 +1,7 @@
 // What an id, an action name or a param name may be made of, and what a role may be. Printed fields can't hold whitespace or quotes.
 export const IDENTIFIER = /^[A-Za-z0-9_]+$/
+// `/`, or `/` and a first character that isn't a slash, so `//host` is rejected. No whitespace or quotes (a path ends up inside `a[href="..."]`).
+export const PATH = /^\/([^/ \t\r\n"][^ \t\r\n"]*)?$/
 export const ROLE_PATTERN = '[a-z]+'
 export const ROLE = new RegExp(`^${ROLE_PATTERN}$`)
 

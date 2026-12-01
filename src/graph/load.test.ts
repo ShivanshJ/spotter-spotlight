@@ -20,8 +20,9 @@ describe('parseGraph', () => {
   })
 
   it('rejects other versions and non-objects', () => {
-    expect(() => parseGraph({ version: '2', pages: [] })).toThrow('Unsupported graph version 2')
-    expect(() => parseGraph({ pages: [] })).toThrow('Unsupported graph version undefined')
+    expect(() => parseGraph({ version: '2', pages: [] })).toThrow('Unsupported graph version "2"')
+    expect(() => parseGraph({ version: 1, pages: [] })).toThrow('Unsupported graph version 1')
+    expect(() => parseGraph({ pages: [] })).toThrow('Unsupported graph version (none)')
     expect(() => parseGraph(null)).toThrow()
   })
 
@@ -36,5 +37,9 @@ describe('parseGraph', () => {
     expect(() => parseGraph(page({ elements: [{ id: 'a', label: 'A', role: 'Button' }] }))).toThrow()
     expect(() => parseGraph(page({ parent: '/a b' }))).toThrow()
     expect(() => parseGraph({ version: '1', pages: [{ path: 'a' }] })).toThrow()
+    expect(() => parseGraph({ version: '1', pages: [{ path: '//evil.com' }] })).toThrow()
+    expect(() => parseGraph({ version: '1', pages: [{ path: '/a"b' }] })).toThrow()
+    expect(() => parseGraph(page({ elements: [{ id: 'a', label: 'A', to: 'javascript:alert(1)' }] }))).toThrow()
+    expect(() => parseGraph(page({ elements: [{ id: 'a', label: 'A', to: '/b\nc' }] }))).toThrow()
   })
 })

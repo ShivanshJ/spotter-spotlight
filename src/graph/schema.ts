@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { IDENTIFIER, ROLE } from './ids'
+import { IDENTIFIER, PATH, ROLE } from './ids'
 
 export const IdentifierSchema = z.string().regex(IDENTIFIER)
 export const RoleSchema = z.string().regex(ROLE)
-export const PathSchema = z.string().regex(/^\/\S*$/)
+export const PathSchema = z.string().regex(PATH)
 
 const paramFields = {
   type: z.enum(['string', 'number', 'boolean']).optional(),
@@ -17,7 +17,7 @@ const elementFields = {
   role: RoleSchema.optional(),
   selector: z.string().optional(),
   description: z.string().optional(),
-  to: z.string().optional(),
+  to: PathSchema.optional(),
   opens: IdentifierSchema.optional(),
   reveals: z.boolean().optional(),
 }
