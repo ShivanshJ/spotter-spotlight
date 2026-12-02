@@ -43,6 +43,33 @@ def test_a_failed_model_call_is_an_error_with_the_cause():
     }
 
 
+def _respond_in(view, decision):
+    return respond(decision, RespondContext(view=view, query="x", actions=[], file_actions=[]))
+
+
+def test_navigates_as_usual_when_the_user_is_on_a_page_the_view_leaves_out():
+    decision = {"type": "go", "page": "/reports", "element": "add_rule_button"}
+    responded = _respond_in(build_view(GRAPH, "https://app.com/alerts", lambda p: p.path != "/alerts"), decision)
+    assert responded["routePath"] == "/reports"
+    assert responded["response"]["message"] == "Taking you to Reports."
+
+
+def test_navigates_as_usual_when_the_in_place_control_shares_its_id_with_another_control_on_the_page():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [
+                {"path": "/a", "elements": [{"id": "add", "label": "Something else", "role": "button"}]},
+                {"path": "/b", "elements": [{"id": "add", "label": "Add", "role": "button"}]},
+            ],
+            "surfaces": [{"id": "shell", "elements": [{"id": "add", "label": "Add", "role": "button"}]}],
+        }
+    )
+    responded = _respond_in(build_view(graph, "https://app.com/a"), {"type": "go", "page": "/b", "element": "add"})
+    assert responded["routePath"] == "/b"
+    assert responded["response"]["message"] == "Taking you to B."
+
+
 @pytest.mark.parametrize(
     ("value", "text"),
     [

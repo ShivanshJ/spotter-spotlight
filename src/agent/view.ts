@@ -93,6 +93,11 @@ export function currentContext(view: View): PageContext {
   return { graph: view.graph, page: view.current.page, pattern: view.current.pattern, opened: view.opened }
 }
 
+// The view's page at the current page's concrete path: none when it is hidden, filtered out or unknown.
+export function currentPage(view: View): Page | undefined {
+  return view.graph.pages.find(p => p.path === view.current.page.path)
+}
+
 export function pathOfPattern(view: View, pattern: string): string | undefined {
   return [...view.patternOf].find(([, candidate]) => candidate === pattern)?.[0]
 }

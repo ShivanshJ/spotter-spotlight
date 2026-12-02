@@ -1851,5 +1851,121 @@
         }
       ]
     }
+  },
+  {
+    "name": "go to a control that leads to another page navigates, even when it is on the user's page",
+    "url": "https://app.com/settings",
+    "query": "projects",
+    "decision": {
+      "type": "go",
+      "page": "/projects",
+      "element": "projects_link"
+    },
+    "expected": {
+      "routePath": "/projects",
+      "element": "projects_link",
+      "response": {
+        "type": "navigate",
+        "message": "Taking you to Projects.",
+        "steps": [
+          {
+            "selector": "role=link[name=\"Projects\"]",
+            "description": "Projects",
+            "interactionType": "click",
+            "path": "/projects"
+          },
+          {
+            "selector": "role=link[name=\"Projects\"]",
+            "description": "Projects",
+            "interactionType": "click"
+          }
+        ],
+        "path": "/projects",
+        "breadcrumb": [
+          "Projects"
+        ]
+      }
+    }
+  },
+  {
+    "name": "go to a shared control present on the user's page reveals it in place",
+    "url": "https://app.com/projects",
+    "query": "account",
+    "decision": {
+      "type": "go",
+      "page": "/settings",
+      "element": "account"
+    },
+    "expected": {
+      "routePath": "/projects",
+      "element": "account",
+      "response": {
+        "type": "navigate",
+        "message": "Here it is: Account.",
+        "steps": [
+          {
+            "selector": "role=button[name=\"Account\"]",
+            "description": "Account",
+            "interactionType": "click"
+          }
+        ],
+        "path": "/projects",
+        "breadcrumb": [
+          "Projects"
+        ]
+      }
+    }
+  },
+  {
+    "name": "an in-place choice without a label is named after its control",
+    "url": "https://app.com/alerts",
+    "query": "add rule",
+    "decision": {
+      "type": "choose",
+      "message": "Which one?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/reports",
+          "element": "add_rule_button"
+        },
+        {
+          "type": "go",
+          "page": "/alerts",
+          "element": "add_rule_button"
+        }
+      ]
+    },
+    "expected": {
+      "response": {
+        "type": "offer",
+        "message": "Which one?",
+        "choices": [
+          {
+            "label": "Add rule",
+            "reply": {
+              "type": "navigate",
+              "message": "Here it is: Add rule.",
+              "steps": [
+                {
+                  "selector": "role=button[name=\"Add rule\"]",
+                  "description": "Add rule",
+                  "interactionType": "click"
+                }
+              ],
+              "path": "/alerts",
+              "breadcrumb": [
+                "Alerts"
+              ]
+            }
+          }
+        ]
+      },
+      "offered": [
+        {
+          "routePath": "/alerts"
+        }
+      ]
+    }
   }
 ]

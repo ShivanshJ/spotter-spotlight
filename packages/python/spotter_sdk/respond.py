@@ -8,11 +8,11 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .decide import NOT_FOUND, Decision
-from .graph import GraphAction, Page, Param
+from .graph import GraphAction, GraphElement, Page, Param
 from .js_json import js_number, js_stringify
 from .lookup import Located, find_by_selector, find_element, selector_of, title_of
 from .steps import navigate_reply
-from .view import GraphView, current_context, page_context, path_of_pattern
+from .view import GraphView, current_context, current_page, page_context, path_of_pattern
 
 OFF_TOPIC = "I can help you find your way around this app and get things done in it."
 MODEL_FAILED = "I can't answer right now. Please try again in a moment."
@@ -55,7 +55,7 @@ _Outcome = _Resolved | _Ask | None
 @dataclass
 class _Target:
     page: Page
-    element: str | None = None
+    element: GraphElement | None = None
 
 
 @dataclass
@@ -147,29 +147,37 @@ def _find_page(context: RespondContext, path: str) -> Page | None:
 
 
 def _in_place(view: GraphView, located: Located) -> _Target | None:
-    """The same control (by selector) on the user's own page is shown there instead of on another copy."""
-    current = next((p for p in view.graph.pages if p.path == view.current.page.path), None)
+    """The same control (by selector) on the user's own page is shown there instead of on another copy.
+    Not a control that leads to another page, nor one its id would not find again on the page.
+    """
+    current = current_page(view)
     selector = selector_of(located.element)
-    if current is None or selector is None:
+    if current is None or located.element.to or selector is None:
         return None
-    here = find_by_selector(current_context(view), selector)
-    return _Target(current, here.element.id) if here else None
+    context = current_context(view)
+    here = find_by_selector(context, selector)
+    again = find_element(context, here.element.id) if here else None
+    if here is None or again is None or again.element is not here.element:
+        return None
+    return _Target(current, here.element)
 
 
 def _target_of(view: GraphView, page: Page, element_id: str | None) -> _Target:
     located = find_element(page_context(view, page), element_id) if element_id else None
     if located is None:
         return _Target(page)
-    return _in_place(view, located) or _Target(page, element_id)
+    return _in_place(view, located) or _Target(page, located.element)
 
 
 def _go_to(context: RespondContext, page: Page, element_id: str | None) -> _Resolved:
     target = _target_of(context.view, page, element_id)
+    element = target.element
+    on_page = target.page.path == context.view.current.page.path
     return _Resolved(
-        reply=navigate_reply(context.view, target.page, target.element),
-        label=f"Open {title_of(target.page)}",
+        reply=navigate_reply(context.view, target.page, element.id if element else None),
+        label=element.label if on_page and element else f"Open {title_of(target.page)}",
         route_path=context.view.pattern_of.get(target.page.path, target.page.path),
-        element=target.element,
+        element=element.id if element else None,
     )
 
 

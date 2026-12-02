@@ -108,5 +108,10 @@ def current_context(view: GraphView) -> PageContext:
     return PageContext(view.graph, view.current.page, view.current.pattern, view.opened)
 
 
+def current_page(view: GraphView) -> Page | None:
+    """The view's page at the current page's concrete path: none when it is hidden, filtered out or unknown."""
+    return next((p for p in view.graph.pages if p.path == view.current.page.path), None)
+
+
 def path_of_pattern(view: GraphView, pattern: str) -> str | None:
     return next((path for path, candidate in view.pattern_of.items() if candidate == pattern), None)

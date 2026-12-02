@@ -6,7 +6,7 @@ from .graph import GraphAction, GraphElement, Page, Param, Surface
 from .js_json import js_stringify
 from .lookup import surfaces_on, title_of
 from .text import inline
-from .view import GraphView, page_context, path_of_pattern
+from .view import GraphView, current_page, page_context, path_of_pattern
 
 _MAX_CONTROLS = 20
 _MAX_LISTED_PAGES = 5
@@ -114,7 +114,7 @@ def _user_line(view: GraphView) -> str:
     path = view.current.page.path
     if not path:
         return ""
-    page = next((p for p in view.graph.pages if p.path == path), None)
+    page = current_page(view)
     title = f" {_quoted(title_of(page))}" if page else ""
     return f"User is on: {path}{title}\n\n"
 

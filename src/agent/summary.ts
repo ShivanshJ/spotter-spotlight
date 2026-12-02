@@ -1,7 +1,7 @@
 import { surfacesOn, titleOf } from '../graph/lookup'
 import type { GraphAction, GraphElement, Page, Param, Surface } from '../graph/schema'
 import { inline } from './text'
-import { pageContext, pathOfPattern, type View } from './view'
+import { currentPage, pageContext, pathOfPattern, type View } from './view'
 
 const MAX_CONTROLS = 20
 const MAX_LISTED_PAGES = 5
@@ -85,7 +85,7 @@ function appLine(view: View): string {
 function userLine(view: View): string {
   const path = view.current.page.path
   if (!path) return ''
-  const page = view.graph.pages.find(p => p.path === path)
+  const page = currentPage(view)
   return `User is on: ${path}${page ? ` ${quoted(titleOf(page))}` : ''}\n\n`
 }
 
