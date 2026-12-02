@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import fsp from 'fs/promises'
 import http from 'http'
 import net from 'net'
@@ -117,6 +117,20 @@ describe('spotter-sdk dev', () => {
     expect(body).toMatchObject({ type: 'navigate', message: expect.any(String), steps: expect.any(Array), path: '/billing', breadcrumb: expect.any(Array) })
     const logged = JSON.parse((await fsp.readFile(path.join(dir, 'logs', 'events.ndjson'), 'utf-8')).trim())
     expect(logged).toMatchObject({ query: 'change my plan', responseType: 'navigate', routePath: '/billing' })
+  })
+
+  it('reloads the graph when the config file changes', async () => {
+    const ask = async () => (await fetch(`${devUrl}/__spotter/api`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'change my plan', url: 'http://x/' }),
+    })).json()
+    const configPath = path.join(dir, 'spotter.config.json')
+    const original = await fsp.readFile(configPath, 'utf-8')
+    await fsp.writeFile(configPath, JSON.stringify({ version: '1', pages: [{ path: '/other', description: 'Elsewhere' }] }))
+    await vi.waitFor(async () => expect((await ask()).type).toBe('answer'), { timeout: 3000, interval: 100 })
+    await fsp.writeFile(configPath, original)
+    await vi.waitFor(async () => expect((await ask()).type).toBe('navigate'), { timeout: 3000, interval: 100 })
   })
 
   it('passes websocket upgrades through (HMR)', async () => {

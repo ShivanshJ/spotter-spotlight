@@ -69,11 +69,17 @@ function pickedExpectedAction(got: Got, action: string): boolean {
   return got.actionName === action || got.element === action || offeredAction(got, action)
 }
 
+// A confirm offer is a single choice that runs the action: the agent picked it, it only asks first.
+function confirmedAction(got: Got): string | undefined {
+  const offered = got.offered ?? []
+  return got.type === 'offer' && offered.length === 1 && !offered[0].routePath ? offered[0].actionName : undefined
+}
+
 // A hit that counted only because the right answer was one of an offer's choices.
 function onlyViaOffer(row: EvalRow): boolean {
   const { got, expect, action } = row
   const pageViaOffer = !!expect && !isDecline(expect) && row.pageOk === true && !reachedDirectly(got, expect)
-  const actionViaOffer = !!action && !isDecline(action) && row.actionOk === true && got.actionName !== action && got.element !== action
+  const actionViaOffer = !!action && !isDecline(action) && row.actionOk === true && ![got.actionName, got.element, confirmedAction(got)].includes(action)
   return pageViaOffer || actionViaOffer
 }
 

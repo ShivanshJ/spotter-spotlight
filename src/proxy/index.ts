@@ -4,6 +4,7 @@ import { recordLLM, type SpotterDebug } from './debug'
 import { answerMessage, parseHistory, parseManifest } from '../agent/answer'
 import { loadGraph, parseGraph } from '../graph/load'
 import { errorMessage } from '../errors'
+import { cutText, trimText } from '../agent/text'
 import type { Graph, Page } from '../graph/schema'
 
 export type RequestLike = { body: unknown }
@@ -20,6 +21,32 @@ export interface SpotterProxyOptions<Req extends RequestLike = RequestLike> {
 }
 
 type Body = { query?: unknown; url?: unknown; role?: unknown; history?: unknown; actions?: unknown }
+type ResolveGraph = () => Promise<Graph>
+
+export const PROCESSING_FAILED = 'Spotter could not process this request'
+export const EMPTY_QUERY = 'Ask me where to go or what to do.'
+const MAX_FIELD_CHARS = 2000
+const MAX_ROLE_CHARS = 100
+
+function text(value: unknown, max: number): string {
+  return typeof value === 'string' ? cutText(value, max) : ''
+}
+
+// A path is read once; a failed read is dropped so the next request retries.
+function graphResolver(config: SpotterProxyOptions['config']): ResolveGraph {
+  if (typeof config !== 'string') {
+    const graph = Promise.resolve().then(() => parseGraph(config))
+    return () => graph
+  }
+  let cached: Promise<Graph> | undefined
+  return () => {
+    cached ??= loadGraph(config).catch(err => {
+      cached = undefined
+      throw err
+    })
+    return cached
+  }
+}
 
 function now(): string {
   return new Date().toISOString()
@@ -41,14 +68,17 @@ export function createSpotterProxy<Req extends RequestLike = RequestLike>(
 ): (req: Req, res: ResponseLike) => Promise<void> {
   const llmClient = createLLMClient(options.llm)
   const analytics = options.onAnalytics ?? noopAnalytics
-  const resolveGraph = (): Promise<Graph> =>
-    typeof options.config === 'string' ? loadGraph(options.config) : Promise.resolve(parseGraph(options.config))
+  const resolveGraph = graphResolver(options.config)
 
   return async (req: Req, res: ResponseLike) => {
     const body = (req.body ?? {}) as Body
-    const query = String(body.query ?? '')
-    const url = String(body.url ?? '')
-    const base = { type: 'query' as const, query, url, ...(typeof body.role === 'string' ? { role: body.role } : {}) }
+    const query = text(body.query, MAX_FIELD_CHARS)
+    const url = text(body.url, MAX_FIELD_CHARS)
+    const base = { type: 'query' as const, query, url, ...(typeof body.role === 'string' ? { role: cutText(body.role, MAX_ROLE_CHARS) } : {}) }
+    if (trimText(query) === '') {
+      await emitEvent(analytics, { ...base, responseType: 'answer', ts: now() })
+      return res.json({ type: 'answer', message: EMPTY_QUERY })
+    }
     try {
       const graph = await resolveGraph()
       const allow = await allowedPages(graph, options.routeFilter, req)
@@ -66,9 +96,10 @@ export function createSpotterProxy<Req extends RequestLike = RequestLike>(
       if (recorder) options.onDebug?.(recorder.snapshot())
       res.json(response)
     } catch (err) {
-      const message = errorMessage(err)
-      await emitEvent(analytics, { ...base, responseType: 'error', ts: now(), error: message })
-      res.json({ type: 'error', message })
+      const detail = errorMessage(err)
+      console.error(`Spotter: ${detail}`)
+      await emitEvent(analytics, { ...base, responseType: 'error', ts: now(), error: detail })
+      res.json({ type: 'error', message: PROCESSING_FAILED })
     }
   }
 }

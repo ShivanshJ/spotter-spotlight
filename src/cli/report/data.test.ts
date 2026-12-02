@@ -6,7 +6,7 @@ import { parseGraph } from '../../graph/load'
 const line = (e: object) => JSON.stringify({ type: 'query', url: 'https://app.com/home', ...e })
 
 const log = [
-  line({ query: 'Change my plan', responseType: 'navigate', routePath: '/settings/billing', actionName: 'change_plan', ts: '2026-11-24T10:00:00Z', latencyMs: 400 }),
+  line({ query: 'Change my plan', responseType: 'navigate', routePath: '/settings/billing', element: 'plan_button', ts: '2026-11-24T10:00:00Z', latencyMs: 400 }),
   line({ query: 'billing', responseType: 'navigate', routePath: '/settings/billing', ts: '2026-11-25T10:00:00Z', latencyMs: 600 }),
   line({ query: 'export to <b>CSV</b>?', responseType: 'unhandled', ts: '2026-11-25T11:00:00Z', url: 'https://app.com/reports' }),
   line({ query: 'Export to <b>csv</b>', responseType: 'unhandled', ts: '2026-11-25T12:00:00Z' }),
@@ -40,7 +40,7 @@ describe('report', () => {
     expect(data.failed).toBe(1)
     expect(data.unhandled).toEqual([{ label: 'Export to <b>csv</b>', count: 2, detail: 'asked on /reports, /home' }])
     expect(data.destinations).toEqual([{ label: '/settings/billing', count: 2 }])
-    expect(data.actions).toEqual([{ label: 'change_plan on /settings/billing', count: 1 }])
+    expect(data.actions).toEqual([{ label: 'plan_button on /settings/billing', count: 1 }])
     expect(data.errors).toEqual([{ label: '401 Incorrect API key', count: 1 }])
     expect(data.days.map(d => d.label)).toEqual(['2026-11-24', '2026-11-25'])
     expect(data.latency).toEqual({ p50: 600, p95: 600, samples: 2 })
@@ -66,5 +66,10 @@ describe('report', () => {
     const data = buildReport(events)
     expect(data.byType).toMatchObject({ run: 1, offer: 1 })
     expect(data.actions).toEqual([{ label: 'change_theme', count: 1 }])
+  })
+
+  it('credits a confirm offer to its action', () => {
+    const { events } = readEvents(line({ query: 'delete it', responseType: 'offer', offered: [{ actionName: 'delete_project' }] }))
+    expect(buildReport(events).actions).toEqual([{ label: 'delete_project', count: 1 }])
   })
 })

@@ -33,6 +33,11 @@ export default tseslint.config(
     rules: { 'max-params': 'off' },
   },
   {
+    // The endpoint hides failure detail from the browser, so the server log is where it goes.
+    files: ['src/proxy/index.ts'],
+    rules: { 'no-console': ['error', { allow: ['error'] }] },
+  },
+  {
     files: ['src/cli/**/*.ts'],
     rules: { 'no-console': 'off' },
   },

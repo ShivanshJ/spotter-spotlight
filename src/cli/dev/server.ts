@@ -1,3 +1,4 @@
+import fs from 'fs'
 import http from 'http'
 import net from 'net'
 import { createSpotterProxy } from '../../proxy/index'
@@ -58,10 +59,14 @@ function logQuery(event: SpotterEvent): void {
   console.log(`  "${event.query}" → ${event.responseType}${outcome(event)}${event.error ? ` (LLM error: ${event.error})` : ''}`)
 }
 
-function createQueryHandler(options: DevOptions): (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> {
+type QueryHandler = { handle: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>; stop: () => void }
+const CONFIG_POLL_MS = 500
+
+// The proxy caches the graph, so a changed config file gets a fresh proxy.
+function createQueryHandler(options: DevOptions): QueryHandler {
   const view = options.quiet ? null : createDebugView()
   const writeLog = options.logFile ? createNdjsonLogger(options.logFile) : null
-  const handle = createSpotterProxy({
+  const createProxy = () => createSpotterProxy({
     config: options.configPath,
     llm: options.llm.config,
     onDebug: view ? debug => view.show(debug) : undefined,
@@ -70,12 +75,19 @@ function createQueryHandler(options: DevOptions): (req: http.IncomingMessage, re
       await writeLog?.(event)
     },
   })
+  let proxy = createProxy()
+  const reload = () => { proxy = createProxy() }
+  fs.watchFile(options.configPath, { interval: CONFIG_POLL_MS }, reload)
+  return { handle: answerWith(() => proxy), stop: () => fs.unwatchFile(options.configPath, reload) }
+}
+
+function answerWith(current: () => ReturnType<typeof createSpotterProxy>): QueryHandler['handle'] {
   return async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { type: 'error', message: 'POST only' })
     try {
       const body = JSON.parse(await readBody(req))
       let status = 200
-      await handle({ body }, {
+      await current()({ body }, {
         status(code: number) { status = code; return this },
         json(data: unknown) { sendJson(res, status, data) },
       })
@@ -112,7 +124,7 @@ export async function startDevServer(options: DevOptions): Promise<http.Server> 
   const widget = widgetScript(options.widgetFile)
   const target = await findTarget(options.target)
   const port = options.port ?? DEFAULT_PORT
-  const handleQuery = createQueryHandler(options)
+  const queries = createQueryHandler(options)
 
   const server = http.createServer(async (req, res) => {
     const pathname = (req.url ?? '/').split('?')[0]
@@ -120,13 +132,14 @@ export async function startDevServer(options: DevOptions): Promise<http.Server> 
       res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store' })
       res.end(widget)
     } else if (pathname === API_PATH) {
-      await handleQuery(req, res)
+      await queries.handle(req, res)
     } else {
       proxyRequest(req, res, target, `http://${req.headers.host ?? `localhost:${port}`}`, injectWidget)
     }
   })
   server.on('upgrade', (req, socket, head) => proxyUpgrade(req, socket as net.Socket, head, target))
-  await listen(server, port)
+  server.on('close', queries.stop)
+  await listen(server, port).catch(err => { queries.stop(); throw err })
 
   if (!options.quiet) printBanner(options, { server, target, pages: graph.pages.filter(p => p.hidden !== true).length })
   return server

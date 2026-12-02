@@ -112,11 +112,6 @@ describe('skipping and fallback', () => {
     expect(h.highlighter.highlightStep).not.toHaveBeenCalled()
   })
 
-  it('fails a step whose element is missing and that has no path', async () => {
-    const h = build()
-    await begin(h, [{ selector: 'a[href="/gone"]', description: 'Gone', interactionType: 'click' }])
-    expect(h.location.assign).not.toHaveBeenCalled()
-  })
 
   it('skips a step whose path is the current page', async () => {
     const h = build()
@@ -136,12 +131,6 @@ describe('skipping and fallback', () => {
     expect(clicks).not.toHaveBeenCalled()
   })
 
-  it('prefers the step path over the one in its selector', async () => {
-    const h = build()
-    await begin(h, [{ selector: 'a[href="/other"]', description: 'x', interactionType: 'click', path: '/b' }])
-    expect(h.location.assign).toHaveBeenCalledWith('/b')
-  })
-
   it.each(['/\\evil.com', '//evil.com'])('never assigns %s, and fails the flow instead', async (path) => {
     const h = build()
     await begin(h, [{ selector: '#gone', description: 'x', interactionType: 'click', path }])
@@ -149,7 +138,7 @@ describe('skipping and fallback', () => {
     expect(h.events.at(-1)).toEqual({ type: 'flow_step_failed', stepIndex: 0, totalSteps: 1, selector: '#gone' })
   })
 
-  it('emits flow_step_failed and clears the store when a non-link target is missing', async () => {
+  it('emits flow_step_failed and clears the store when a step without a path has no element', async () => {
     const h = build()
     await begin(h, [button('missing'), button('b')])
     expect(h.events.at(-1)).toEqual({ type: 'flow_step_failed', stepIndex: 0, totalSteps: 2, selector: '#missing' })

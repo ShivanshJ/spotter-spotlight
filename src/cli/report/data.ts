@@ -81,10 +81,11 @@ function latencyOf(events: SpotterEvent[]): ReportData['latency'] {
   return sorted.length ? { p50: percentile(sorted, 50), p95: percentile(sorted, 95), samples: sorted.length } : undefined
 }
 
-// A run reaches its action wherever it ran; a page action counts on the page it was shown.
+// A run or a confirm offer reaches its action; a revealed control counts on its page.
 function actionReached(e: SpotterEvent): string | undefined {
   if (e.responseType === 'run') return e.actionName
-  return e.routePath && e.actionName ? `${e.actionName} on ${e.routePath}` : undefined
+  if (e.responseType === 'offer' && e.offered?.length === 1 && !e.offered[0].routePath) return e.offered[0].actionName
+  return e.element && e.routePath ? `${e.element} on ${e.routePath}` : undefined
 }
 
 export function buildReport(events: SpotterEvent[], skippedLines = 0, graph?: Graph): ReportData {

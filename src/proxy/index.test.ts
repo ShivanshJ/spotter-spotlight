@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 
 vi.mock('../llm/client', async importOriginal => ({ ...(await importOriginal<object>()), createLLMClient: vi.fn(() => ({ chat: { completions: { create: vi.fn() } } })) }))
 vi.mock('../agent/model', () => ({ askAgent: vi.fn() }))
@@ -6,7 +9,7 @@ vi.mock('../agent/model', () => ({ askAgent: vi.fn() }))
 import { askAgent } from '../agent/model'
 import { MODEL_FAILED } from '../agent/respond'
 import { loadConformanceGraph, readConformanceJson } from '../test-helpers/conformance'
-import { createSpotterProxy } from './index'
+import { createSpotterProxy, EMPTY_QUERY, PROCESSING_FAILED } from './index'
 import type { Page } from '../graph/schema'
 
 const graph = loadConformanceGraph()
@@ -28,6 +31,8 @@ async function ask(body: object, options: Partial<Parameters<typeof createSpotte
 }
 
 const question = { query: 'billing', url: 'https://app.com/projects' }
+
+const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
 describe('createSpotterProxy', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -68,15 +73,16 @@ describe('createSpotterProxy', () => {
 
   it('fails closed when the filter throws', async () => {
     const { response, event } = await ask(question, { routeFilter: () => { throw new Error('session lookup failed') } })
-    expect(response).toEqual({ type: 'error', message: 'session lookup failed' })
+    expect(response).toEqual({ type: 'error', message: PROCESSING_FAILED })
     expect(askAgent).not.toHaveBeenCalled()
     expect(event).toMatchObject({ responseType: 'error', error: 'session lookup failed' })
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('session lookup failed'))
   })
 
   it('tells the developer to re-run analyze for a pre-release config', async () => {
-    const { response } = await ask(question, { config: { version: '1', routes: [], actions: [] } })
-    expect(response.type).toBe('error')
-    expect(response.message).toContain('Re-run `spotter-sdk analyze`')
+    const { response, event } = await ask(question, { config: { version: '1', routes: [], actions: [] } })
+    expect(response).toEqual({ type: 'error', message: PROCESSING_FAILED })
+    expect(event.error).toContain('Re-run `spotter-sdk analyze`')
   })
 
   it('answers with MODEL_FAILED and logs the cause when the model call fails', async () => {
@@ -87,8 +93,52 @@ describe('createSpotterProxy', () => {
   })
 
   it('returns an error for a config path that does not exist', async () => {
-    const { response } = await ask(question, { config: '/nonexistent/spotter.config.json' })
-    expect(response.type).toBe('error')
+    const { response, event } = await ask(question, { config: '/nonexistent/spotter.config.json' })
+    expect(response).toEqual({ type: 'error', message: PROCESSING_FAILED })
+    expect(event.error).toBeTruthy()
+  })
+
+  it('treats a query or url that is not a string as empty', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    const { event } = await ask({ query: 'billing', url: 42 })
+    expect(event.url).toBe('')
+    const { response } = await ask({ query: ['billing'], url: question.url })
+    expect(response).toEqual({ type: 'answer', message: EMPTY_QUERY })
+  })
+
+  it('cuts the query and url to 2000 code points', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    const { event } = await ask({ query: 'q'.repeat(2500), url: 'https://app.com/' + 'u'.repeat(2500) })
+    expect(event.query).toHaveLength(2000)
+    expect(event.url).toHaveLength(2000)
+    expect(vi.mocked(askAgent).mock.calls[0][1].message).toHaveLength(2000)
+  })
+
+  it('answers an empty query without calling the model', async () => {
+    const { response } = await ask({ query: ' \n\t ', url: question.url })
+    expect(response).toEqual({ type: 'answer', message: EMPTY_QUERY })
+    expect(askAgent).not.toHaveBeenCalled()
+  })
+
+  it('logs role only when it is a string, cut to 100 characters', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    expect((await ask({ ...question, role: 'r'.repeat(150) })).event.role).toHaveLength(100)
+    expect((await ask({ ...question, role: { admin: true } })).event).not.toHaveProperty('role')
+  })
+
+  it('reads a config path once', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spotter-proxy-'))
+    const file = path.join(dir, 'spotter.config.json')
+    fs.writeFileSync(file, JSON.stringify(graph))
+    const handler = createSpotterProxy({ config: file, llm })
+    const first = makeReqRes(question)
+    await handler(first.req, first.res)
+    fs.writeFileSync(file, 'not json')
+    const second = makeReqRes(question)
+    await handler(second.req, second.res)
+    expect(second.jsonFn.mock.calls[0][0]).toEqual({ type: 'answer', message: 'hi' })
+    fs.rmSync(dir, { recursive: true, force: true })
   })
 
   it('reports the model call to onDebug without changing the response', async () => {

@@ -68,12 +68,30 @@ describe('score', () => {
     expect(score({ query: 'q', action: 'change_plan' }, { type: 'offer', offered: [{ actionName: 'change_plan' }] }).actionOk).toBe(true)
   })
 
+  it('counts a navigate that reveals no control as a decline on the action column', () => {
+    expect(score({ query: 'q', action: 'none' }, { type: 'navigate', path: '/settings/billing', routePath: '/settings/billing' }).actionOk).toBe(true)
+  })
+
   it('fails a declined action when anything was offered to run', () => {
     expect(score({ query: 'q', action: 'none' }, { type: 'offer', offered: [{ actionName: 'x' }] }).actionOk).toBe(false)
   })
 
   it('accepts a page that was one of the offered choices', () => {
     expect(score({ query: 'q', expect: '/projects' }, { type: 'offer', offered: [{ routePath: '/projects' }] }).pageOk).toBe(true)
+  })
+})
+
+describe('summarize', () => {
+  it('counts a confirm offer of the expected action as a direct hit', () => {
+    const question = { query: 'q', action: 'change_plan' }
+    const got = { type: 'offer' as const, offered: [{ actionName: 'change_plan' }] }
+    expect(summarize([{ ...question, got, ...score(question, got) }]).viaOffer).toBe(0)
+  })
+
+  it('counts an action picked from several choices as via offer', () => {
+    const question = { query: 'q', action: 'change_plan' }
+    const got = { type: 'offer' as const, offered: [{ actionName: 'change_plan' }, { routePath: '/projects' }] }
+    expect(summarize([{ ...question, got, ...score(question, got) }]).viaOffer).toBe(1)
   })
 })
 
