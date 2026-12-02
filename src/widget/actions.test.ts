@@ -27,4 +27,8 @@ describe('action registry', () => {
     expect(() => r.register({ name: 'change-theme', description: 'x', execute: () => {} })).toThrow(/letters, digits and _/)
     expect(() => r.register({ name: 'ok', description: 'x', params: { 'dark mode': {} }, execute: () => {} })).toThrow(/letters, digits and _/)
   })
+  it('rejects a required key that is not a param', () => {
+    const r = createActionRegistry()
+    expect(() => r.register({ name: 'a', description: 'x', params: { x: {} }, required: ['y'], execute: () => {} })).toThrow(TypeError)
+  })
 })

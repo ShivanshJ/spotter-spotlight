@@ -228,6 +228,42 @@ describe('chat', () => {
     expect((vi.mocked(sendQuery).mock.calls[0][1] as AgentQuery).actions).toEqual([{ name: 'early', description: 'Early' }])
   })
 
+  it('runs a choice once when typed and then clicked', async () => {
+    const execute = registerTheme()
+    spotter.init({ proxyUrl: '/p' })
+    await offerChoices([run('set_theme'), run('open_appearance')])
+    type('1')
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
+    document.querySelector<HTMLButtonElement>('[data-spotter-choice]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not run a cancelled choice when clicked', async () => {
+    const execute = registerTheme()
+    spotter.init({ proxyUrl: '/p' })
+    await offerChoices([run('set_theme')])
+    type('no')
+    await vi.waitFor(() => expect(bubbles().at(-1)).toBe('OK.'))
+    document.querySelector<HTMLButtonElement>('[data-spotter-choice]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('keeps the history alternating when onUnhandled takes the reply', async () => {
+    spotter.init({ proxyUrl: '/p', onUnhandled: vi.fn() })
+    vi.mocked(sendQuery).mockResolvedValueOnce({ type: 'unhandled', query: 'weather', message: 'Nope.' })
+    type('weather')
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('[data-spotter-input]')!.disabled).toBe(false))
+    vi.mocked(sendQuery).mockResolvedValueOnce({ type: 'answer', message: 'Hi' })
+    type('hello')
+    await vi.waitFor(() => expect(sendQuery).toHaveBeenCalledTimes(2))
+    expect((vi.mocked(sendQuery).mock.calls[1][1] as AgentQuery).history).toEqual([
+      { role: 'user', text: 'weather' },
+      { role: 'assistant', text: 'Nope.' },
+    ])
+  })
+
   it('calls onUnhandled when set', async () => {
     const onUnhandled = vi.fn()
     spotter.init({ proxyUrl: '/p', onUnhandled })

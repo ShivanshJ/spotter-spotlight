@@ -6,6 +6,7 @@ import { waitForElement } from './element-waiter'
 import { createFlowRunner } from './flow-runner'
 import type { FlowEvent, FlowLocation, FlowMode, FlowRunner } from './flow-runner'
 import { createActionRegistry, type ActionRegistry, type BrowserAction } from './actions'
+import type { ChoicesHandle } from './ui'
 import { createConversation, matchReply } from './conversation'
 import type { AgentQuery, AgentResponse, Choice, NavigateReply, RunReply } from '../agent/types'
 
@@ -57,6 +58,13 @@ type Reply = NavigateReply | RunReply
 function createChat(instance: Instance, options: SpotterInitOptions, registry: ActionRegistry) {
   const { ui, runner } = instance
   const conversation = createConversation()
+  let activeChoices: ChoicesHandle | null = null
+
+  function clearOffer(): void {
+    conversation.clearOffer()
+    activeChoices?.disable()
+    activeChoices = null
+  }
 
   function say(text: string): void {
     ui.showMessage(text)
@@ -74,10 +82,11 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
 
   function userSaid(text: string): void {
     conversation.record({ role: 'user', text })
-    conversation.clearOffer()
+    clearOffer()
   }
 
-  function pick(choice: Choice): Promise<void> {
+  async function pick(choice: Choice): Promise<void> {
+    if (!conversation.offer().includes(choice)) return
     ui.showUser(choice.label)
     userSaid(choice.label)
     return perform(choice.reply)
@@ -86,7 +95,13 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   function offer(message: string, choices: Choice[]): void {
     say(message)
     conversation.setOffer(choices)
-    ui.showChoices(choices, i => void pick(choices[i]))
+    activeChoices = ui.showChoices(choices, i => pick(choices[i]))
+  }
+
+  function unhandled(message: string, query: string): void {
+    if (!options.onUnhandled) return say(message)
+    conversation.record({ role: 'assistant', text: message })
+    options.onUnhandled(query)
   }
 
   async function handle(response: AgentResponse, query: string): Promise<void> {
@@ -95,7 +110,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       case 'run': return perform(response)
       case 'offer': return offer(response.message, response.choices)
       case 'answer': return say(response.message)
-      case 'unhandled': return options.onUnhandled ? options.onUnhandled(query) : say(response.message)
+      case 'unhandled': return unhandled(response.message, query)
       case 'error': return say('Something went wrong. Please try again.')
     }
   }

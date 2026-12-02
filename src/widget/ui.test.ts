@@ -29,7 +29,7 @@ describe('createUI', () => {
   it('calls onSubmit with trimmed input when form is submitted', () => {
     const ui = createUI()
     document.body.appendChild(ui.container)
-    const onSubmit = vi.fn()
+    const onSubmit = vi.fn(async () => {})
     ui.onSubmit(onSubmit)
 
     const input = document.querySelector<HTMLInputElement>('[data-spotter-input]')!
@@ -42,7 +42,7 @@ describe('createUI', () => {
   it('clears input after submit', () => {
     const ui = createUI()
     document.body.appendChild(ui.container)
-    ui.onSubmit(vi.fn())
+    ui.onSubmit(vi.fn(async () => {}))
     const input = document.querySelector<HTMLInputElement>('[data-spotter-input]')!
     input.value = 'test query'
     document.querySelector<HTMLFormElement>('[data-spotter-form]')?.dispatchEvent(new Event('submit'))
@@ -68,22 +68,55 @@ describe('createUI', () => {
   it('renders choices in order', () => {
     const ui = createUI()
     document.body.appendChild(ui.container)
-    ui.showChoices([{ label: 'One' }, { label: 'Two' }], vi.fn())
+    ui.showChoices([{ label: 'One' }, { label: 'Two' }], vi.fn(async () => {}))
     const labels = [...document.querySelectorAll('[data-spotter-choices] [data-spotter-choice]')].map((b) => b.textContent)
     expect(labels).toEqual(['One', 'Two'])
   })
 
-  it('picks a choice once, then disables the list', () => {
+  it('picks a choice once, then disables the list', async () => {
     const ui = createUI()
     document.body.appendChild(ui.container)
-    const onPick = vi.fn()
+    const onPick = vi.fn(async () => {})
     ui.showChoices([{ label: 'One' }, { label: 'Two' }], onPick)
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-spotter-choice]')]
     buttons[1].click()
     buttons[0].click()
     buttons[1].click()
+    await Promise.resolve()
     expect(onPick.mock.calls).toEqual([[1]])
     expect(buttons.every((b) => b.disabled)).toBe(true)
+  })
+
+  it('disables a choice list through its handle', () => {
+    const ui = createUI()
+    document.body.appendChild(ui.container)
+    ui.showChoices([{ label: 'One' }], vi.fn(async () => {})).disable()
+    expect(document.querySelector<HTMLButtonElement>('[data-spotter-choice]')!.disabled).toBe(true)
+  })
+
+  it('marks the messages as a polite live log', () => {
+    const ui = createUI()
+    const messages = ui.container.querySelector('[data-spotter-messages]')!
+    expect([messages.getAttribute('role'), messages.getAttribute('aria-live')]).toEqual(['log', 'polite'])
+  })
+
+  it('locks the form while a request is in flight, then refocuses the input', async () => {
+    const ui = createUI()
+    document.body.appendChild(ui.container)
+    let finish = () => {}
+    const onSubmit = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+    ui.onSubmit(onSubmit)
+    const input = document.querySelector<HTMLInputElement>('[data-spotter-input]')!
+    const send = document.querySelector<HTMLButtonElement>('[data-spotter-form] button')!
+    input.value = 'one'
+    document.querySelector('[data-spotter-form]')!.dispatchEvent(new Event('submit'))
+    expect([input.disabled, send.disabled]).toEqual([true, true])
+    input.value = 'two'
+    document.querySelector('[data-spotter-form]')!.dispatchEvent(new Event('submit'))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    finish()
+    await vi.waitFor(() => expect(input.disabled).toBe(false))
+    expect([send.disabled, document.activeElement]).toEqual([false, input])
   })
 
   it('destroy removes the container from DOM', () => {
