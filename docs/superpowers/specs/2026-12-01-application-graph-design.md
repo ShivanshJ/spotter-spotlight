@@ -244,7 +244,7 @@ The message is "Taking you to <breadcrumb>." The breadcrumb is the titles of up 
 ## Analyzer
 
 - **Elements.** Each control becomes an element with `id` (snake_case), `label`, `role` and `selector`.
-- **Links.** `<Link to>`, `<NavLink to>`, `<a href>`, `<RouterLink to>`, `<router-link to>` with a static path starting with `/` become `role: "link"` elements with `to`, selector `a[href="<path>"]`. `onClick` handlers calling `navigate('/x')`, `router.push('/x')` or `push('/x')` add `to` to the control.
+- **Links.** `<Link to>`, `<NavLink to>`, `<a href>`, `<RouterLink to>`, `<router-link to>` with a static path starting with `/` become `role: "link"` elements with `to`. A labelled link gets the role selector `role=link[name="<label>"]`, which survives a router basename and hash routing. A link with no label falls back to `a[href="<href>"]`. Handlers calling `navigate('/x')`, `router.push('/x')`, `history.push('/x')` or a bare `push('/x')` add `to` to the control. Template paths (`` `/users/${id}` ``) never produce a `to`.
 - **Reveals.** A tag ending in `DialogTrigger`, `ModalTrigger`, `SheetTrigger`, `PopoverTrigger`, `DrawerTrigger` or `MenuTrigger`, or an `onClick` that calls `set...Open(true)`, `set...Show(true)`, `set...Visible(true)` or `setIs...Open(true)`, sets `reveals: true`.
 - **The app shell.** Components imported by most pages (the existing threshold) are scanned once into the `app_shell` surface. `on` lists the pages that import them, and is left out when that is every page. Their controls no longer repeat on each page.
 - **With a key,** the model writes `title`, `description`, `keywords` (up to 6), `hidden` with a reason, and descriptions for up to 8 key controls by id.
