@@ -64,7 +64,7 @@ The router serves `POST /api/spotter`, which is what the Spotter widget calls by
 The widget sends `{query, url, role?, sessionToken?, history?, actions?}`:
 
 - `history`: the conversation so far, as `[{role: "user" | "assistant", text}]`. The server keeps the last 6 valid turns, cuts each to 2000 characters, and drops assistant turns before the first user turn.
-- `actions`: the actions the page has registered, as `[{name, description, params?, required?, confirm?}]`. Invalid entries are dropped one by one; other fields are ignored.
+- `actions`: the actions the page has registered, as `[{name, description, params?, required?, confirm?}]`. Invalid entries are dropped one by one; other fields are ignored. The first 50 valid entries are kept, with `description` cut to 300 characters and each param `description` to 200.
 
 The response is one of:
 

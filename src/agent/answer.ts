@@ -11,6 +11,10 @@ import { MAX_TURNS, type ActionManifest, type Turn } from './types'
 import { buildView } from './view'
 
 const MAX_TURN_CHARS = 2000
+// A page can register anything; these keep its manifest from crowding the prompt.
+const MAX_ACTIONS = 50
+const MAX_ACTION_DESCRIPTION = 300
+const MAX_PARAM_DESCRIPTION = 200
 // strip(): the browser may send anything; only these fields reach the prompt.
 const ManifestSchema = GraphActionSchema.pick({ name: true, description: true, params: true, required: true, confirm: true }).strip()
 
@@ -38,12 +42,24 @@ export function parseHistory(raw: unknown): Turn[] {
   return firstUser === -1 ? [] : turns.slice(firstUser)
 }
 
+function capped(action: ActionManifest): ActionManifest {
+  const params = action.params
+    ? Object.fromEntries(Object.entries(action.params).map(([name, param]) => [
+      name,
+      param.description === undefined ? param : { ...param, description: cutText(param.description, MAX_PARAM_DESCRIPTION) },
+    ]))
+    : undefined
+  return { ...action, description: cutText(action.description, MAX_ACTION_DESCRIPTION), ...(params ? { params } : {}) }
+}
+
+// Invalid entries are dropped one by one, then the first MAX_ACTIONS valid ones are kept.
 export function parseManifest(raw: unknown): ActionManifest[] {
   if (!Array.isArray(raw)) return []
-  return raw.flatMap(item => {
+  const valid = raw.flatMap(item => {
     const parsed = ManifestSchema.safeParse(item)
     return parsed.success ? [parsed.data] : []
   })
+  return valid.slice(0, MAX_ACTIONS).map(capped)
 }
 
 export async function answerMessage(client: ChatClient, graph: Graph, input: AgentInput): Promise<AgentAnswer> {

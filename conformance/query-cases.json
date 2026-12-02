@@ -317,5 +317,467 @@
         }
       ]
     }
+  },
+  {
+    "name": "keeps the first 50 valid actions",
+    "body": {
+      "actions": [
+        {
+          "name": "Bad Name",
+          "description": "x"
+        },
+        {
+          "name": "action_0",
+          "description": "Action 0"
+        },
+        {
+          "name": "action_1",
+          "description": "Action 1"
+        },
+        {
+          "name": "action_2",
+          "description": "Action 2"
+        },
+        {
+          "name": "action_3",
+          "description": "Action 3"
+        },
+        {
+          "name": "action_4",
+          "description": "Action 4"
+        },
+        {
+          "name": "action_5",
+          "description": "Action 5"
+        },
+        {
+          "name": "action_6",
+          "description": "Action 6"
+        },
+        {
+          "name": "action_7",
+          "description": "Action 7"
+        },
+        {
+          "name": "action_8",
+          "description": "Action 8"
+        },
+        {
+          "name": "action_9",
+          "description": "Action 9"
+        },
+        {
+          "name": "action_10",
+          "description": "Action 10"
+        },
+        {
+          "name": "action_11",
+          "description": "Action 11"
+        },
+        {
+          "name": "action_12",
+          "description": "Action 12"
+        },
+        {
+          "name": "action_13",
+          "description": "Action 13"
+        },
+        {
+          "name": "action_14",
+          "description": "Action 14"
+        },
+        {
+          "name": "action_15",
+          "description": "Action 15"
+        },
+        {
+          "name": "action_16",
+          "description": "Action 16"
+        },
+        {
+          "name": "action_17",
+          "description": "Action 17"
+        },
+        {
+          "name": "action_18",
+          "description": "Action 18"
+        },
+        {
+          "name": "action_19",
+          "description": "Action 19"
+        },
+        {
+          "name": "action_20",
+          "description": "Action 20"
+        },
+        {
+          "name": "action_21",
+          "description": "Action 21"
+        },
+        {
+          "name": "action_22",
+          "description": "Action 22"
+        },
+        {
+          "name": "action_23",
+          "description": "Action 23"
+        },
+        {
+          "name": "action_24",
+          "description": "Action 24"
+        },
+        {
+          "name": "action_25",
+          "description": "Action 25"
+        },
+        {
+          "name": "action_26",
+          "description": "Action 26"
+        },
+        {
+          "name": "action_27",
+          "description": "Action 27"
+        },
+        {
+          "name": "action_28",
+          "description": "Action 28"
+        },
+        {
+          "name": "action_29",
+          "description": "Action 29"
+        },
+        {
+          "name": "action_30",
+          "description": "Action 30"
+        },
+        {
+          "name": "action_31",
+          "description": "Action 31"
+        },
+        {
+          "name": "action_32",
+          "description": "Action 32"
+        },
+        {
+          "name": "action_33",
+          "description": "Action 33"
+        },
+        {
+          "name": "action_34",
+          "description": "Action 34"
+        },
+        {
+          "name": "action_35",
+          "description": "Action 35"
+        },
+        {
+          "name": "action_36",
+          "description": "Action 36"
+        },
+        {
+          "name": "action_37",
+          "description": "Action 37"
+        },
+        {
+          "name": "action_38",
+          "description": "Action 38"
+        },
+        {
+          "name": "action_39",
+          "description": "Action 39"
+        },
+        {
+          "name": "action_40",
+          "description": "Action 40"
+        },
+        {
+          "name": "action_41",
+          "description": "Action 41"
+        },
+        {
+          "name": "action_42",
+          "description": "Action 42"
+        },
+        {
+          "name": "action_43",
+          "description": "Action 43"
+        },
+        {
+          "name": "action_44",
+          "description": "Action 44"
+        },
+        {
+          "name": "action_45",
+          "description": "Action 45"
+        },
+        {
+          "name": "action_46",
+          "description": "Action 46"
+        },
+        {
+          "name": "action_47",
+          "description": "Action 47"
+        },
+        {
+          "name": "action_48",
+          "description": "Action 48"
+        },
+        {
+          "name": "action_49",
+          "description": "Action 49"
+        },
+        {
+          "name": "action_50",
+          "description": "Action 50"
+        },
+        {
+          "name": "action_51",
+          "description": "Action 51"
+        }
+      ]
+    },
+    "expected": {
+      "history": [],
+      "actions": [
+        {
+          "name": "action_0",
+          "description": "Action 0"
+        },
+        {
+          "name": "action_1",
+          "description": "Action 1"
+        },
+        {
+          "name": "action_2",
+          "description": "Action 2"
+        },
+        {
+          "name": "action_3",
+          "description": "Action 3"
+        },
+        {
+          "name": "action_4",
+          "description": "Action 4"
+        },
+        {
+          "name": "action_5",
+          "description": "Action 5"
+        },
+        {
+          "name": "action_6",
+          "description": "Action 6"
+        },
+        {
+          "name": "action_7",
+          "description": "Action 7"
+        },
+        {
+          "name": "action_8",
+          "description": "Action 8"
+        },
+        {
+          "name": "action_9",
+          "description": "Action 9"
+        },
+        {
+          "name": "action_10",
+          "description": "Action 10"
+        },
+        {
+          "name": "action_11",
+          "description": "Action 11"
+        },
+        {
+          "name": "action_12",
+          "description": "Action 12"
+        },
+        {
+          "name": "action_13",
+          "description": "Action 13"
+        },
+        {
+          "name": "action_14",
+          "description": "Action 14"
+        },
+        {
+          "name": "action_15",
+          "description": "Action 15"
+        },
+        {
+          "name": "action_16",
+          "description": "Action 16"
+        },
+        {
+          "name": "action_17",
+          "description": "Action 17"
+        },
+        {
+          "name": "action_18",
+          "description": "Action 18"
+        },
+        {
+          "name": "action_19",
+          "description": "Action 19"
+        },
+        {
+          "name": "action_20",
+          "description": "Action 20"
+        },
+        {
+          "name": "action_21",
+          "description": "Action 21"
+        },
+        {
+          "name": "action_22",
+          "description": "Action 22"
+        },
+        {
+          "name": "action_23",
+          "description": "Action 23"
+        },
+        {
+          "name": "action_24",
+          "description": "Action 24"
+        },
+        {
+          "name": "action_25",
+          "description": "Action 25"
+        },
+        {
+          "name": "action_26",
+          "description": "Action 26"
+        },
+        {
+          "name": "action_27",
+          "description": "Action 27"
+        },
+        {
+          "name": "action_28",
+          "description": "Action 28"
+        },
+        {
+          "name": "action_29",
+          "description": "Action 29"
+        },
+        {
+          "name": "action_30",
+          "description": "Action 30"
+        },
+        {
+          "name": "action_31",
+          "description": "Action 31"
+        },
+        {
+          "name": "action_32",
+          "description": "Action 32"
+        },
+        {
+          "name": "action_33",
+          "description": "Action 33"
+        },
+        {
+          "name": "action_34",
+          "description": "Action 34"
+        },
+        {
+          "name": "action_35",
+          "description": "Action 35"
+        },
+        {
+          "name": "action_36",
+          "description": "Action 36"
+        },
+        {
+          "name": "action_37",
+          "description": "Action 37"
+        },
+        {
+          "name": "action_38",
+          "description": "Action 38"
+        },
+        {
+          "name": "action_39",
+          "description": "Action 39"
+        },
+        {
+          "name": "action_40",
+          "description": "Action 40"
+        },
+        {
+          "name": "action_41",
+          "description": "Action 41"
+        },
+        {
+          "name": "action_42",
+          "description": "Action 42"
+        },
+        {
+          "name": "action_43",
+          "description": "Action 43"
+        },
+        {
+          "name": "action_44",
+          "description": "Action 44"
+        },
+        {
+          "name": "action_45",
+          "description": "Action 45"
+        },
+        {
+          "name": "action_46",
+          "description": "Action 46"
+        },
+        {
+          "name": "action_47",
+          "description": "Action 47"
+        },
+        {
+          "name": "action_48",
+          "description": "Action 48"
+        },
+        {
+          "name": "action_49",
+          "description": "Action 49"
+        }
+      ]
+    }
+  },
+  {
+    "name": "cuts the action description to 300 code points and param descriptions to 200",
+    "body": {
+      "actions": [
+        {
+          "name": "long",
+          "description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd😀😀",
+          "params": {
+            "p": {
+              "type": "string",
+              "description": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp😀😀"
+            },
+            "q": {
+              "type": "number"
+            }
+          }
+        }
+      ]
+    },
+    "expected": {
+      "history": [],
+      "actions": [
+        {
+          "name": "long",
+          "description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd😀",
+          "params": {
+            "p": {
+              "type": "string",
+              "description": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp😀"
+            },
+            "q": {
+              "type": "number"
+            }
+          }
+        }
+      ]
+    }
   }
 ]

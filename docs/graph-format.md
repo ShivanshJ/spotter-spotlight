@@ -293,7 +293,7 @@ The widget sends one JSON body per message:
 ```
 
 - `history` is the conversation so far. The endpoint keeps only valid turns (`role` is `user` or `assistant`, `text` is a string), drops assistant turns before the first user turn, keeps the last 6, and cuts each to 2000 characters.
-- `actions` is the manifest of registered actions: `name`, `description`, `params`, `required`, `confirm`. Never `execute`. Invalid entries are dropped one by one, and other fields are ignored.
+- `actions` is the manifest of registered actions: `name`, `description`, `params`, `required`, `confirm`. Never `execute`. Invalid entries are dropped one by one, and other fields are ignored. The first 50 valid entries are kept; `description` is cut to 300 code points and each param `description` to 200.
 - An empty `query` gets an `answer`: "Ask me where to go or what to do."
 - Pinned by `conformance/query-cases.json`.
 

@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from .actions import runnable_actions
-from .graph import Graph, Page
+from .graph import Graph, Page, Param
 from .llm_client import DEFAULT_MODEL
 from .model import AgentRequest, ask_agent
 from .prompt import build_agent_prompt
@@ -19,6 +19,10 @@ from .types import MAX_TURNS, ActionManifest, Turn
 from .view import build_view
 
 _MAX_TURN_CHARS = 2000
+# A page can register anything; these keep its manifest from crowding the prompt.
+_MAX_ACTIONS = 50
+_MAX_ACTION_DESCRIPTION = 300
+_MAX_PARAM_DESCRIPTION = 200
 _ROLES = ("user", "assistant")
 
 
@@ -56,11 +60,26 @@ def _manifest_item(item: Any) -> ActionManifest | None:
         return None
 
 
+def _capped_param(param: Param) -> Param:
+    if param.description is None:
+        return param
+    return param.model_copy(update={"description": cut_text(param.description, _MAX_PARAM_DESCRIPTION)})
+
+
+def _capped(action: ActionManifest) -> ActionManifest:
+    update: dict[str, Any] = {"description": cut_text(action.description, _MAX_ACTION_DESCRIPTION)}
+    if action.params is not None:
+        update["params"] = {name: _capped_param(param) for name, param in action.params.items()}
+    return action.model_copy(update=update)
+
+
 def parse_manifest(raw: Any) -> list[ActionManifest]:
-    """Each entry stands alone: a bad one is dropped and the rest are kept."""
+    """Each entry stands alone: a bad one is dropped and the rest are kept. Then the first 50 valid
+    entries are kept, with their descriptions cut."""
     if not isinstance(raw, list):
         return []
-    return [action for action in (_manifest_item(item) for item in raw) if action is not None]
+    valid = [action for action in (_manifest_item(item) for item in raw) if action is not None]
+    return [_capped(action) for action in valid[:_MAX_ACTIONS]]
 
 
 async def answer_message(client: Any, graph: Graph, request: AgentInput) -> Responded:
