@@ -13,6 +13,6 @@ def inline(text: str) -> str:
     return trim_text(re.sub(r"[ \t\r\n]+", " ", text))
 
 
-def cut_text(text: str, max: int) -> str:
+def cut_text(text: str, limit: int) -> str:
     """Counts code points, as the TypeScript does."""
-    return text[:max]
+    return text[:limit]

@@ -1,3 +1,5 @@
+import { PATH } from './ids'
+
 type Segment =
   | { kind: 'static'; value: string }
   | { kind: 'param'; name: string; optional: boolean }
@@ -19,16 +21,19 @@ export function isDynamic(path: string): boolean {
   return /(^|\/)[:*]/.test(path)
 }
 
+const ORIGIN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*/
+
+// One explicit rule both SDKs share (conformance/pathname-cases.json), not WHATWG URL parsing: a `#/`
+// URL routes by its hash, otherwise the path is what follows the origin. No percent-encoding or dot
+// resolution; the browser has already normalized `location.href`. Anything that isn't a PATH is ''.
 export function currentPathname(url: string | undefined): string {
   if (!url) return ''
-  try {
-    const parsed = new URL(url, 'http://localhost')
-    const hashPath = parsed.hash.startsWith('#/') ? parsed.hash.slice(1).split('?')[0] : ''
-    const pathname = hashPath || parsed.pathname
-    return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
-  } catch {
-    return ''
-  }
+  const hashAt = url.indexOf('#')
+  const fragment = hashAt === -1 ? '' : url.slice(hashAt + 1)
+  const beforeHash = hashAt === -1 ? url : url.slice(0, hashAt)
+  const raw = fragment.startsWith('/') ? fragment.split('?')[0] : beforeHash.split('?')[0].replace(ORIGIN, '') || '/'
+  const pathname = raw.length > 1 ? raw.replace(/\/+$/, '') : raw
+  return PATH.test(pathname) ? pathname : ''
 }
 
 function matchFrom(segs: Segment[], parts: string[]): Record<string, string> | null {

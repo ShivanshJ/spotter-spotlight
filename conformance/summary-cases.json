@@ -521,5 +521,38 @@
       }
     ],
     "expected": "Pages:\n  (none)\n\nActions:\n  - a(p: number): File A [asks first]\n  - b: B\n  - c(n?: 1 | 2): C"
+  },
+  {
+    "name": "numbers print as JavaScript prints them: exponents from 1e21 and below 1e-6, big ints rounded to doubles",
+    "graph": {
+      "version": "1",
+      "pages": [],
+      "actions": [
+        {
+          "name": "pick",
+          "description": "Pick a number",
+          "params": {
+            "n": {
+              "enum": [
+                1e21,
+                1e-7,
+                12345678901234567890,
+                1.5e300,
+                0.000001,
+                123456789012345680000,
+                -2.50
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "manifest": [
+      {
+        "name": "pick",
+        "description": "Pick a number"
+      }
+    ],
+    "expected": "Pages:\n  (none)\n\nActions:\n  - pick(n?: 1e+21 | 1e-7 | 12345678901234567000 | 1.5e+300 | 0.000001 | 123456789012345680000 | -2.5): Pick a number"
   }
 ]

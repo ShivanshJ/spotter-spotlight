@@ -15,8 +15,8 @@ def snake_case(name: str) -> str:
     return re.sub(r"^_|_\Z", "", re.sub(r"[^A-Za-z0-9]+", "_", split)).lower()
 
 
-def words(id: str) -> str:
-    spaced = snake_case(id).replace("_", " ")
+def words(name: str) -> str:
+    spaced = snake_case(name).replace("_", " ")
     return spaced[:1].upper() + spaced[1:]
 
 
@@ -24,12 +24,12 @@ def element_id(key: str) -> str:
     return snake_case(key) or "control"
 
 
-def claim_id(id: str, taken: set[str]) -> str:
+def claim_id(candidate_id: str, taken: set[str]) -> str:
     """Adds the id to ``taken``, suffixing _2, _3, ... when it is already used."""
-    candidate = id
+    candidate = candidate_id
     n = 2
     while candidate in taken:
-        candidate = f"{id}_{n}"
+        candidate = f"{candidate_id}_{n}"
         n += 1
     taken.add(candidate)
     return candidate

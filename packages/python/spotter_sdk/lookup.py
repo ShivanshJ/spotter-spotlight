@@ -9,6 +9,7 @@ from .paths import match_pattern
 from .selector import role_selector
 
 _CLICKABLE_ROLES = {"tab", "link"}
+_LAST_BMP = 0xFFFF
 
 
 @dataclass
@@ -32,7 +33,14 @@ def title_of(page: Page) -> str:
     if not segments:
         return "Home"
     spaced = re.sub(r"[-_]+", " ", segments[-1])
-    return spaced[:1].upper() + spaced[1:]
+    return _upper_first(spaced)
+
+
+def _upper_first(text: str) -> str:
+    """JavaScript's ``charAt(0).toUpperCase()`` sees half of an astral character and leaves it alone."""
+    if not text or ord(text[0]) > _LAST_BMP:
+        return text
+    return text[0].upper() + text[1:]
 
 
 def selector_of(element: GraphElement) -> str | None:
@@ -44,7 +52,8 @@ def selector_of(element: GraphElement) -> str | None:
 
 
 def is_clickable(element: GraphElement) -> bool:
-    return (element.role or "") in _CLICKABLE_ROLES or bool(element.to) or bool(element.opens) or element.reveals is True
+    clicks_by_role = (element.role or "") in _CLICKABLE_ROLES
+    return clicks_by_role or bool(element.to) or bool(element.opens) or element.reveals is True
 
 
 def _all_elements(graph: Graph) -> list[GraphElement]:
@@ -57,7 +66,8 @@ def opened_surfaces(graph: Graph) -> set[str]:
 
 def _is_on(surface: Surface, pattern: str) -> bool:
     """A param entry names a page, not a family of pages, so only entries with a wildcard match by pattern."""
-    return any(entry == pattern or ("*" in entry and match_pattern(entry, pattern) is not None) for entry in surface.on or [])
+    entries = surface.on or []
+    return any(entry == pattern or ("*" in entry and match_pattern(entry, pattern) is not None) for entry in entries)
 
 
 def surfaces_on(context: PageContext) -> list[Surface]:
@@ -81,7 +91,9 @@ def surfaces_on(context: PageContext) -> list[Surface]:
     return present
 
 
-def _locate(context: PageContext, match: Callable[[GraphElement], bool], except_id: str | None = None) -> Located | None:
+def _locate(
+    context: PageContext, match: Callable[[GraphElement], bool], except_id: str | None = None
+) -> Located | None:
     own = next((e for e in context.page.elements or [] if match(e)), None)
     if own is not None:
         return Located(own)
@@ -94,8 +106,8 @@ def _locate(context: PageContext, match: Callable[[GraphElement], bool], except_
     return None
 
 
-def find_element(context: PageContext, id: str) -> Located | None:
-    return _locate(context, lambda e: e.id == id and selector_of(e) is not None)
+def find_element(context: PageContext, element_id: str) -> Located | None:
+    return _locate(context, lambda e: e.id == element_id and selector_of(e) is not None)
 
 
 def find_control_to(context: PageContext, path: str) -> Located | None:

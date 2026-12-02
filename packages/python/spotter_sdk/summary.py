@@ -1,10 +1,10 @@
 """The text the agent reads: what the user can reach. Mirrors ``src/agent/summary.ts``."""
 
-import json
 import re
 
 from .graph import GraphAction, GraphElement, Page, Param, Surface
 from .graph_view import GraphView, page_context, path_of_pattern
+from .js_json import js_stringify
 from .lookup import surfaces_on, title_of
 from .text import inline
 
@@ -14,15 +14,8 @@ _ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
 _MAX_ARRAY_INDEX = 2**32 - 2
 
 
-def _json(value: object) -> str:
-    """``JSON.stringify``: JSON ``1.0`` is ``1`` in JavaScript, so a whole float prints as an int."""
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)
-    return json.dumps(value, ensure_ascii=False)
-
-
 def _quoted(text: str) -> str:
-    return _json(inline(text))
+    return js_stringify(inline(text))
 
 
 def _is_array_index(key: str) -> bool:
@@ -93,7 +86,7 @@ def _shared_lines(view: GraphView, page_paths: set[str]) -> list[str]:
 
 
 def _param_text(name: str, param: Param, required: set[str]) -> str:
-    kind = " | ".join(_json(v) for v in param.enum) if param.enum else param.type or "string"
+    kind = " | ".join(js_stringify(v) for v in param.enum) if param.enum else param.type or "string"
     return f"{name}{'' if name in required else '?'}: {kind}"
 
 

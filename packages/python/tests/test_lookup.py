@@ -38,6 +38,11 @@ def test_title_of():
     assert title_of(Page(path="/")) == "Home"
 
 
+def test_title_of_leaves_an_astral_first_character_alone():
+    assert title_of(Page(path="/𐐨x")) == "𐐨x"
+    assert title_of(Page(path="/éclair")) == "Éclair"
+
+
 def test_selector_of():
     assert selector_of(el(id="a", label='Say "hi"', role="button")) == 'role=button[name="Say \\"hi\\""]'
     assert selector_of(el(id="a", label="X", selector="#x")) == "#x"
@@ -67,7 +72,8 @@ def test_matches_on_patterns():
 
 
 def test_finds_elements_on_the_page_first_then_in_surfaces():
-    assert find_element(PageContext(GRAPH, page("/settings/billing")), "change_plan").element == GRAPH.pages[1].elements[0]
+    located = find_element(PageContext(GRAPH, page("/settings/billing")), "change_plan")
+    assert located.element == GRAPH.pages[1].elements[0]
     item = find_control_to(PageContext(GRAPH, page("/projects")), "/settings/billing")
     assert (item.element.id, item.surface.id) == ("billing_item", "account_menu")
     assert opener_located(PageContext(GRAPH, page("/projects")), "account_menu").element.id == "account"
@@ -124,11 +130,15 @@ def test_finds_an_opener_with_the_surface_it_sits_in():
 
 
 def test_skips_elements_with_no_selector_and_no_role():
-    p = Page.model_validate({"path": "/x", "elements": [{"id": "bare", "label": "Bare"}, {"id": "ok", "label": "Ok", "role": "button"}]})
+    elements = [{"id": "bare", "label": "Bare"}, {"id": "ok", "label": "Ok", "role": "button"}]
+    p = Page.model_validate({"path": "/x", "elements": elements})
     assert find_element(PageContext(GRAPH, p), "bare") is None
     assert find_element(PageContext(GRAPH, p), "ok").element.id == "ok"
     g = with_surfaces([
-        {"id": "s", "elements": [{"id": "bare", "label": "Bare", "to": "/t", "opens": "m"}, {"id": "m", "label": "M", "role": "link", "to": "/t"}]},
+        {"id": "s", "elements": [
+            {"id": "bare", "label": "Bare", "to": "/t", "opens": "m"},
+            {"id": "m", "label": "M", "role": "link", "to": "/t"},
+        ]},
         {"id": "m", "elements": []},
     ])
     context = PageContext(g, Page(path="/x"))

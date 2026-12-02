@@ -2,9 +2,11 @@
 
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
+
+from .ids import PATH
 
 _DYNAMIC = re.compile(r"(^|/)[:*]")
+_ORIGIN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/]*")
 
 
 @dataclass(frozen=True)
@@ -53,17 +55,18 @@ def is_dynamic(path: str) -> bool:
 
 
 def current_pathname(url: str | None) -> str:
+    """One explicit rule both SDKs share (``conformance/pathname-cases.json``), not URL parsing: a ``#/``
+    URL routes by its hash, otherwise the path is what follows the origin. No percent-encoding or dot
+    resolution. Anything that isn't a ``PATH`` is ''."""
     if not url:
         return ""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return ""
-    hash_path = parts.fragment.split("?")[0] if parts.fragment.startswith("/") else ""
-    pathname = hash_path or parts.path or "/"
-    if not pathname.startswith("/"):
-        pathname = "/" + pathname
-    return pathname.rstrip("/") if len(pathname) > 1 else pathname
+    before_hash, _, fragment = url.partition("#")
+    if fragment.startswith("/"):
+        raw = fragment.split("?")[0]
+    else:
+        raw = _ORIGIN.sub("", before_hash.split("?")[0], count=1) or "/"
+    pathname = raw.rstrip("/") if len(raw) > 1 else raw
+    return pathname if PATH.fullmatch(pathname) else ""
 
 
 def _match_from(segs: list[_Segment], parts: list[str]) -> dict[str, str] | None:

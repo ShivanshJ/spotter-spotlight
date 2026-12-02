@@ -3,12 +3,13 @@ import pytest
 from spotter_sdk.graph import parse_graph
 from spotter_sdk.ids import claim_id, element_id, snake_case, words
 from spotter_sdk.selector import parse_role_selector, role_selector
+from spotter_sdk.text import cut_text
 from tests.helpers import read_conformance_json
 
 
 def test_parses_the_conformance_graph_and_keeps_unknown_fields():
     raw = read_conformance_json("graph.json")
-    assert parse_graph(raw).model_dump(by_alias=True, exclude_none=True) == raw
+    assert parse_graph(raw).model_dump(by_alias=True, exclude_unset=True) == raw
 
 
 def test_keeps_x_fields_at_every_level():
@@ -19,7 +20,7 @@ def test_keeps_x_fields_at_every_level():
 
 def test_round_trips_camel_case_fields():
     graph = parse_graph({"version": "1", "pages": [{"path": "/", "hidden": True, "hiddenReason": "paywall"}]})
-    assert graph.model_dump(by_alias=True, exclude_none=True)["pages"][0]["hiddenReason"] == "paywall"
+    assert graph.model_dump(by_alias=True, exclude_unset=True)["pages"][0]["hiddenReason"] == "paywall"
 
 
 def test_rejects_a_pre_release_config():
@@ -31,7 +32,10 @@ def test_rejects_a_pre_release_config():
     ("raw", "message"),
     [({"version": 1, "pages": []}, "Unsupported graph version 1"),
      ({"version": "2", "pages": []}, 'Unsupported graph version "2"'),
-     ({"pages": []}, "Unsupported graph version (none)")],
+     ({"version": 1.0, "pages": []}, "Unsupported graph version 1"),
+     ({"version": [1e21], "pages": []}, "Unsupported graph version [1e+21]"),
+     ({"pages": []}, "Unsupported graph version (none)"),
+     ([], "Unsupported graph version (none)")],
 )
 def test_rejects_other_versions(raw, message):
     with pytest.raises(ValueError) as error:
@@ -77,3 +81,28 @@ def test_role_selector_round_trips_escapes():
     selector = role_selector("button", 'Say "hi" \\ bye')
     assert parse_role_selector(selector) == ("button", 'Say "hi" \\ bye')
     assert parse_role_selector("#x") is None
+
+
+def test_role_selector_escapes_do_not_cross_line_terminators():
+    assert parse_role_selector('role=button[name="a\\\nb"]') is None
+    assert parse_role_selector('role=button[name="a\\\u2028b"]') is None
+
+
+def test_rejects_null_on_a_declared_optional_field():
+    with pytest.raises(ValueError, match="title may be left out but not null"):
+        parse_graph({"version": "1", "pages": [{"path": "/", "title": None}]})
+
+
+def test_reads_camel_case_names_only():
+    graph = parse_graph({"version": "1", "pages": [{"path": "/", "hidden_reason": "paywall"}]})
+    assert graph.pages[0].hidden_reason is None
+
+
+def test_keeps_unknown_fields_set_to_null():
+    raw = {"version": "1", "x-note": None, "pages": [{"path": "/", "x-owner": None}]}
+    assert parse_graph(raw).model_dump(by_alias=True, exclude_unset=True) == raw
+
+
+def test_cut_text_counts_code_points():
+    assert cut_text("a😀b", 2) == "a😀"
+    assert cut_text("ab", 0) == ""

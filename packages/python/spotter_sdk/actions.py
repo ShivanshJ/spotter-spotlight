@@ -6,7 +6,7 @@ from .graph import Graph, GraphAction
 def _merge(manifest: GraphAction, file: GraphAction | None) -> GraphAction:
     params = manifest.params if manifest.params is not None else (file.params if file else None)
     required = manifest.required if manifest.required is not None else (file.required if file else None)
-    return GraphAction(
+    fields = dict(
         name=manifest.name,
         description=file.description if file else manifest.description,
         params=params,
@@ -16,6 +16,7 @@ def _merge(manifest: GraphAction, file: GraphAction | None) -> GraphAction:
         element=file.element if file else None,
         confirm=True if manifest.confirm is True or (file is not None and file.confirm is True) else None,
     )
+    return GraphAction.model_validate({k: v for k, v in fields.items() if v is not None})
 
 
 def runnable_actions(graph: Graph, manifest: list[GraphAction] | None = None) -> list[GraphAction]:

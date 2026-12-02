@@ -5,7 +5,7 @@ Pages it can't fill are left out. Mirrors ``src/agent/view.ts``.
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .graph import Graph, GraphElement, Page
+from .graph import Graph, GraphElement, Page, without
 from .ids import PATH
 from .lookup import PageContext, opened_surfaces
 from .paths import FillOptions, best_match, current_pathname, fill_pattern, is_dynamic, params_from_path
@@ -47,19 +47,24 @@ def _concrete_for(graph: Graph, pathname: str, static_paths: set[str]) -> Concre
 def _fill_to(element: GraphElement, concrete: Concrete) -> GraphElement:
     if not element.to:
         return element
-    return element.model_copy(update={"to": concrete(element.to)})
+    to = concrete(element.to)
+    return element.model_copy(update={"to": to}) if to is not None else without(element, "to")
 
 
 def _concrete_page(page: Page, path: str, concrete: Concrete) -> Page:
-    update: dict[str, object] = {"path": path, "parent": concrete(page.parent) if page.parent else None}
+    parent = concrete(page.parent) if page.parent else None
+    update: dict[str, object] = {"path": path}
+    if parent:
+        update["parent"] = parent
     if page.elements is not None:
         update["elements"] = [_fill_to(e, concrete) for e in page.elements]
-    return page.model_copy(update=update)
+    filled = page.model_copy(update=update)
+    return filled if parent or not page.parent else without(filled, "parent")
 
 
 def _without_absent_parents(pages: list[Page]) -> list[Page]:
     present = {p.path for p in pages}
-    return [p if not p.parent or p.parent in present else p.model_copy(update={"parent": None}) for p in pages]
+    return [p if not p.parent or p.parent in present else without(p, "parent") for p in pages]
 
 
 def _current_of(graph: Graph, pathname: str, concrete: Concrete) -> Current:

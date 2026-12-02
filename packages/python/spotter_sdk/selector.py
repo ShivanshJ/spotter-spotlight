@@ -4,7 +4,10 @@ import re
 
 from .ids import ROLE_PATTERN
 
-_ROLE_SELECTOR = re.compile(rf'role=({ROLE_PATTERN})\[name="((?:[^"\\]|\\.)*)"\]', re.DOTALL)
+# JavaScript's `.`: anything but a line terminator.
+_ANY = "[^\n\r  ]"
+_ROLE_SELECTOR = re.compile(rf'role=({ROLE_PATTERN})\[name="((?:[^"\\]|\\{_ANY})*)"\]')
+_ESCAPED = re.compile(rf"\\({_ANY})")
 
 
 def role_selector(role: str, name: str) -> str:
@@ -16,4 +19,4 @@ def parse_role_selector(selector: str) -> tuple[str, str] | None:
     match = _ROLE_SELECTOR.fullmatch(selector)
     if not match:
         return None
-    return match.group(1), re.sub(r"\\(.)", r"\1", match.group(2), flags=re.DOTALL)
+    return match.group(1), _ESCAPED.sub(r"\1", match.group(2))

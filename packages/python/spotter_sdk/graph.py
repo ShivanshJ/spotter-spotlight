@@ -6,12 +6,13 @@ Models keep fields this version doesn't know (``extra='allow'``), as the TypeScr
 import json
 import re
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, model_validator
 from pydantic.alias_generators import to_camel
 
 from .ids import IDENTIFIER, PATH, ROLE
+from .js_json import js_stringify
 
 _OUTDATED = "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it."
 
@@ -31,7 +32,22 @@ PathPattern = Annotated[str, _matching(PATH)]
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="allow", strict=True)
+    """Fields are read by their camelCase name only. A declared optional field may be left out but not
+    set to null, as zod's ``.optional()`` rejects null; unknown fields keep whatever they hold."""
+
+    model_config = ConfigDict(alias_generator=to_camel, extra="allow", strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_null_fields(cls, raw: Any) -> Any:
+        if isinstance(raw, dict):
+            nulls = [f.alias for f in cls.model_fields.values() if f.alias in raw and raw[f.alias] is None]
+            if nulls:
+                raise ValueError(f"{', '.join(nulls)} may be left out but not null")
+        return raw
+
+
+_ModelT = TypeVar("_ModelT", bound=_Model)
 
 
 class Param(_Model):
@@ -98,6 +114,13 @@ class Graph(_Model):
     actions: list[GraphAction] = Field(default_factory=list)
 
 
+def without(model: _ModelT, field: str) -> _ModelT:
+    """A copy with the field left out, as if it was never set (setting it to None would print null)."""
+    alias = type(model).model_fields[field].alias or field
+    kept = {k: v for k, v in model.model_dump(by_alias=True, exclude_unset=True).items() if k != alias}
+    return type(model).model_validate(kept)
+
+
 def _cycle_from(start: str, parent_of: dict[str, str]) -> list[str] | None:
     """Parents name pages by pattern path. A parent that names no page ends the chain."""
     walk = [start]
@@ -119,16 +142,17 @@ def _reject_parent_cycle(pages: list[Page]) -> None:
             raise ValueError(f"Parent cycle: {' → '.join(cycle)}")
 
 
-def _version_text(raw: dict[str, Any]) -> str:
-    if "version" not in raw:
+def _version_text(raw: dict[str, Any] | list[Any]) -> str:
+    """A JavaScript array is an object with no ``version``, so a list reads as ``(none)``."""
+    if isinstance(raw, list) or "version" not in raw:
         return "(none)"
-    return json.dumps(raw["version"], separators=(",", ":"), ensure_ascii=False)
+    return js_stringify(raw["version"])
 
 
 def parse_graph(raw: Any) -> Graph:
     if isinstance(raw, dict) and "routes" in raw:
         raise ValueError(_OUTDATED)
-    if isinstance(raw, dict) and raw.get("version") != "1":
+    if isinstance(raw, list) or (isinstance(raw, dict) and raw.get("version") != "1"):
         raise ValueError(f"Unsupported graph version {_version_text(raw)}")
     graph = Graph.model_validate(raw)
     _reject_parent_cycle(graph.pages)
