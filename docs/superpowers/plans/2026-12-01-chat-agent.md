@@ -1909,5 +1909,5 @@ git add -A && git commit -m "docs: graph format, chat agent and Spotter.action"
   - `parseGraph`/`loadGraph`, `Graph`/`Page`/`GraphElement`/`Surface`/`GraphAction`/`Param`;
   - `PageContext`, `Located`, `surfacesOn`/`findElement`/`findControlTo`/`openerOf`/`selectorOf`/`isClickable`/`titleOf`;
   - `View`, `buildView`, `pageContext`, `summarizeView`, `runnableActions`, `buildAgentPrompt`, `parseDecision`, `NOT_FOUND`, `askAgent`, `MAX_TURNS`;
-  - `navigateReply`, `breadcrumb`, `StepTarget`, `respond`, `checkArgs`, `RespondContext`, `Responded`, `OFF_TOPIC`, `MODEL_FAILED`;
+  - `navigateReply`, `breadcrumb`, `StepTarget`, `respond`, `RespondContext`, `Responded`, `OFF_TOPIC`, `MODEL_FAILED`;
   - `answerMessage`, `parseHistory`, `parseManifest`, `matchReply`, `createConversation`, `createActionRegistry`, `BrowserAction`, `toElements`, `labelSummary`, `inspectShell`, `ShellScan`, `writeGraph`, `claimId`.
