@@ -1,7 +1,7 @@
 import fs from 'fs'
 import http from 'http'
 import net from 'net'
-import { createSpotterProxy } from '../../proxy/index'
+import { createDevProxy } from '../../proxy/index'
 import { createNdjsonLogger, type SpotterEvent } from '../../proxy/analytics'
 import { DEFAULT_MODEL, type LLMConfig } from '../../llm/client'
 import { errorMessage } from '../../errors'
@@ -67,7 +67,7 @@ const CONFIG_POLL_MS = 500
 function createQueryHandler(options: DevOptions): QueryHandler {
   const view = options.quiet ? null : createDebugView()
   const writeLog = options.logFile ? createNdjsonLogger(options.logFile) : null
-  const createProxy = () => createSpotterProxy({
+  const createProxy = () => createDevProxy({
     config: options.configPath,
     llm: options.llm.config,
     onDebug: view ? debug => view.show(debug) : undefined,
@@ -82,7 +82,7 @@ function createQueryHandler(options: DevOptions): QueryHandler {
   return { handle: answerWith(() => proxy), stop: () => fs.unwatchFile(options.configPath, reload) }
 }
 
-function answerWith(current: () => ReturnType<typeof createSpotterProxy>): QueryHandler['handle'] {
+function answerWith(current: () => ReturnType<typeof createDevProxy>): QueryHandler['handle'] {
   return async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { type: 'error', message: 'POST only' })
     let body: unknown

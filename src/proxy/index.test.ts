@@ -9,7 +9,7 @@ vi.mock('../agent/model', () => ({ askAgent: vi.fn() }))
 import { askAgent } from '../agent/model'
 import { MODEL_FAILED } from '../agent/respond'
 import { loadConformanceGraph, readConformanceJson } from '../test-helpers/conformance'
-import { createSpotterProxy, EMPTY_QUERY, PROCESSING_FAILED } from './index'
+import { createDevProxy, createSpotterProxy, EMPTY_QUERY, PROCESSING_FAILED } from './index'
 import type { Page } from '../graph/schema'
 
 const graph = loadConformanceGraph()
@@ -141,11 +141,19 @@ describe('createSpotterProxy', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  it('reports the model call to onDebug without changing the response', async () => {
+  it('the dev proxy reports the model call to onDebug without changing the response', async () => {
     vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
     const onDebug = vi.fn()
-    const { response } = await ask(question, { onDebug })
+    const { req, res, jsonFn } = makeReqRes(question)
+    await createDevProxy({ config: graph, llm, onDebug })(req, res)
     expect(onDebug).toHaveBeenCalledTimes(1)
-    expect(response).toEqual({ type: 'answer', message: 'hi' })
+    expect(jsonFn).toHaveBeenCalledWith({ type: 'answer', message: 'hi' })
+  })
+
+  it('the public proxy ignores onDebug', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    const onDebug = vi.fn()
+    await ask(question, { onDebug } as object)
+    expect(onDebug).not.toHaveBeenCalled()
   })
 })

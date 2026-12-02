@@ -17,6 +17,10 @@ export interface SpotterProxyOptions<Req extends RequestLike = RequestLike> {
   llm: LLMConfig
   onAnalytics?: AnalyticsHandler
   routeFilter?: RouteFilter<Req>
+}
+
+// For `spotter-sdk dev` only: not exported from the package, and the public entry drops it.
+export type DevProxyOptions<Req extends RequestLike = RequestLike> = SpotterProxyOptions<Req> & {
   onDebug?: (debug: SpotterDebug) => void
 }
 
@@ -65,6 +69,13 @@ async function allowedPages<Req extends RequestLike>(
 
 export function createSpotterProxy<Req extends RequestLike = RequestLike>(
   options: SpotterProxyOptions<Req>
+): (req: Req, res: ResponseLike) => Promise<void> {
+  const { config, llm, onAnalytics, routeFilter } = options
+  return createDevProxy({ config, llm, onAnalytics, routeFilter })
+}
+
+export function createDevProxy<Req extends RequestLike = RequestLike>(
+  options: DevProxyOptions<Req>
 ): (req: Req, res: ResponseLike) => Promise<void> {
   const llmClient = createLLMClient(options.llm)
   const analytics = options.onAnalytics ?? noopAnalytics
