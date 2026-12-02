@@ -1,93 +1,310 @@
-# Spotter Application Graph Format (v1.3)
+# Spotter Application Graph Format
 
-`spotter.config.json` is the application graph: what pages exist, how they connect, and what a user can do on them. It is produced by `spotter-sdk analyze`, edited by humans, and consumed by every Spotter SDK.
+Format version 1.
 
-This document also specifies the two files that travel with the graph: the [event log](#event-log) an endpoint writes, and the [question file](#question-file) `spotter-sdk eval` scores.
+`spotter.config.json` is the application graph: the pages of an app, the controls on them, the UI that pages share, and the actions that can run without visiting a page. `spotter-sdk analyze` writes it, people edit it, and every Spotter SDK reads it.
 
-`analyze` keeps edits on re-runs. A route whose `description` is still the generated placeholder is treated as unreviewed and refreshed. Once it has a real description, its `title`, `navigable`, `note`, `reachableFrom` and `actions` are kept. `"navigable": true` is always kept. `selectors` are rewritten from the latest scan.
+This document also specifies how the graph is used at runtime (the per-request view, what the model sees, the responses and navigation steps), the conversation protocol between widget and endpoint, the [event log](#event-log) an endpoint writes, and the [question file](#question-file) `spotter-sdk eval` scores.
+
+## The graph file
 
 ```json
 {
   "version": "1",
-  "routes": [
+  "app": { "name": "Acme", "description": "Invoicing for small agencies" },
+  "pages": [
+    { "path": "/settings", "title": "Settings", "description": "Account settings hub" },
     {
       "path": "/settings/billing",
-      "description": "Manage subscription and payment",
       "title": "Billing",
-      "reachableFrom": ["/settings"],
-      "selectors": {},
-      "actions": [
-        { "name": "change_plan", "description": "Upgrade or downgrade subscription plan", "selector": "[data-testid=\"change-plan\"]" }
+      "description": "Change your plan, update your card and download past invoices",
+      "keywords": ["pay", "upgrade", "subscription"],
+      "parent": "/settings",
+      "elements": [
+        { "id": "change_plan", "label": "Change plan", "role": "button", "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade the subscription plan", "reveals": true },
+        { "id": "invoices_tab", "label": "Invoices", "role": "tab" }
       ]
+    },
+    { "path": "/loading", "hidden": true, "hiddenReason": "Interstitial" }
+  ],
+  "surfaces": [
+    {
+      "id": "app_shell",
+      "description": "Sidebar on every signed-in page",
+      "elements": [
+        { "id": "billing_link", "label": "Billing", "role": "link", "to": "/settings/billing" },
+        { "id": "account", "label": "Account", "role": "button", "opens": "account_menu" }
+      ]
+    },
+    {
+      "id": "account_menu",
+      "elements": [{ "id": "log_out", "label": "Log out", "role": "menuitem" }]
     }
   ],
-  "actions": [],
-  "mcpServers": []
+  "actions": [
+    {
+      "name": "change_theme",
+      "description": "Change the application theme",
+      "params": { "theme": { "enum": ["light", "dark"] } },
+      "required": ["theme"],
+      "page": "/settings/appearance",
+      "element": "theme_toggle"
+    }
+  ]
 }
 ```
 
-## Route
+Top-level fields: `version` (required, `"1"`), `app` (`name`, `description`, both optional), `pages`, `surfaces` and `actions`.
+
+Readers ignore fields they don't know, and keep them when they read and write the file. `x-*` fields are reserved for extensions.
+
+Two errors are fixed:
+
+- An unsupported `version` fails with `Unsupported graph version <v>`, where `<v>` is the value as compact JSON (`1`, `"2"`), or `(none)` when it is missing.
+- A file with a top-level `routes`, written by a pre-release of spotter-sdk, fails with "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it."
+
+### Identifiers and paths
+
+**Identifiers** are letters, digits and `_` (`[A-Za-z0-9_]+`). The analyzer writes them in snake_case. These fields are identifiers:
+
+- element and surface `id`, and `opens`
+- action `name` and `element`
+- param names and `required` entries
+
+`role` is lowercase letters.
+
+**Paths** are `/` alone, or `/` followed by anything but another `/`, with no backslash, `"`, space, control character or DEL:
+
+```
+^/([^/\\\x00-\x20"\x7f][^\\\x00-\x20"\x7f]*)?$
+```
+
+These fields are paths: page `path` and `parent`, element `to`, action `page`, and `on` entries. So `//host`, `/\host` and `javascript:` are rejected, because a browser reads the first two as another site. Paths filled from the current URL are checked against the same rule, and a page or `to` whose filled path fails it is left out.
+
+A `parent` cycle fails with `Parent cycle: /a → /b → /a`.
+
+Everything else is free text.
+
+## Page
 
 | Field | Required | Meaning |
 |---|---|---|
-| `path` | yes | URL path of the page. May contain params (`/projects/:projectId`, optional `:lang?`) and a trailing splat (`/docs/*`); see [Routes with params](#routes-with-params) |
-| `description` | yes | Plain-language description; what the LLM matches user queries against |
-| `title` | no | Human page name |
-| `reachableFrom` | no | Paths of pages the user passes through to reach this one (navigation graph) |
-| `actions` | no | Page actions: things a user can do on this page |
-| `selectors` | no | Named CSS selectors discovered by `spotter analyze`. Informational: use them as a reference when writing page actions. They are not clicked during navigation |
-| `role` | no | Hint shown to the LLM. Not enforced; use the endpoint's route filter to limit routes per user |
-| `navigable` | no | `false` hides the route: it is left out of the site map the LLM sees and can't be navigated to. Used for paywalls, loading screens, API, resource and catch-all routes. Default `true` |
-| `note` | no | Why a route is hidden. Informational |
+| `path` | yes | URL path. May have params (`/projects/:projectId`, optional `:lang?`) and a trailing splat (`/docs/*`). Filled from the current page; see [The per-request view](#the-per-request-view) |
+| `title` | no | Page name, used in breadcrumbs. Default: the last static path segment, capitalized, with `-` and `_` as spaces; `Home` for `/` |
+| `description` | no | What the page is for, in users' words. What the model matches against |
+| `keywords` | no | Words users type that the description lacks ("pay", "upgrade") |
+| `parent` | no | Path of the breadcrumb parent |
+| `elements` | no | Controls on this page |
+| `hidden` | no | `true`: never offered (interstitials, API and resource routes, test pages) |
+| `hiddenReason` | no | Why it is hidden. Informational |
+| `source` | no | `{ "file": "<path relative to the project>" }`. Informational |
 
-## Page action
+## Element
 
-| Field | Meaning |
-|---|---|
-| `name` | Stable snake_case identifier, e.g. `change_plan` |
-| `description` | Plain-language description for LLM matching |
-| `selector` | Element to interact with: a CSS selector, or `role=<role>[name="<accessible name>"]` |
+A control the user can see, on a page or in a surface.
 
-### Selectors
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Identifier, unique within its page or surface |
+| `label` | yes | Visible text or accessible name. What the model sees |
+| `role` | no | `button`, `link`, `menuitem`, `tab`, `switch`, `checkbox`, `textbox`, `combobox`, or any ARIA role |
+| `selector` | no | CSS (`[data-testid="x"]`, `#x`) or a role selector `role=<role>[name="<label>"]`. Default: `role=<role>[name="<label>"]`. With no selector and no role, the element can't be located |
+| `description` | no | What the control lets the user do ("Upgrade or downgrade the subscription plan") |
+| `to` | no | Path the control navigates to. A navigation edge |
+| `opens` | no | Id of the surface the control opens (a menu, a drawer) |
+| `reveals` | no | `true` when clicking it shows more UI (a dialog, a panel) rather than changing data |
 
-A selector is either CSS (`[data-testid="change-plan"]`, `#save`) or a role selector: `role=button[name="Change plan"]`. A role selector matches elements with that ARIA role, implicit (`<button>` is a button) or explicit (`role="button"`), whose accessible name (`aria-label`, `aria-labelledby`, else text content) equals the name, ignoring case and extra whitespace. If no name matches exactly, an element whose name starts with it, then one that contains it, is used. Supported roles: `button`, `link`, `menuitem`, `tab`, `checkbox`, `switch`, and any other explicit `role` attribute.
+A role selector matches an element with that ARIA role, implicit (`<button>` is a button) or explicit (`role="button"`), whose accessible name equals the name exactly. There is no prefix or substring fallback.
 
-## Top-level `actions`
+### Which elements Spotter clicks
 
-Cross-page API actions (`intent`, `type: "api"`, `endpoint`, `auth`, optional `role`). Unchanged from v1.0.
+On the way to a goal, and for the goal element itself, Spotter clicks elements whose role is `tab` or `link`, or that have `to`, `opens` or `reveals`. Any other goal element is only highlighted. A "Delete" button is never pressed for the user.
+
+## Surface
+
+UI that many pages share: the app shell, a user menu, a drawer.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Identifier |
+| `description` | no | Where it appears and what it holds |
+| `on` | no | Pages where it is present. An entry matches a page whose pattern equals it, or a page under a splat entry (`/settings/*`). When `on` is set, it alone decides |
+| `elements` | yes | Controls, as above |
+
+Without `on`, a surface is present on every page, except a surface that some element in the graph `opens`. That one is present only where its opener is, even when the opener sits on a page this user can't see.
+
+An element is looked up by `id` among the target page's elements first, then among the elements of the surfaces present on that page.
+
+## Action
+
+Something that can be done without visiting a page.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name` | yes | Identifier, unique |
+| `description` | yes | What it does |
+| `keywords` | no | As for pages |
+| `params` | no | `{ "<name>": { "type"?: "string" \| "number" \| "boolean", "enum"?: [...], "description"?: "..." } }` |
+| `required` | no | Param names that must be given |
+| `page` | no | Where the same thing is done in the UI |
+| `element` | no | The control on `page` that does it |
+| `confirm` | no | Ask before running |
+
+**Implementations.** An action runs only when the page registers a browser implementation with the same name (`Spotter.action`). A file action with no implementation is never offered as something to run. It still lets the agent take the user to its `page` and `element`.
+
+**Merging with a registered action.** The widget sends a manifest of its registered actions with each message (see [Conversation protocol](#conversation-protocol)). When a registered action has the same name as a file action:
+
+- the file's `description`, `keywords`, `page` and `element` win when the file sets them, so wording can be tuned without code;
+- it asks first when either the file or the code sets `confirm`;
+- a repeated registration replaces the earlier one.
+
+The manifest only affects that user's own session. Browser actions run as the user, like a click would.
 
 ## The per-request view
 
-An endpoint never shows the LLM the config as written. For each request it builds a view: the config, narrowed to what this user can be sent to from this page. The view has the same shape as a config, and everything below (summary, route lookup, steps) operates on it.
+Each request is answered from a view of the graph built for that user and their current URL. The view is the only thing the model sees and the only thing replies are checked against.
 
-1. Drop routes with `navigable: false`.
-2. Drop routes the host's **route filter** rejects. The filter is host code, not part of the file. It is called once per route per request with the route as written in the config (pattern path) and the host's request object. A non-`true` result rejects the route. If the filter throws, the request fails and returns `error`.
-3. Replace each route with params by its **filled** path, or drop it if it can't be filled (below). `reachableFrom` entries are filled the same way. Entries that can't be filled are dropped.
-4. If two routes fill to the same path, keep the first.
+**The current path.** Both SDKs read it from the URL with one rule, pinned by `conformance/pathname-cases.json`:
 
-### Routes with params
+1. If the fragment starts with `/`, the path is the fragment up to `?` (hash routing).
+2. Otherwise it is the part before `#` and `?`, with any `scheme://host` removed, or `/` when nothing remains.
+3. Trailing slashes are trimmed, except for the root.
+4. A result that fails the path rule is empty.
 
-The current page is the request's `url`. Its path is the URL path, or the fragment when the fragment starts with `#/` (hash routers). Trailing slashes are ignored. Each param of a route is filled:
+Browsers send already-normalized URLs, so there is no percent-decoding and no dot resolution.
 
-1. **By name.** Match the current path against every config route. The best match is the one with the highest specificity: 3 per static segment, 2 per param, 1 for a splat. Its params are known by name.
-2. **By position.** Otherwise, param `i` takes the current path's segment `i`, provided all of the following hold:
-   - every static segment before `i` equals the current path's segment at the same index
-   - at least one static segment precedes `i`
-   - the current path's prefix through segment `i` is not itself a static route in the config, so `/projects/new` is never read as a project id
-3. An optional param that can't be filled is dropped from the path. A required param that can't be filled drops the route. A splat can't be filled, so the route is always dropped.
+**Which pages.** Hidden pages are left out. The host's page filter (`routeFilter` in Node, `route_filter` in Python), if set, receives each page as written in the file, with its pattern path, and can drop it. Only a result of exactly `true` keeps a page. If the filter throws, the request returns `error`.
 
-Example: on `/projects/42/tasks`, `/projects/:projectId/settings` becomes `/projects/42/settings`. On `/settings`, it is left out.
+**Filling params.** A page with params is filled from the current URL: on `/projects/42/settings`, `/projects/:projectId` becomes `/projects/42`. A page whose params can't all be filled is left out. A control's `to` that can't be filled loses its `to`. Surface controls are filled the same way.
 
-The event log records the route as written in the config (`routePath: "/projects/:projectId/settings"`). Steps use the filled path.
+**One page per path.** When two pages fill to the same path, the first in file order is kept. A static page always wins over a filled dynamic one, even when the static page is hidden or filtered out, so `/projects/new` is never read as a project id.
 
-## Navigation step resolution
+**Parents.** A `parent` that isn't in the view is dropped, so breadcrumbs and `[in: …]` only name reachable pages.
 
-Given a chosen route and optional page action name:
+**Opened surfaces.** Which surfaces some element `opens` is worked out on the full graph, so a surface whose opener sits on a page this user can't see is not mistaken for one present on every page.
 
-1. Page action found: `[link to first resolvable reachableFrom parent]`, `[link to route]`, `[click action selector]`.
-2. Otherwise: `[link to parent]`, `[link to route]`.
+**The current page.** The page the user is on is found in the full graph, even when it is hidden or filtered out, because navigation starts from it: its controls and surfaces count as the first step. With no matching page, it is a bare page at the URL's path. With no URL, the path is empty.
 
-A link step uses selector `a[href="<path>"]`. A parent that is not itself a route in the config is skipped.
+## What the model sees
+
+The system message is the routing prompt (`conformance/agent-prompt.txt`) followed by a summary of the view. The last turns of the conversation follow as user and assistant messages (at most 6), then the new message.
+
+```
+Pages:
+  - /settings: "Settings" Account settings hub
+  - /settings/billing: "Billing" Change your plan, update your card and download past invoices (also: pay, upgrade, subscription) [in: /settings]
+      controls: change_plan "Change plan" (button): Upgrade or downgrade the subscription plan; invoices_tab "Invoices" (tab)
+
+Shared controls:
+  app_shell (every page):
+      controls: billing_link "Billing" (link → /settings/billing); account "Account" (button, opens account_menu)
+  account_menu:
+      controls: log_out "Log out" (menuitem)
+
+Actions:
+  - change_theme(theme: "light" | "dark"): Change the application theme [in the UI: /settings/appearance]
+```
+
+Only what the user can reach is listed:
+
+- Pages are listed in file order. Each lists at most 20 controls, then `+N more`.
+- `[in: <parent>]` appears only when the parent is in the view, and `→ <path>` only when the target is.
+- A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. A surface with no `on` that some element opens has no header note: it is shown where its opener is.
+- `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.
+- `Actions:` lists only runnable actions (registered in the browser). With none, it reads `Actions:` then `  (none)`.
+- A param that isn't required is written `name?`.
+
+Free text is made safe. Titles, labels, descriptions, keywords and messages have runs of spaces, tabs and newlines collapsed to one space. Titles and labels are written as JSON strings (`"Say \"hi\""`).
+
+The model returns a JSON object, one of:
+
+| Output | Meaning |
+|---|---|
+| `{"type":"go","page":"<path>"}` | Take the user to a page |
+| `{"type":"go","page":"<path>","element":"<control id>"}` | Take the user there and reveal or point at a control |
+| `{"type":"do","action":"<name>","args":{...}}` | Run an action |
+| `{"type":"choose","message":"...","choices":[...]}` | 2 to 4 go or do objects, each with a `label`. Also used with 1 choice to offer the closest match after saying something doesn't exist |
+| `{"type":"say","message":"..."}` | Nothing matches, or one detail is missing. Names the closest thing the app has |
+| `{"type":"off_topic"}` | Not about using this app |
+
+The endpoint checks every output against the view. Unknown pages, controls and actions are dropped. A `choose` left with no valid choices becomes a `say`. An unknown `go` or `do` becomes "I couldn't find that in this app."
+
+## Responses
+
+What the endpoint sends the widget:
+
+| `type` | Fields | Widget |
+|---|---|---|
+| `navigate` | `message`, `steps`, `path`, `breadcrumb` | Shows the message, runs the steps |
+| `run` | `action`, `args` | Runs the browser action, shows its result |
+| `offer` | `message`, `choices: [{ label, reply }]` (`reply` is a `navigate` or `run` response) | Shows the message and numbered choices, and remembers the offer |
+| `answer` | `message` | Shows the message |
+| `unhandled` | `query`, `message` | Calls `onUnhandled(query)` if set, otherwise shows the message |
+| `error` | `message` | Shows "Something went wrong. Please try again." |
+
+- A `do` on an action with `confirm` becomes an `offer` with one choice, labeled "Yes", and the message `<description>?`. A confirm action picked inside a `choose` runs directly: choosing is the confirmation.
+- A `do` on an action that isn't runnable becomes a `navigate` to its `page` and `element` when those are set. Otherwise it is "I couldn't find that in this app."
+- Args are checked against `params`. Unknown names are dropped, enum values must match, and numbers and booleans are coerced from strings. A missing required arg becomes an `answer`: "What <param> should I use?"
+- `error` carries only a generic message. The detail goes to the server log and the event log.
+
+### Running an action
+
+For a `run` reply, the widget calls the registered `execute` with the checked args:
+
+- If it returns a non-blank string, that is the reply.
+- If it returns anything else, the reply is "Done."
+- If it throws, the reply is "That didn't work: <message>".
+- If no action with that name is registered on the page, the reply is "That action isn't available on this page."
+
+## Navigation steps
+
+To reach page P from the current page C, optionally revealing element E:
+
+1. If C is P, there are no page steps.
+2. **Direct control.** Find an element with `to: P` on C or in a surface present on C. C counts even when the user can't be sent to it, such as a hidden page. If the element sits in a surface, click that surface's opener first; if the opener is itself in a surface, click its opener before that, outermost first. Then click the element. When several controls reach P, the first in lookup order wins: C's own elements in file order, then the surfaces present on C in file order.
+3. **Parent chain.** Otherwise, the steps to reach P's `parent` (when it is a page in the view), then a link step to P. The chain stops after 3 parents.
+4. **Link steps and paths.** A link step uses the selector `a[href="<path>"]`. Steps that lead to a page carry that page's `path`: link steps, controls with `to`, and the openers in front of such a control. If a step's element isn't on the page, the widget changes the URL to `path` directly, but only when `path` passes the path rule. A step whose `path` is the current page is skipped.
+5. **Reveal E.** If E is in a surface, click its opener chain first, outermost first, as in step 2. E itself is clicked when it is clickable (see [Which elements Spotter clicks](#which-elements-spotter-clicks)), otherwise highlighted. Reveal steps carry no `path`, even when E has `to`. An element with no selector and no role can't be located, so it is treated as unknown.
+
+The message is "Taking you to <breadcrumb>." The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
+
+In hash-routed apps, a direct URL change sets the fragment (`#/settings/billing`).
+
+**Widget modes.** In `auto` (the default), Spotter clicks the steps for the user. In `guided`, it highlights each step and waits for the user's click. In both modes, a highlight-only goal ends the flow with the highlight showing.
+
+## Conversation protocol
+
+The widget sends one JSON body per message:
+
+```json
+{
+  "query": "dark mode",
+  "url": "https://app.example.com/settings",
+  "role": "admin",
+  "sessionToken": "…",
+  "history": [
+    { "role": "user", "text": "billing" },
+    { "role": "assistant", "text": "Taking you to Settings → Billing." }
+  ],
+  "actions": [
+    { "name": "change_theme", "description": "Change the application theme", "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"] }
+  ]
+}
+```
+
+- `history` is the conversation so far. The endpoint keeps only valid turns (`role` is `user` or `assistant`, `text` is a string), drops assistant turns before the first user turn, keeps the last 6, and cuts each to 2000 characters.
+- `actions` is the manifest of registered actions: `name`, `description`, `params`, `required`, `confirm`. Never `execute`. Invalid entries are dropped one by one, and other fields are ignored.
+- An empty `query` gets an `answer`: "Ask me where to go or what to do."
+- Pinned by `conformance/query-cases.json`.
+
+**Offers are resolved in the widget,** without asking the model again, so a choice can't misfire:
+
+- "1".."n" picks by number, and the exact label picks by label.
+- When only one choice is offered, yes words (yes, y, yeah, yep, sure, ok, okay, confirm, do it, go ahead) pick it.
+- No words (no, n, nope, cancel, stop, never mind, nevermind) cancel any offer, and the reply is "OK."
+- Any other text is a new message to the model.
+
+The conversation lives in the page's memory, so a full page load clears it.
 
 ## Event log
 
@@ -97,14 +314,16 @@ One JSON object per line (NDJSON), one line per question. `spotter-sdk report` a
 |---|---|---|
 | `type` | yes | `"query"` |
 | `query` | yes | What the user typed |
-| `responseType` | yes | `navigate`, `answer`, `unhandled` or `error` |
+| `responseType` | yes | `navigate`, `run`, `offer`, `answer`, `unhandled` or `error` |
 | `url` | yes | The page the user was on |
 | `role` | no | The role hint the widget sent |
 | `ts` | no | ISO 8601 time the answer was sent |
 | `latencyMs` | no | Time spent choosing the answer |
-| `routePath` | no | Route chosen, as written in the config |
-| `actionName` | no | Page action chosen on that route |
-| `error` | no | Why the LLM call or the request failed |
+| `routePath` | no | Page a `navigate` goes to, as written in the graph (`/projects/:projectId`) |
+| `actionName` | no | Action a `run` runs |
+| `element` | no | Control a `navigate` reveals |
+| `offered` | no | Choices of an `offer`, as `[{ routePath?, actionName? }]` |
+| `error` | no | Why the model call or the request failed |
 
 ## Question file
 
@@ -113,29 +332,33 @@ The input to `spotter-sdk eval`: CSV with a header row, JSONL, or a JSON array. 
 | Column | Required | Meaning |
 |---|---|---|
 | `query` | yes | What the user typed |
-| `expect` | no | Expected page: a concrete path, or a pattern whose param names don't have to match the config's. `none`, `unhandled`, `n/a` or `-` means Spotter should decline |
-| `action` | no | Expected page action name, or `none` |
+| `expect` | no | Expected page: a concrete path, or a pattern whose param names don't have to match the graph's. `none`, `unhandled`, `n/a` or `-` means Spotter should decline |
+| `action` | no | Expected action or element id, or `none` |
 | `url` | no | The page the user was on |
 | `review` | no | `prefilled` marks an answer Spotter wrote that no person has checked. Such rows are not scored |
+
+Scoring:
+
+- An expected page is reached when the reply goes there or offers it as a choice. Offered hits are also counted separately.
+- An expected `action` matches a run action, an offered action, or the element a `navigate` reveals, so a row can name a control on a page.
+- A decline is expected to be an `answer` or `unhandled`.
 
 An event log is a valid question file: its rows have `query` and `url` and no `expect`.
 
 ## Conformance
 
-The `/conformance` directory holds fixtures every SDK implementation must pass:
+The `/conformance` directory holds fixtures every SDK must pass. The TypeScript and Python SDKs both test against them.
 
-- `graph.json`: the canonical graph
-- `view-cases.json`: the expected per-request views for a given `url` and denied pages
-- `pathname-cases.json`: how a page URL becomes a path
-- `manifest.json`, `graph-summary.txt` and `summary-cases.json`: the expected app map the model reads
-- `agent-prompt.txt`: the expected agent prompt
-- `decide-cases.json`: how a model reply becomes a decision
-- `steps-cases.json`: the expected navigation steps
-- `respond-cases.json`: how a decision becomes a response
-- `query-cases.json`: how a request body's `history` and `actions` are read
-
-The TypeScript and Python SDKs both test against them.
-
-## Compatibility
-
-v1.1 to v1.3 are additive. Configs without `title`, `reachableFrom`, `actions` or `navigable` remain valid and behave as before. v1.2 added `navigable`, `note` and role selectors. v1.3 changes no field: it specifies the per-request view, so routes with params are offered when the current page fills them instead of being hidden, and it adds the event log and question file formats. `analyze` no longer writes `navigable: false` on routes just for having params, and on re-run it un-hides routes an older version hid that way.
+| Fixture | Pins |
+|---|---|
+| `graph.json` | The canonical graph |
+| `view-cases.json` | The per-request view for a `url` and denied pages, optionally with an inline graph and the expected current page |
+| `pathname-cases.json` | How a page URL becomes a path |
+| `manifest.json` | The browser action manifest used by the summary fixtures |
+| `graph-summary.txt` | The summary of `graph.json` the model reads |
+| `summary-cases.json` | More summary cases |
+| `agent-prompt.txt` | The routing prompt |
+| `decide-cases.json` | How a model reply becomes a decision |
+| `respond-cases.json` | How a decision becomes a response |
+| `steps-cases.json` | Navigation steps and breadcrumbs |
+| `query-cases.json` | How a request body's `history` and `actions` are read |

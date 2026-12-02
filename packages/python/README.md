@@ -82,6 +82,10 @@ The response is one of:
 
 Use the widget from the `spotter-sdk` npm package in your frontend, exactly as in the main README.
 
+- Replies to an offer ("1", a label, "yes", "no") are resolved in the browser and never reach this endpoint.
+- A `run` reply executes an action the page registered with `Spotter.action`. Actions run in the browser as the user; the endpoint only picks one and checks its args. See [Let it act](../../README.md#let-it-act-spotteraction).
+- The widget clicks the steps itself by default (`mode: 'auto'`), follows hash routing, and matches controls by exact accessible name.
+
 ## Other LLM providers
 
 Any OpenAI-compatible endpoint works:

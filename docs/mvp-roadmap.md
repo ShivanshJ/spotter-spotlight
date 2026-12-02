@@ -1,10 +1,10 @@
 # Roadmap
 
-**Positioning:** add an AI agent to your SaaS in 5 minutes. Spotter reads your code to build an open application graph (`spotter.config.json`). An in-app agent uses it to take users to the right page and the right control.
+**Positioning:** add an AI agent to your SaaS in 5 minutes. Spotter reads your code to build an open application graph (`spotter.config.json`). An in-app chat agent uses it to take users to the right page and control, or to run an action for them.
 
 **Business split:**
 
-- **Open source core:** the `analyze` CLI, the graph format, the widget, navigation, page actions, the Node and Python endpoints, and bring-your-own model.
+- **Open source core:** the `analyze` CLI, the graph format, the widget, navigation, browser actions, the Node and Python endpoints, and bring-your-own model.
 - **Spotter Cloud (paid, later):** managed inference and action execution, analytics and improvement loops, enterprise controls. It is billed on tasks or actions, not seats.
 
 **Phase 1** is the generated app map plus navigation. The pitch is a number: the share of the partner's own questions that reach the right page and control.
@@ -20,24 +20,35 @@
 
 ## Done
 
-- Endpoints (Node, Python/FastAPI), widget, flow runner (multi-step, guided and auto modes, survives page loads), analytics hook, shared conformance fixtures, CI.
+- Endpoints (Node, Python/FastAPI), widget, flow runner (multi-step, auto and guided modes, survives page loads, follows hash routing), analytics hook, shared conformance fixtures, CI.
+- The application graph format (version 1): pages, elements, surfaces and actions, with a per-request view per user and URL. Spec: [graph-format.md](graph-format.md).
+- The chat agent: go, do, choose and say, with conversation history, offers resolved in the browser, and confirm for risky actions.
+- `Spotter.action`: browser actions the agent can run from any page, with checked args.
+- App shell surfaces: shared sidebar and header controls scanned once, and menus reached through `opens`.
+- Link edges: `to` on links and router calls, and `reveals` on dialog and menu triggers, so steps open the tab or dialog that holds the goal.
 - `analyze`:
   - deterministic multi-file route extraction for React Router (data, declarative, framework mode), Vue Router and Next.js (`app/`, `pages/`, `src/`)
   - controls from each page and the components it imports, by test id, `aria-label` or visible text
-  - small-model descriptions, `navigable` classification and generated page actions using the developer's own key (read from `.env`)
+  - small-model titles, descriptions, keywords, `hidden` classification and control descriptions, using the developer's own key (read from `.env`)
+  - re-runs keep reviewed edits and report controls the scan no longer finds
   - dry run and `--json` for agents
 - Translated labels: `t('key')`, `<FormattedMessage>`, `<Trans>` and `$t` resolve through the app's locale files.
-- Graph format v1.3:
-  - from v1.2: `navigable`, `note`, role selectors (`role=button[name="..."]`)
-  - new: the per-request view (params filled from the current page, host route filter), the event log, and the question file
+- The event log and question file formats.
 - Routes with ids: `/projects/:projectId/settings` is offered when the user is on that project.
-- `routeFilter` on the Node and Python endpoints: the host decides which routes each user is offered.
-- `spotter-sdk eval`: scores page, action and decline accuracy on the partner's own questions. It writes a review file with Spotter's answers prefilled for unlabeled questions, and `--min` gates CI.
+- `routeFilter` on the Node and Python endpoints: the host decides which pages each user is offered.
+- `spotter-sdk eval`: scores page, action and decline accuracy, counting offered choices on the partner's own questions. It writes a review file with Spotter's answers prefilled for unlabeled questions, and `--min` gates CI.
 - Event log (`createNdjsonLogger`, `ndjson_logger`, `dev --log`) and `spotter-sdk report`: a static HTML summary of unhandled questions, destinations, errors and unreached pages.
 - `spotter-sdk dev`: reverse proxy in front of the dev server that injects the widget, passes HMR through, and serves the endpoint with the developer's key.
 - Claude Code plugin (`spotter-analyze` skill): the same pipeline with the coding agent doing the judgment calls, no key needed.
 
-## Next: dogfood on a real app
+## Next: operations from requests
+
+Actions that run without a registered browser implementation:
+
+- `request` on actions, from HTML forms (submitted in the background with the user's session, CSRF and hidden fields read from the form's page), API calls traced in handlers, and OpenAPI.
+- Server actions in `createSpotterProxy({ actions })`.
+
+## Also next: dogfood on a real app
 
 The founder tests the full loop on their own app (`analyze` → `dev` → ask questions) and fixes what breaks. Watch for:
 
@@ -62,7 +73,7 @@ The founder tests the full loop on their own app (`analyze` → `dev` → ask qu
 
 - `spotter setup`: a skill or command that adds the production endpoint and widget to the user's codebase.
 - Flow outcomes in the event log (`requestId`, and abandoned or failed flows reported by the widget), and `spotter improve` (proposed config diffs from the log and eval misses, never silent edits).
-- A JSON Schema for `spotter.config.json`, once the format stops moving.
-- Executed actions: top-level API actions run by the endpoint with the user's session, and `confirm` on destructive page actions.
+- Open format: a published JSON Schema for `spotter.config.json`, an adapter interface (with the built-in analyzers refactored onto it), semantics packs, and an authoring guide.
+- Three-way merge on re-run against a committed base graph.
 - More analyzers (SvelteKit, Angular, Nuxt) and backends (Django, Flask, Go).
 - Spotter Cloud.

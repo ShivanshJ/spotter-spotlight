@@ -1,13 +1,16 @@
 # Spotter
 
-Natural-language navigation for any web app. Users type what they want; Spotter takes them there.
+A chat agent for any web app. Users type what they want; Spotter takes them there or does it for them.
 
 ```
-"change to dark mode"  →  Settings → Appearance, with the theme toggle highlighted
-"change my plan"       →  Settings → Billing, with the "Change plan" button highlighted
+"change my plan"       →  Go:     "Taking you to Settings → Billing." It navigates and points at "Change plan"
+"change to dark mode"  →  Do:     runs your change_theme action and says "Switched to dark mode."
+"dark mode"            →  Choose: "1. Change to dark mode  2. Open Appearance settings"
 ```
 
-Spotter reads your code to build a map of your app, so there's no config to write: its pages, what each one is for, and the buttons that do things there. Try it on your running app with one command. Then ship it as a chat widget in your frontend plus an endpoint in your backend, with the LLM key on your server.
+When nothing matches, it says so and names the closest thing the app has.
+
+Spotter reads your code to build a graph of your app, so there's no config to write: its pages, what each one is for, the controls on them, and the links between them. Try it on your running app with one command. Then ship it as a chat widget in your frontend plus an endpoint in your backend, with the LLM key on your server.
 
 > Pre-1.0. The core flow works end to end; see [Known limitations](#known-limitations).
 
@@ -36,21 +39,21 @@ npx spotter-sdk analyze
   Using OPENAI_API_KEY in .env
 ✓ Detected: React Router
 ✓ Found 18 routes in app/routes.ts
-✓ Found 64 controls (buttons, tabs, menu items)
   Reading pages with gpt-4o-mini...
-✓ 12 pages, 23 actions, 6 hidden
+✓ 12 pages, 6 hidden
     /paywall      Interstitial shown when a plan is required
     /api/health   API endpoint
     ...
+✓ 58 controls on pages, 9 shared (app shell)
 ✓ Written to spotter.config.json
 ```
 
-This writes `spotter.config.json`, a readable list of your pages. Commit it.
+This writes `spotter.config.json`, a readable graph of your pages and their controls. Commit it.
 
 - **Route paths come from your code, never from a model.** `analyze` parses your route definitions without running the app. It follows routes across files: nested `children`, imported and spread route arrays, React Router `routes.ts` (`route`/`index`/`layout`/`prefix`/`flatRoutes`), `<Route>` trees, nested `<Routes>` under `path="x/*"`, and the Next.js `app/` and `pages/` folders (also under `src/`).
-- **Controls come from your code too:** buttons, tabs and menu items in each page and in the components it imports, found by test id, `aria-label` or visible text. Labels written as `t('billing.changePlan')` are looked up in your translation files (i18next, next-intl, react-intl, vue-i18n). English is read by default; pass `--locale de` for another.
+- **Controls come from your code too:** buttons, tabs, menu items and links in each page and in the components it imports, found by test id, `aria-label` or visible text. Links with a static path (`<Link to="/settings">`, `navigate('/settings')`) become navigation edges. Dialog and menu triggers are marked as revealing more UI. Components most pages import (sidebar, header) go into one shared `app_shell` surface instead of repeating on every page. Labels written as `t('billing.changePlan')` are looked up in your translation files (i18next, next-intl, react-intl, vue-i18n). English is read by default; pass `--locale de` for another.
 - **Pages for one record work too.** A route like `/projects/:projectId/settings` is offered when the user is already on that project, e.g. on `/projects/42`. "Settings for this project" then goes to `/projects/42/settings`.
-- **A small model does the judgment calls.** It reads each page and writes a description in the words users type. It hides routes nobody asks for (paywalls, loading screens, test pages), and it generates page actions ("change plan", "invite teammate") tied to the controls it found. It uses your own LLM key: `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, from your shell or a `.env` file up to the repo root. If there is none, `analyze` asks for one, works out the provider from it, and offers to save it to `.env.local` (and adds that file to `.gitignore` if it isn't already ignored). That's one small request per page.
+- **A small model does the judgment calls.** It reads each page and writes a description in the words users type. It hides routes nobody asks for (paywalls, loading screens, test pages), and it describes the key controls on each page ("Upgrade or downgrade the subscription plan"). It uses your own LLM key: `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, from your shell or a `.env` file up to the repo root. If there is none, `analyze` asks for one, works out the provider from it, and offers to save it to `.env.local` (and adds that file to `.gitignore` if it isn't already ignored). That's one small request per page.
 - **Without a key** (`--no-llm`, or no terminal to ask in), you still get every route and control, and API, resource and catch-all routes are hidden by rule. Descriptions are placeholders until you add a key and re-run. In CI, `analyze` fails with a one-line error if it finds no key, unless you pass `--no-llm`.
 - **Re-run it whenever routes change.** Anything you edited is kept, and placeholders get replaced.
 
@@ -75,7 +78,7 @@ Spotter dev proxy
   Model     gpt-4o-mini via OPENAI_API_KEY in .env
 ```
 
-Open `http://localhost:4400`. It's your app, hot reload included, with **✦ Ask Spotter** in the corner. Ask for a page or an action. Each question is logged in the terminal, and edits to `spotter.config.json` apply to the next question. Nothing in your code changes. Under each question the terminal also lists the prompt, the LLM request and the raw response (never the API key). Press `1`, `2` or `3` to open or close one. Add `--log spotter-events.ndjson` to keep the questions for [`eval` and `report`](#measure-accuracy).
+Open `http://localhost:4400`. It's your app, hot reload included, with **✦ Ask Spotter** in the corner. Ask for a page or an action. Each question is logged in the terminal with its outcome (`navigate /settings/billing · change_plan`, `run change_theme`, or `offer` with its choices), and edits to `spotter.config.json` apply to the next question. Nothing in your code changes. Under each question the terminal also lists the prompt, the LLM request and the raw response (never the API key). Press `1`, `2` or `3` to open or close one. Add `--log spotter-events.ndjson` to keep the questions for [`eval` and `report`](#measure-accuracy).
 
 `dev` looks for a dev server on ports 5173, 3000, 8080, 5174, 4200 and 8000. Pass `--target http://localhost:<port>` otherwise.
 
@@ -113,15 +116,15 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI
-from spotter_sdk import LLMConfig, create_spotter_proxy
+from spotter_sdk import LLMConfig, SpotterProxyOptions, create_spotter_proxy
 from spotter_sdk.fastapi_router import create_spotter_router
 
 app = FastAPI()
 
-handle = create_spotter_proxy(
+handle = create_spotter_proxy(SpotterProxyOptions(
     config=Path(__file__).parent / "spotter.config.json",
     llm=LLMConfig(api_key=os.environ["OPENAI_API_KEY"]),
-)
+))
 app.include_router(create_spotter_router(handle))
 ```
 
@@ -144,9 +147,59 @@ Or with a script tag:
 <script>Spotter.init({ proxyUrl: '/api/spotter' })</script>
 ```
 
-Open your app, click **✦ Ask Spotter**, and ask for a page. Spotter highlights each step; click it to move on.
+Open your app, click **✦ Ask Spotter**, and ask for a page. Spotter clicks through the steps for you and points at the goal. Pass `mode: 'guided'` to highlight each step and wait for the user's click instead.
 
 Install `spotter-sdk` as a regular dependency (not `-D`) once the widget and endpoint import it.
+
+## The chat
+
+Each message gets one model call, given your graph and the last 6 turns. The agent answers in one of these ways:
+
+- **Go:** "Taking you to Settings → Billing." It navigates, opens the tab, menu or dialog that holds the goal, and highlights the control. Links, tabs and controls that open menus or dialogs are clicked. Anything else, such as a "Delete" button, is only highlighted, never pressed.
+- **Do:** runs an action you registered with [`Spotter.action`](#let-it-act-spotteraction) and shows its result.
+- **Choose:** numbered choices when the question is ambiguous. The user clicks one, or types its number or label. "yes" picks the only choice, and "no" or "cancel" drops the offer. These replies are handled in the browser, without another model call.
+- **Say:** "This app doesn't have a dark mode setting." It names the closest thing it does have.
+- **Off topic:** questions that aren't about using your app go to `onUnhandled` if you set it.
+
+Good to know:
+
+- Controls are matched by their exact accessible name. A role selector `role=button[name="Change plan"]` never matches "Change plan and billing".
+- Hash-routed apps (`/#/settings`) work: the current page is read from the fragment, and direct navigation sets it.
+- The conversation lives in the page, so a full page load clears it. In auto mode a multi-step flow survives the load and finishes, but the chat starts fresh.
+- Errors reach the browser only as "Something went wrong. Please try again." The detail goes to your server log and the event log.
+
+## Let it act: `Spotter.action`
+
+Register what your frontend can do, and the agent can run it from any page:
+
+```ts
+import { Spotter } from 'spotter-sdk'
+
+Spotter.init({ proxyUrl: '/api/spotter' })
+
+Spotter.action({
+  name: 'change_theme',
+  description: 'Change the application theme',
+  params: { theme: { enum: ['light', 'dark'] } },
+  required: ['theme'],
+  execute: async ({ theme }) => {
+    setTheme(theme as 'light' | 'dark')
+    return `Switched to ${theme} mode.`
+  },
+})
+```
+
+"change to dark mode" now runs it.
+
+- **What the user sees.** If `execute` returns a non-blank string, that's the reply. Anything else replies "Done." If it throws, the reply is "That didn't work: <message>".
+- **Args are checked first.** Unknown names are dropped, enum values must match, and numbers and booleans are coerced from strings. A missing required arg makes the agent ask for it.
+- **`confirm: true`** makes the agent ask "Change the application theme?" with a Yes button before running. Picking it from a list of choices counts as the confirmation.
+- `name` and param names use letters, digits and `_`. Registering the same name again replaces the earlier one.
+- **What's sent.** With each message, the widget sends a manifest of its actions: `name`, `description`, `params`, `required`, `confirm`. Never `execute`.
+- **Tune wording without code.** An action with the same name in `spotter.config.json`'s `actions` overrides `description`, `keywords`, and where it's done in the UI (`page`, `element`). If either side sets `confirm`, it asks first.
+- **Trust.** The manifest only affects that user's own session. Actions run in the browser as the user, like a click would. Keep enforcing permissions on your server.
+
+A file action with no registered implementation is never run. If it names a `page` and `element`, the agent takes the user there instead.
 
 ## Measure accuracy
 
@@ -174,7 +227,7 @@ Misses (11):
 | Column | Meaning |
 |---|---|
 | `expect` | The page it should go to: `/settings/billing`, `/projects/42/settings` or `/projects/:projectId/settings`. `none` when Spotter should say it can't help |
-| `action` | The page action it should pick, e.g. `change_plan` |
+| `action` | The action it should run or the control it should point at, e.g. `change_plan` |
 | `url` | The page the user was on, which matters for routes with ids |
 
 You don't have to label from scratch. Questions without `expect` get Spotter's answer filled in, in `questions.review.csv`, marked `prefilled`. Check each row, fix the wrong ones, clear the `review` column, and run `eval` on that file. Prefilled rows are never scored, so the number reflects only answers a person checked. An event log (`.ndjson`) works as input too.
@@ -183,24 +236,24 @@ Misses usually mean a description doesn't use the words users type. Fix the desc
 
 ## Show each user only their pages
 
-Pass `routeFilter` to decide, per request, which routes Spotter may offer. It gets each route as written in the config and the incoming request, so it can read what your auth middleware set:
+Pass `routeFilter(page, req)` to decide, per request, which pages Spotter may offer. It gets each page as written in the config (`page.path` is `/projects/:projectId`) and the incoming request, so it can read what your auth middleware set. Only a result of exactly `true` keeps a page:
 
 ```ts
-const spotter = createSpotterProxy<express.Request>({
+const spotter = createSpotterProxy<express.Request & { user?: { isAdmin: boolean } }>({
   config: './spotter.config.json',
   llm: { apiKey: process.env.OPENAI_API_KEY! },
-  routeFilter: (route, req) => !route.path.startsWith('/admin') || req.user?.isAdmin === true,
+  routeFilter: (page, req) => !page.path.startsWith('/admin') || req.user?.isAdmin === true,
 })
 ```
 
 ```python
-handle = create_spotter_proxy(
+handle = create_spotter_proxy(SpotterProxyOptions(
     config=..., llm=...,
-    route_filter=lambda route, request: not route.path.startswith("/admin") or request.state.user.is_admin,
-)
+    route_filter=lambda page, request: not page.path.startswith("/admin") or request.state.user.is_admin,
+))
 ```
 
-Filtered routes never reach the model, and steps never pass through them. If the filter throws, the request returns an error rather than a full map. The filter isn't a security boundary: your app still guards its pages. It keeps Spotter from offering pages a user can't open. The FastAPI router passes the `Request`. If you call `handle(query, request)` yourself, pass whatever your filter needs.
+Filtered pages never reach the model, and steps never pass through them. If the filter throws, the request returns an error rather than a full map. The filter isn't a security boundary: your app still guards its pages. It keeps Spotter from offering pages a user can't open. The FastAPI router passes the `Request`. If you call `handle(query, request)` yourself, pass whatever your filter needs.
 
 ## Using other LLMs
 
@@ -218,25 +271,32 @@ llm: { apiKey: 'ollama', baseURL: 'http://localhost:11434/v1', model: 'llama3' }
 
 Python: `LLMConfig(api_key=..., base_url=..., model=...)`. For the CLI, set `SPOTTER_LLM_API_KEY`, `SPOTTER_LLM_BASE_URL` and `SPOTTER_LLM_MODEL`, in your shell or `.env`; or paste the key when asked. Keys starting `sk-ant-` (Anthropic) and `sk-or-` (OpenRouter) get their base URL and a small default model automatically. `--model` overrides the model for one run.
 
-## Page actions
+## The graph
 
-`analyze` generates page actions when a key is set. Each one is tied to a control it found in your code, so the model can't invent a button that doesn't exist:
+`spotter.config.json` is plain JSON you can read and edit. A page with its controls:
 
 ```json
 {
   "path": "/settings/billing",
   "title": "Billing",
-  "description": "Change your plan, update your card and download past invoices.",
-  "reachableFrom": ["/settings"],
-  "actions": [
-    { "name": "change_plan", "description": "Upgrade or downgrade your plan", "selector": "role=button[name=\"Change plan\"]" }
+  "description": "Change your plan, update your card and download past invoices",
+  "keywords": ["pay", "upgrade", "subscription"],
+  "parent": "/settings",
+  "elements": [
+    { "id": "change_plan", "label": "Change plan", "role": "button", "description": "Upgrade or downgrade the subscription plan" },
+    { "id": "invoices_tab", "label": "Invoices", "role": "tab" }
   ]
 }
 ```
 
-"Change my plan" now goes Settings → Billing and highlights the button. A selector is CSS (`[data-testid="change-plan"]`) or `role=<role>[name="<visible text>"]`, which the widget matches by accessible role and name. Every control found on a page is listed under its `selectors`, so you can add or fix actions by hand. Re-runs keep your actions. Delete a route's `actions` to regenerate them.
+"Change my plan" goes Settings → Billing and highlights the button. Every element comes from a control `analyze` found in your code, so the model can't invent one. An element's `selector` is CSS (`[data-testid="change-plan"]`) or `role=<role>[name="<label>"]`; with no selector, the widget finds it by `role` and `label`.
 
-To hide a route, set `"navigable": false`. To show one that `analyze` hid, set `"navigable": true`. Full format: [docs/graph-format.md](docs/graph-format.md).
+- To hide a page, set `"hidden": true`. To show one that `analyze` hid, set `"hidden": false`.
+- `description` and `keywords` are what the model matches against. Write them in your users' words.
+- Shared UI (sidebar, user menu) lives under `surfaces`. The analyzer writes the `app_shell` surface; add menus and drawers with `opens`.
+- Re-runs keep reviewed descriptions, titles, `hidden` and element descriptions, and rebuild elements from the scan. Elements the scan no longer finds are kept and listed so you can delete them.
+
+Full format: [docs/graph-format.md](docs/graph-format.md).
 
 ## See what users ask
 
@@ -249,9 +309,9 @@ createSpotterProxy({ config: ..., llm: ..., onAnalytics: createNdjsonLogger('log
 ```
 
 ```python
-from spotter_sdk import create_spotter_proxy, ndjson_logger
+from spotter_sdk import SpotterProxyOptions, create_spotter_proxy, ndjson_logger
 
-handle = create_spotter_proxy(config=..., llm=..., on_analytics=ndjson_logger("logs/spotter-events.ndjson"))
+handle = create_spotter_proxy(SpotterProxyOptions(config=..., llm=..., on_analytics=ndjson_logger("logs/spotter-events.ndjson")))
 ```
 
 ```bash
@@ -268,7 +328,7 @@ The report is one static HTML file. It shows:
 
 The unanswered questions are what to add to your eval file. `spotter-sdk eval logs/spotter-events.ndjson` turns them into a review file.
 
-Each line is `{ type: 'query', query, responseType: 'navigate' | 'answer' | 'unhandled' | 'error', url, role?, ts, latencyMs, routePath?, actionName?, error? }`. `routePath` is the route as written in the config. Fields are only ever added. Any `onAnalytics` function works too. Handlers can be async, and one that throws never breaks the response. Questions are what users typed, so treat the log like any log that may hold personal data. The widget's `onFlowEvent` reports whether each navigation completed, failed or was abandoned.
+Each line is `{ type: 'query', query, responseType: 'navigate' | 'run' | 'offer' | 'answer' | 'unhandled' | 'error', url, role?, ts, latencyMs, routePath?, actionName?, element?, offered?, error? }`. `routePath` is the page as written in the config, `element` the control a navigate reveals, and `offered` the choices of an offer. Fields are only ever added. Any `onAnalytics` function works too. Handlers can be async, and one that throws never breaks the response. Questions are what users typed, so treat the log like any log that may hold personal data. The widget's `onFlowEvent` reports whether each navigation completed, failed or was abandoned.
 
 ## Troubleshooting
 
@@ -276,24 +336,25 @@ Each line is `{ type: 'query', query, responseType: 'navigate' | 'answer' | 'unh
 |---|---|
 | `No supported framework detected` | Run `analyze` from your frontend repo root, or pass `--root ./path`. If your routes are plain route arrays or `<Route>` trees, point at them with `--routes <file>`; otherwise write a small `spotter.config.json` by hand ([format](docs/graph-format.md)). |
 | `Found 0 routes` or routes missing | Check with `analyze --dry-run`, then name the route files: `--routes src/router.tsx --routes src/admin/routes.tsx@/admin`. |
-| A page is hidden that shouldn't be (or the reverse) | Set `"navigable": true` (or `false`) on it in `spotter.config.json`. Re-runs keep it. |
+| A page is hidden that shouldn't be (or the reverse) | Set `"hidden": false` (or `true`) on it in `spotter.config.json`. Re-runs keep it. |
 | Descriptions say "Billing page" | No LLM key was found. Set `OPENAI_API_KEY` or `SPOTTER_LLM_API_KEY` and re-run `analyze`. |
-| A button has no selector | Its text is computed (`{label}`, `{isNew ? 'Create' : 'Save'}`), or its translation key wasn't found in your locale files (`analyze` prints which ones it read). Add a `data-testid` or `aria-label`. |
+| A control is missing from `elements` | Its text is computed (`{label}`, `{isNew ? 'Create' : 'Save'}`), or its translation key wasn't found in your locale files (`analyze` prints which ones it read). Add a `data-testid` or `aria-label`. |
 | A page for one record (`/projects/:id`) is never offered | It's only offered when the current page says which record, e.g. from `/projects/42`. `eval` rows need a `url` for these. |
 | `dev`: no dev server found | Start your app first, or pass `--target http://localhost:<port>`. |
-| Every query is `unhandled` | Usually a bad LLM key, wrong `baseURL`/`model`, or no routes in the config. `spotter-sdk dev` prints the LLM error next to each question. Python logs the cause under the `spotter_sdk` logger; in Node, the analytics event carries `error`. |
+| Every reply is "Something went wrong" | Usually a bad LLM key, wrong `baseURL`/`model`, or an invalid config. `spotter-sdk dev` prints the LLM error next to each question. Python logs the cause under the `spotter_sdk` logger; in Node, the analytics event carries `error`. |
 | Config not found | The path resolves from the server's working directory. Use an absolute path, or `Path(__file__).parent / ...` in Python. |
-| Wrong page chosen | Edit that route's `description` in `spotter.config.json`. It's what the LLM matches against. Then re-run `eval` to check that nothing else broke. |
+| Wrong page chosen | Edit that page's `description` or `keywords` in `spotter.config.json`. It's what the LLM matches against. Then re-run `eval` to check that nothing else broke. |
+| A control is found but not the right one | Matching is by exact accessible name. Set the element's `label` to the exact visible text, or give it a `data-testid` selector. |
 | Widget can't reach the endpoint | Check `proxyUrl`, that JSON body parsing is on (`express.json()`), and CORS if the widget is on another origin. |
 
 ## Known limitations
 
-- Steps click links by `href`. If the link isn't on the page, the widget navigates directly.
+- If a step's link or control isn't on the page, the widget changes the URL directly.
 - Routes with ids, such as `/invoices/:id`, are offered only when the current page says which record. Spotter doesn't search for records ("open invoice 1042") yet.
 - Controls are found from your source code, so buttons whose text is computed at runtime need a `data-testid` or `aria-label`.
 - Selectors built from translated text match only when the page is shown in the locale `analyze` read. For multilingual users, prefer a `data-testid`.
 - `eval` checks the page and action Spotter picks, not that the selector is found in a real browser.
-- Top-level `actions` (API calls) are matched but not executed yet.
+- Actions run only in the browser, through `Spotter.action`. Running HTTP requests and server actions from the endpoint is next.
 - `role` is only a hint to the LLM and analytics. Use `routeFilter` to limit what a user is offered, and keep enforcing permissions in your app.
 - Routes created dynamically at runtime aren't found by `analyze`.
 
@@ -302,15 +363,22 @@ Each line is `{ type: 'query', query, responseType: 'navigate' | 'answer' | 'unh
 ```ts
 type SpotterInitOptions = {
   proxyUrl: string                         // your endpoint
-  mode?: 'guided' | 'auto'                 // 'guided' (default): the user clicks each step. 'auto': Spotter clicks for them
+  mode?: 'auto' | 'guided'                 // 'auto' (default): Spotter clicks the steps. 'guided': the user clicks each highlighted step
   onUnhandled?: (query: string) => void    // e.g. hand off to your existing chatbot
   onFlowEvent?: (event: FlowEvent) => void // flow_started | flow_completed | flow_step_failed | flow_abandoned
   sessionToken?: () => string | undefined  // sent to your endpoint with each query, for your own checks
   role?: string                            // optional hint sent with each query
 }
-```
 
-`auto` mode clicks for the user, so use it only where every step is safe to run unprompted.
+Spotter.action(action: {
+  name: string
+  description: string
+  params?: Record<string, { type?: 'string' | 'number' | 'boolean'; enum?: (string | number)[]; description?: string }>
+  required?: string[]
+  confirm?: boolean
+  execute: (args: Record<string, unknown>) => unknown   // a returned string is the reply
+}): void
+```
 
 ```
 spotter-sdk analyze [options]
@@ -321,7 +389,7 @@ spotter-sdk analyze [options]
   --exclude <prefix>        leave out routes under a path, e.g. /api; repeatable
   --dry-run                 print what was found, write nothing (--json for machine output)
   --no-llm                  don't call an LLM, even if a key is set
-  --model <name>            model for descriptions and actions (default: gpt-4o-mini)
+  --model <name>            model for descriptions (default: gpt-4o-mini)
   --locale <code>           translation files to read labels from (default: en; "none" to skip)
 
 spotter-sdk dev [options]
@@ -357,7 +425,7 @@ The config format is documented in [docs/graph-format.md](docs/graph-format.md).
 ## Security
 
 - The LLM key stays on your server. The widget only talks to your endpoint.
-- At runtime, the LLM sees your route summary and the user's question, nothing else from your app. `analyze` sends each page's source code to the model you configure, once, when you run it. Use `--no-llm` or the coding-agent plugin if your code can't leave your machine.
+- At runtime, the LLM sees a summary of the pages this user can reach, the recent conversation, and the names and descriptions of registered actions, nothing else from your app. `analyze` sends each page's source code to the model you configure, once, when you run it. Use `--no-llm` or the coding-agent plugin if your code can't leave your machine.
 - Spotter doesn't replace your permission checks, and your endpoint calls an LLM per request, so put it behind your normal auth and rate limiting.
 - The widget builds DOM nodes directly (no `innerHTML`).
 
