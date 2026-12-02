@@ -1,5 +1,7 @@
 App: Acme. Invoicing for small agencies
 
+User is on: /settings "Settings"
+
 Pages:
   - /settings: "Settings" Account settings hub
       controls: billing_tab "Billing" (tab → /settings/billing)
@@ -9,6 +11,10 @@ Pages:
       controls: theme_toggle "Dark mode" (switch)
   - /projects: "Projects" All your projects
   - /projects/new: "New project" Create a project [in: /projects]
+  - /reports: "Reports" Usage reports
+      controls: add_rule_button "Add rule" (button)
+  - /alerts: "Alerts" Alert rules
+      controls: add_rule_button "Add rule" (button)
 
 Shared controls:
   app_shell (every page): Sidebar

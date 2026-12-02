@@ -72,6 +72,10 @@ export function findElement(context: PageContext, id: string): Located | null {
   return locate(context, e => e.id === id && selectorOf(e) !== undefined)
 }
 
+export function findBySelector(context: PageContext, selector: string): Located | null {
+  return locate(context, e => selectorOf(e) === selector)
+}
+
 export function findControlTo(context: PageContext, path: string): Located | null {
   return locate(context, e => e.to === path && selectorOf(e) !== undefined)
 }

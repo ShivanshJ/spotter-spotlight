@@ -7,7 +7,9 @@
       "/settings/billing",
       "/settings/appearance",
       "/projects",
-      "/projects/new"
+      "/projects/new",
+      "/reports",
+      "/alerts"
     ]
   },
   {
@@ -20,7 +22,9 @@
       "/projects",
       "/projects/new",
       "/projects/42",
-      "/projects/42/settings"
+      "/projects/42/settings",
+      "/reports",
+      "/alerts"
     ],
     "expectedPatterns": {
       "/projects/42/settings": "/projects/:projectId/settings"
@@ -39,7 +43,9 @@
       "/projects",
       "/projects/new",
       "/projects/42",
-      "/projects/42/settings"
+      "/projects/42/settings",
+      "/reports",
+      "/alerts"
     ]
   },
   {
@@ -50,7 +56,9 @@
       "/settings/billing",
       "/settings/appearance",
       "/projects",
-      "/projects/new"
+      "/projects/new",
+      "/reports",
+      "/alerts"
     ]
   },
   {
@@ -63,7 +71,9 @@
       "/settings",
       "/settings/appearance",
       "/projects",
-      "/projects/new"
+      "/projects/new",
+      "/reports",
+      "/alerts"
     ]
   },
   {
@@ -74,7 +84,9 @@
       "/settings/billing",
       "/settings/appearance",
       "/projects",
-      "/projects/new"
+      "/projects/new",
+      "/reports",
+      "/alerts"
     ],
     "expectedCurrent": {
       "path": "/paywall",
@@ -91,7 +103,9 @@
       "/projects",
       "/projects/new",
       "/projects/42",
-      "/projects/42/settings"
+      "/projects/42/settings",
+      "/reports",
+      "/alerts"
     ],
     "expectedCurrent": {
       "path": "/projects/42/settings",
@@ -106,7 +120,9 @@
       "/settings/billing",
       "/settings/appearance",
       "/projects",
-      "/projects/new"
+      "/projects/new",
+      "/reports",
+      "/alerts"
     ],
     "expectedCurrent": {
       "path": "/nowhere",
@@ -123,7 +139,9 @@
       "/settings",
       "/settings/billing",
       "/settings/appearance",
-      "/projects/new"
+      "/projects/new",
+      "/reports",
+      "/alerts"
     ],
     "expectedParents": {
       "/projects/new": null,
@@ -185,7 +203,9 @@
       "/settings/billing",
       "/settings/appearance",
       "/projects",
-      "/projects/new"
+      "/projects/new",
+      "/reports",
+      "/alerts"
     ],
     "expectedCurrent": {
       "path": "",

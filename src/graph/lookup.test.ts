@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findControlTo, findElement, isClickable, openedSurfaces, openerLocated, selectorOf, surfacesOn, titleOf } from './lookup'
+import { findBySelector, findControlTo, findElement, isClickable, openedSurfaces, openerLocated, selectorOf, surfacesOn, titleOf } from './lookup'
 import { parseGraph } from './load'
 import { readConformanceJson } from '../test-helpers/conformance'
 
@@ -47,6 +47,11 @@ describe('surfaces', () => {
     expect(item.element.id).toBe('billing_item')
     expect(item.surface!.id).toBe('account_menu')
     expect(openerLocated({ graph, page: page('/projects') }, 'account_menu')!.element.id).toBe('account')
+  })
+  it('finds a control by its selector, on the page or in a present surface', () => {
+    expect(findBySelector({ graph, page: page('/alerts') }, 'role=button[name="Add rule"]')!.element.id).toBe('add_rule_button')
+    expect(findBySelector({ graph, page: page('/alerts') }, 'role=button[name="Account"]')!.surface!.id).toBe('app_shell')
+    expect(findBySelector({ graph, page: page('/projects') }, 'role=button[name="Add rule"]')).toBeNull()
   })
   it('does not match a param entry against a sibling page', () => {
     const scoped = { ...graph, surfaces: [{ id: 's', on: ['/projects/:projectId'], elements: [] }] }

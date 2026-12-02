@@ -110,6 +110,10 @@ def find_element(context: PageContext, element_id: str) -> Located | None:
     return _locate(context, lambda e: e.id == element_id and selector_of(e) is not None)
 
 
+def find_by_selector(context: PageContext, selector: str) -> Located | None:
+    return _locate(context, lambda e: selector_of(e) == selector)
+
+
 def find_control_to(context: PageContext, path: str) -> Located | None:
     return _locate(context, lambda e: e.to == path and selector_of(e) is not None)
 

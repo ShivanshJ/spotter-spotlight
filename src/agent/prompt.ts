@@ -16,6 +16,7 @@ Rules:
 - When the app has no match but has something close, use choose with that one choice and a message saying what is missing.
 - Take args from the user's words. For a param with listed options, use one of them.
 - Match on page titles, descriptions, keywords and control labels.
+- When the control the user wants is on the page they are on (its own controls or shared controls present there), use go with that page.
 
 App map:
 `

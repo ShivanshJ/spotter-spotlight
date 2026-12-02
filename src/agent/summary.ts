@@ -82,11 +82,18 @@ function appLine(view: View): string {
   return `App: ${name}${description ? `. ${description}` : ''}\n\n`
 }
 
+function userLine(view: View): string {
+  const path = view.current.page.path
+  if (!path) return ''
+  const page = view.graph.pages.find(p => p.path === path)
+  return `User is on: ${path}${page ? ` ${quoted(titleOf(page))}` : ''}\n\n`
+}
+
 export function summarizeView(view: View, actions: GraphAction[]): string {
   const pagePaths = new Set(view.graph.pages.map(p => p.path))
   const pageText = view.graph.pages.flatMap(p => pageLines(p, pagePaths)).join('\n') || '  (none)'
   const surfaceText = sharedLines(view, pagePaths)
   const shared = surfaceText.length ? `Shared controls:\n${surfaceText.join('\n')}\n\n` : ''
   const actionText = actions.map(a => actionLine(a, view)).join('\n') || '  (none)'
-  return `${appLine(view)}Pages:\n${pageText}\n\n${shared}Actions:\n${actionText}`
+  return `${appLine(view)}${userLine(view)}Pages:\n${pageText}\n\n${shared}Actions:\n${actionText}`
 }

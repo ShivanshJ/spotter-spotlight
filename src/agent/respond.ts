@@ -1,11 +1,11 @@
 // From decision to response. Spec: "Responses" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
-import { findElement, titleOf } from '../graph/lookup'
+import { findBySelector, findElement, selectorOf, titleOf, type Located } from '../graph/lookup'
 import type { GraphAction, Page, Param } from '../graph/schema'
 import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
 import type { ModelFailure } from './model'
 import { navigateReply } from './steps'
 import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
-import { pageContext, pathOfPattern, type View } from './view'
+import { currentContext, pageContext, pathOfPattern, type View } from './view'
 
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
 export const MODEL_FAILED = "I can't answer right now. Please try again in a moment."
@@ -17,6 +17,7 @@ export type Responded = { response: AgentResponse; routePath?: string; actionNam
 
 type Resolved = { reply: NavigateReply | RunReply; label: string; routePath?: string; action?: GraphAction; element?: string }
 type Outcome = Resolved | { message: string } | null
+type Target = { page: Page; element?: string }
 
 const NUMBER_TEXT = /^-?\d+(\.\d+)?$/
 
@@ -52,12 +53,26 @@ function answer(message: string): Responded {
   return { response: { type: 'answer', message } }
 }
 
+// The same control (by selector) on the user's own page is shown there instead of on another copy.
+function inPlace(view: View, located: Located): Target | null {
+  const current = view.graph.pages.find(p => p.path === view.current.page.path)
+  if (!current) return null
+  const here = findBySelector(currentContext(view), selectorOf(located.element)!)
+  return here ? { page: current, element: here.element.id } : null
+}
+
+function targetOf(view: View, page: Page, elementId?: string): Target {
+  const located = elementId ? findElement(pageContext(view, page), elementId) : null
+  if (!located) return { page }
+  return inPlace(view, located) ?? { page, element: elementId }
+}
+
 function goTo(context: RespondContext, page: Page, elementId?: string): Resolved {
-  const element = elementId && findElement(pageContext(context.view, page), elementId) ? elementId : undefined
+  const { page: target, element } = targetOf(context.view, page, elementId)
   return {
-    reply: navigateReply(context.view, { page, elementId: element }),
-    label: `Open ${titleOf(page)}`,
-    routePath: context.view.patternOf.get(page.path) ?? page.path,
+    reply: navigateReply(context.view, { page: target, elementId: element }),
+    label: `Open ${titleOf(target)}`,
+    routePath: context.view.patternOf.get(target.path) ?? target.path,
     ...(element ? { element } : {}),
   }
 }

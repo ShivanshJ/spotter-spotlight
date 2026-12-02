@@ -1,6 +1,7 @@
 from spotter_sdk.graph import Graph, GraphElement, Page, Surface, parse_graph
 from spotter_sdk.lookup import (
     PageContext,
+    find_by_selector,
     find_control_to,
     find_element,
     is_clickable,
@@ -116,6 +117,14 @@ def test_prefers_the_page_element_when_ids_collide():
     g = with_surfaces([{"id": "s", "elements": [{"id": "dup", "label": "Surface", "role": "button"}]}])
     p = Page.model_validate({"path": "/x", "elements": [{"id": "dup", "label": "Page", "role": "button"}]})
     assert find_element(PageContext(g, p), "dup").element.label == "Page"
+
+
+def test_finds_a_control_by_its_selector_on_the_page_or_in_a_present_surface():
+    add_rule = 'role=button[name="Add rule"]'
+    alerts = PageContext(GRAPH, page("/alerts"))
+    assert find_by_selector(alerts, add_rule).element.id == "add_rule_button"
+    assert find_by_selector(alerts, 'role=button[name="Account"]').surface.id == "app_shell"
+    assert find_by_selector(PageContext(GRAPH, page("/projects")), add_rule) is None
 
 
 def test_finds_an_opener_with_the_surface_it_sits_in():

@@ -1733,5 +1733,123 @@
         }
       ]
     }
+  },
+  {
+    "name": "go to a control that is also on the user's page reveals it in place",
+    "url": "https://app.com/alerts",
+    "query": "add rule",
+    "decision": {
+      "type": "go",
+      "page": "/reports",
+      "element": "add_rule_button"
+    },
+    "expected": {
+      "routePath": "/alerts",
+      "element": "add_rule_button",
+      "response": {
+        "type": "navigate",
+        "message": "Here it is: Add rule.",
+        "steps": [
+          {
+            "selector": "role=button[name=\"Add rule\"]",
+            "description": "Add rule",
+            "interactionType": "click"
+          }
+        ],
+        "path": "/alerts",
+        "breadcrumb": [
+          "Alerts"
+        ]
+      }
+    }
+  },
+  {
+    "name": "go to a control that is not on the user's page navigates",
+    "url": "https://app.com/projects",
+    "query": "add rule",
+    "decision": {
+      "type": "go",
+      "page": "/reports",
+      "element": "add_rule_button"
+    },
+    "expected": {
+      "routePath": "/reports",
+      "element": "add_rule_button",
+      "response": {
+        "type": "navigate",
+        "message": "Taking you to Reports.",
+        "steps": [
+          {
+            "selector": "a[href=\"/reports\"]",
+            "description": "Go to Reports",
+            "interactionType": "click",
+            "path": "/reports"
+          },
+          {
+            "selector": "role=button[name=\"Add rule\"]",
+            "description": "Add rule",
+            "interactionType": "click"
+          }
+        ],
+        "path": "/reports",
+        "breadcrumb": [
+          "Reports"
+        ]
+      }
+    }
+  },
+  {
+    "name": "choose collapses copies of a control that is on the user's page",
+    "url": "https://app.com/alerts",
+    "query": "add rule",
+    "decision": {
+      "type": "choose",
+      "message": "Which one?",
+      "choices": [
+        {
+          "type": "go",
+          "page": "/reports",
+          "element": "add_rule_button",
+          "label": "Add a report rule"
+        },
+        {
+          "type": "go",
+          "page": "/alerts",
+          "element": "add_rule_button",
+          "label": "Add an alert rule"
+        }
+      ]
+    },
+    "expected": {
+      "response": {
+        "type": "offer",
+        "message": "Which one?",
+        "choices": [
+          {
+            "label": "Add a report rule",
+            "reply": {
+              "type": "navigate",
+              "message": "Here it is: Add rule.",
+              "steps": [
+                {
+                  "selector": "role=button[name=\"Add rule\"]",
+                  "description": "Add rule",
+                  "interactionType": "click"
+                }
+              ],
+              "path": "/alerts",
+              "breadcrumb": [
+                "Alerts"
+              ]
+            }
+          }
+        ]
+      },
+      "offered": [
+        {
+          "routePath": "/alerts"
+        }
+      ]
+    }
   }
 ]

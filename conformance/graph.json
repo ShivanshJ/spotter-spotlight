@@ -26,7 +26,15 @@
       "elements": [{ "id": "rename", "label": "Rename", "role": "button", "description": "Rename this project" }]
     },
     { "path": "/docs/*", "description": "Help articles" },
-    { "path": "/paywall", "hidden": true, "hiddenReason": "Interstitial" }
+    { "path": "/paywall", "hidden": true, "hiddenReason": "Interstitial" },
+    {
+      "path": "/reports", "title": "Reports", "description": "Usage reports",
+      "elements": [{ "id": "add_rule_button", "label": "Add rule", "role": "button", "reveals": true }]
+    },
+    {
+      "path": "/alerts", "title": "Alerts", "description": "Alert rules",
+      "elements": [{ "id": "add_rule_button", "label": "Add rule", "role": "button", "reveals": true }]
+    }
   ],
   "surfaces": [
     {

@@ -176,6 +176,8 @@ Spotter.action({
 The system message is the routing prompt plus the summary of the per-request view. The last turns of the conversation follow as user and assistant messages (at most 6), then the new message.
 
 ```
+User is on: /settings "Settings"
+
 Pages:
   - /settings: "Settings" Account settings hub
   - /settings/billing: "Billing" Change your plan, update your card and download past invoices (also: pay, upgrade, subscription) [in: /settings]
@@ -196,6 +198,7 @@ Actions:
   - `[in: <parent>]` appears only when the parent is in the view, and `→ <path>` only when the target is.
   - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. A surface with no `on` that some element opens has no header note: it is shown where its opener is.
   - `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.
+- `User is on:` opens the map (after the `App:` line, when there is one) with the current page's concrete path and, when that page is in the view, its title. A hidden, filtered or unknown page shows the path only. With no URL, the line is left out.
 - **Free text is made safe.** Titles, labels, descriptions, keywords and messages have runs of spaces, tabs and newlines collapsed to one space. Titles and labels are written as JSON strings (`"Say \"hi\""`).
 - `Actions:` lists only runnable actions (registered in the browser). With none, it reads `Actions:\n  (none)`.
 - A param that isn't required is written `name?`.
@@ -226,6 +229,7 @@ The endpoint validates every output against the view: unknown pages, controls an
 
 - A `do` on an action with `confirm` becomes an `offer` with one choice, labeled "Yes", and the message "<description>?".
 - A `do` on a non-runnable action becomes a `navigate` to its `page` and `element` when those are set. Otherwise it is "I couldn't find that in this app."
+- A `go` with an `element` is shown in place when the same control is on the user's page: if a control with the same selector is found on the current page (its own elements, then the surfaces present on it), and that page is in the view, the `go` targets the current page and reveals that control there. The message is "Here it is: <label>.", the steps only reveal the control, and `routePath` and `element` name the current page and its control. So a control copied onto several pages never sends the user away from the copy on screen.
 - Args are checked against `params`: unknown names are dropped, enum values must match, numbers and booleans are coerced from strings. A missing required arg becomes `answer`: "What <param> should I use?"
 
 ## Navigation steps
@@ -238,7 +242,7 @@ To reach page P from the current page C, optionally revealing element E:
 4. A link step is `a[href="<path>"]`. Steps that lead to a page carry that page's `path`: link steps, controls with `to`, and the openers in front of such a control. If a step's element isn't on the page, the widget changes the URL to `path` directly, but only when `path` passes the path rule. A step whose `path` is the current page is skipped.
 5. **Reveal E.** If E is in a surface, click its opener chain first, outermost first, as in step 2. E itself is clicked when it is clickable (see [Element](#element)), otherwise highlighted. Reveal steps carry no `path`, even when E has `to`. An element with no selector and no role can't be located, so it is treated as unknown.
 
-The message is "Taking you to <breadcrumb>." The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
+The message is "Taking you to <breadcrumb>.", or on C itself "Here it is: <label>." (or "You're already on <title>." with no E). The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
 
 **Widget modes.** The default mode becomes `auto`: Spotter clicks the steps for the user. `guided` highlights each step and waits for the user's click. In both modes, a highlight-only goal ends the flow with the highlight showing.
 

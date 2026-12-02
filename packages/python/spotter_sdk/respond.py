@@ -10,9 +10,9 @@ from typing import Any
 from .decide import NOT_FOUND, Decision
 from .graph import GraphAction, Page, Param
 from .js_json import js_number, js_stringify
-from .lookup import find_element, title_of
+from .lookup import Located, find_by_selector, find_element, selector_of, title_of
 from .steps import navigate_reply
-from .view import GraphView, page_context, path_of_pattern
+from .view import GraphView, current_context, page_context, path_of_pattern
 
 OFF_TOPIC = "I can help you find your way around this app and get things done in it."
 MODEL_FAILED = "I can't answer right now. Please try again in a moment."
@@ -50,6 +50,12 @@ class _Ask:
 
 
 _Outcome = _Resolved | _Ask | None
+
+
+@dataclass
+class _Target:
+    page: Page
+    element: str | None = None
 
 
 @dataclass
@@ -140,14 +146,30 @@ def _find_page(context: RespondContext, path: str) -> Page | None:
     return next((p for p in context.view.graph.pages if p.path == path), None)
 
 
+def _in_place(view: GraphView, located: Located) -> _Target | None:
+    """The same control (by selector) on the user's own page is shown there instead of on another copy."""
+    current = next((p for p in view.graph.pages if p.path == view.current.page.path), None)
+    selector = selector_of(located.element)
+    if current is None or selector is None:
+        return None
+    here = find_by_selector(current_context(view), selector)
+    return _Target(current, here.element.id) if here else None
+
+
+def _target_of(view: GraphView, page: Page, element_id: str | None) -> _Target:
+    located = find_element(page_context(view, page), element_id) if element_id else None
+    if located is None:
+        return _Target(page)
+    return _in_place(view, located) or _Target(page, element_id)
+
+
 def _go_to(context: RespondContext, page: Page, element_id: str | None) -> _Resolved:
-    found = element_id and find_element(page_context(context.view, page), element_id)
-    element = element_id if found else None
+    target = _target_of(context.view, page, element_id)
     return _Resolved(
-        reply=navigate_reply(context.view, page, element),
-        label=f"Open {title_of(page)}",
-        route_path=context.view.pattern_of.get(page.path, page.path),
-        element=element,
+        reply=navigate_reply(context.view, target.page, target.element),
+        label=f"Open {title_of(target.page)}",
+        route_path=context.view.pattern_of.get(target.page.path, target.page.path),
+        element=target.element,
     )
 
 

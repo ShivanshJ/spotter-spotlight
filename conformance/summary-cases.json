@@ -383,7 +383,7 @@
       ]
     },
     "url": "https://app.com/projects/new/tasks/5",
-    "expected": "Pages:\n  - /projects/new: \"New project\"\n  - /projects/new/tasks/5: \"Task\"\n\nActions:\n  (none)"
+    "expected": "User is on: /projects/new/tasks/5 \"Task\"\n\nPages:\n  - /projects/new: \"New project\"\n  - /projects/new/tasks/5: \"Task\"\n\nActions:\n  (none)"
   },
   {
     "name": "a surface with on is present only there, even when an element opens it",
@@ -554,5 +554,112 @@
       }
     ],
     "expected": "Pages:\n  (none)\n\nActions:\n  - pick(n?: 1e+21 | 1e-7 | 12345678901234567000 | 1.5e+300 | 0.000001 | 123456789012345680000 | -2.5): Pick a number"
+  },
+  {
+    "name": "the user's page follows the app line, with its title",
+    "graph": {
+      "version": "1",
+      "app": {
+        "name": "Acme"
+      },
+      "pages": [
+        {
+          "path": "/a",
+          "title": "Alpha"
+        },
+        {
+          "path": "/b",
+          "hidden": true
+        }
+      ]
+    },
+    "url": "https://app.com/a",
+    "expected": "App: Acme\n\nUser is on: /a \"Alpha\"\n\nPages:\n  - /a: \"Alpha\"\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a hidden user page is named by its path only",
+    "graph": {
+      "version": "1",
+      "app": {
+        "name": "Acme"
+      },
+      "pages": [
+        {
+          "path": "/a",
+          "title": "Alpha"
+        },
+        {
+          "path": "/b",
+          "hidden": true
+        }
+      ]
+    },
+    "url": "https://app.com/b",
+    "expected": "App: Acme\n\nUser is on: /b\n\nPages:\n  - /a: \"Alpha\"\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a filtered user page is named by its path only",
+    "graph": {
+      "version": "1",
+      "app": {
+        "name": "Acme"
+      },
+      "pages": [
+        {
+          "path": "/a",
+          "title": "Alpha"
+        },
+        {
+          "path": "/b",
+          "hidden": true
+        }
+      ]
+    },
+    "url": "https://app.com/a",
+    "deny": [
+      "/a"
+    ],
+    "expected": "App: Acme\n\nUser is on: /a\n\nPages:\n  (none)\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a user path that matches no page is named by its path only",
+    "graph": {
+      "version": "1",
+      "app": {
+        "name": "Acme"
+      },
+      "pages": [
+        {
+          "path": "/a",
+          "title": "Alpha"
+        },
+        {
+          "path": "/b",
+          "hidden": true
+        }
+      ]
+    },
+    "url": "https://app.com/nowhere",
+    "expected": "App: Acme\n\nUser is on: /nowhere\n\nPages:\n  - /a: \"Alpha\"\n\nActions:\n  (none)"
+  },
+  {
+    "name": "with no URL the map does not say where the user is",
+    "graph": {
+      "version": "1",
+      "app": {
+        "name": "Acme"
+      },
+      "pages": [
+        {
+          "path": "/a",
+          "title": "Alpha"
+        },
+        {
+          "path": "/b",
+          "hidden": true
+        }
+      ]
+    },
+    "expected": "App: Acme\n\nPages:\n  - /a: \"Alpha\"\n\nActions:\n  (none)"
   }
 ]

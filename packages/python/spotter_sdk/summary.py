@@ -110,10 +110,19 @@ def _app_line(view: GraphView) -> str:
     return f"App: {name}{f'. {description}' if description else ''}\n\n"
 
 
+def _user_line(view: GraphView) -> str:
+    path = view.current.page.path
+    if not path:
+        return ""
+    page = next((p for p in view.graph.pages if p.path == path), None)
+    title = f" {_quoted(title_of(page))}" if page else ""
+    return f"User is on: {path}{title}\n\n"
+
+
 def summarize_view(view: GraphView, actions: list[GraphAction]) -> str:
     page_paths = {p.path for p in view.graph.pages}
     page_text = "\n".join(line for p in view.graph.pages for line in _page_lines(p, page_paths)) or "  (none)"
     surface_text = _shared_lines(view, page_paths)
     shared = f"Shared controls:\n{chr(10).join(surface_text)}\n\n" if surface_text else ""
     action_text = "\n".join(_action_line(a, view) for a in actions) or "  (none)"
-    return f"{_app_line(view)}Pages:\n{page_text}\n\n{shared}Actions:\n{action_text}"
+    return f"{_app_line(view)}{_user_line(view)}Pages:\n{page_text}\n\n{shared}Actions:\n{action_text}"
