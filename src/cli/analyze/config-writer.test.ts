@@ -125,6 +125,23 @@ describe('writeGraph', () => {
     expect(ids[2]).toEqual(handAdded)
   })
 
+  it('keeps and reports an element whose control was deleted from the code', async () => {
+    await write([draft('/billing', { controls: [pay, menu] })])
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await write([draft('/billing', { controls: [pay] })])
+    const ids = ((await readFile()).pages[0].elements as Record<string, unknown>[]).map(e => e.id)
+    expect(ids).toEqual(['pay_button', 'open_menu'])
+    expect(log).toHaveBeenCalledWith('! Kept 1 element not found in the code: /billing open_menu')
+  })
+
+  it('lists at most 10 kept elements', async () => {
+    const controls = Array.from({ length: 12 }, (_, n) => ({ key: `c${n}`, selector: `#c${n}`, label: `C${n}` }))
+    await write([draft('/billing', { controls })])
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await write([draft('/billing')])
+    expect(log.mock.calls[0][0]).toMatch(/^! Kept 12 elements not found in the code: \/billing c0, .*\/billing c9 \+2 more$/)
+  })
+
   it('keeps hidden: false set by the developer', async () => {
     await write([draft('/paywall', { hidden: true, hiddenReason: 'Interstitial' })])
     await editFile(raw => {

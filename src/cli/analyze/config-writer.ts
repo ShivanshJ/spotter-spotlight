@@ -6,7 +6,7 @@ import { errorMessage } from '../../errors'
 import { deriveReachableFrom } from './reachability'
 import { isGenerated, toElements } from './elements'
 import { displayPath } from '../command'
-import { relativeTo } from '../util'
+import { plural, relativeTo } from '../util'
 import type { PageInsight } from './enrich'
 import type { InspectedRoute, ShellScan } from './page-inspect'
 
@@ -50,6 +50,26 @@ function describedById(elements: GraphElement[] | undefined): Record<string, str
 
 // Scanned elements keep the unknown fields of the prior element with the same id. Prior elements the
 // scan didn't find were added by hand, so they are kept as written, after the scanned ones.
+const MAX_LISTED = 10
+
+function unscannedIds(controls: ShellScan['controls'], prior: GraphElement[] | undefined): string[] {
+  const scannedIds = new Set(toElements(controls).map(e => e.id))
+  return (prior ?? []).map(e => e.id).filter(id => !scannedIds.has(id))
+}
+
+// Without a base file, an element the scan no longer finds may be a hand edit or a removed control, so it is kept and reported.
+function reportUnscanned(drafts: PageDraft[], prior: Graph | null, shell: ShellScan | null | undefined): void {
+  const priorByPath = new Map(prior?.pages.map(p => [p.path, p]) ?? [])
+  const priorShell = prior?.surfaces.find(s => s.id === SHELL_ID)
+  const kept = [
+    ...drafts.flatMap(d => unscannedIds(d.controls, priorByPath.get(d.path)?.elements).map(id => `${d.path} ${id}`)),
+    ...(shell ? unscannedIds(shell.controls, priorShell?.elements).map(id => `${SHELL_ID} ${id}`) : []),
+  ]
+  if (kept.length === 0) return
+  const more = kept.length > MAX_LISTED ? ` +${kept.length - MAX_LISTED} more` : ''
+  console.log(`! Kept ${plural(kept.length, 'element')} not found in the code: ${kept.slice(0, MAX_LISTED).join(', ')}${more}`)
+}
+
 function mergeElements(scanned: GraphElement[], prior: GraphElement[] | undefined): GraphElement[] {
   const priorById = new Map((prior ?? []).map(e => [e.id, e]))
   const scannedIds = new Set(scanned.map(e => e.id))
@@ -126,6 +146,7 @@ export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Pr
     surfaces: mergeSurfaces(prior, options.shell, paths),
     actions: prior?.actions ?? [],
   })
+  reportUnscanned(drafts, prior, options.shell)
   await fsp.mkdir(path.dirname(options.outputPath), { recursive: true })
   await fsp.writeFile(options.outputPath, JSON.stringify(graph, null, 2) + '\n', 'utf-8')
   return graph
