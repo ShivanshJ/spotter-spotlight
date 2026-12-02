@@ -58,10 +58,10 @@ export function surfacesOn(context: PageContext): Surface[] {
   return present
 }
 
-function locate(context: PageContext, match: (element: GraphElement) => boolean): Located | null {
+function locate(context: PageContext, match: (element: GraphElement) => boolean, except?: string): Located | null {
   const own = (context.page.elements ?? []).find(match)
   if (own) return { element: own }
-  for (const surface of surfacesOn(context)) {
+  for (const surface of surfacesOn(context).filter(s => s.id !== except)) {
     const element = surface.elements.find(match)
     if (element) return { element, surface }
   }
@@ -69,17 +69,14 @@ function locate(context: PageContext, match: (element: GraphElement) => boolean)
 }
 
 export function findElement(context: PageContext, id: string): Located | null {
-  return locate(context, e => e.id === id)
+  return locate(context, e => e.id === id && selectorOf(e) !== undefined)
 }
 
 export function findControlTo(context: PageContext, path: string): Located | null {
   return locate(context, e => e.to === path && selectorOf(e) !== undefined)
 }
 
-export function openerOf(context: PageContext, surfaceId: string): GraphElement | null {
-  const candidates = [
-    ...(context.page.elements ?? []),
-    ...surfacesOn(context).filter(s => s.id !== surfaceId).flatMap(s => s.elements),
-  ]
-  return candidates.find(e => e.opens === surfaceId && selectorOf(e) !== undefined) ?? null
+// The element that opens the surface, with the surface it sits in (none when it is on the page).
+export function openerLocated(context: PageContext, surfaceId: string): Located | null {
+  return locate(context, e => e.opens === surfaceId && selectorOf(e) !== undefined, surfaceId)
 }

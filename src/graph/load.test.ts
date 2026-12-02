@@ -26,6 +26,17 @@ describe('parseGraph', () => {
     expect(() => parseGraph(null)).toThrow()
   })
 
+  it('rejects a parent cycle, naming its paths in walk order from the first page on it', () => {
+    const pages = (...list: [string, string?][]) => ({ version: '1', pages: list.map(([path, parent]) => ({ path, ...(parent ? { parent } : {}) })) })
+    expect(() => parseGraph(pages(['/a', '/b'], ['/b', '/a']))).toThrow('Parent cycle: /a → /b → /a')
+    expect(() => parseGraph(pages(['/c', '/c']))).toThrow('Parent cycle: /c → /c')
+    expect(() => parseGraph(pages(['/x', '/a'], ['/b', '/a'], ['/a', '/b']))).toThrow('Parent cycle: /b → /a → /b')
+  })
+
+  it('allows a parent that names no page and a chain that ends', () => {
+    expect(() => parseGraph({ version: '1', pages: [{ path: '/a', parent: '/gone' }, { path: '/b', parent: '/a' }] })).not.toThrow()
+  })
+
   it('rejects an empty enum', () => {
     const graph = { version: '1', pages: [], actions: [{ name: 'a', description: 'A', params: { p: { enum: [] } } }] }
     expect(() => parseGraph(graph)).toThrow()
@@ -38,6 +49,8 @@ describe('parseGraph', () => {
     expect(() => parseGraph(page({ parent: '/a b' }))).toThrow()
     expect(() => parseGraph({ version: '1', pages: [{ path: 'a' }] })).toThrow()
     expect(() => parseGraph({ version: '1', pages: [{ path: '//evil.com' }] })).toThrow()
+    expect(() => parseGraph({ version: '1', pages: [{ path: '/\\evil.com' }] })).toThrow()
+    expect(() => parseGraph({ version: '1', pages: [{ path: '/a\u007f' }] })).toThrow()
     expect(() => parseGraph({ version: '1', pages: [{ path: '/a"b' }] })).toThrow()
     expect(() => parseGraph(page({ elements: [{ id: 'a', label: 'A', to: 'javascript:alert(1)' }] }))).toThrow()
     expect(() => parseGraph(page({ elements: [{ id: 'a', label: 'A', to: '/b\nc' }] }))).toThrow()

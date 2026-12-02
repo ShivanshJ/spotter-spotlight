@@ -145,6 +145,19 @@ describe('skipping and fallback', () => {
     expect(clicks).not.toHaveBeenCalled()
   })
 
+  it('prefers the step path over the one in its selector', async () => {
+    const h = build()
+    await begin(h, [{ selector: 'a[href="/other"]', description: 'x', interactionType: 'click', path: '/b' }])
+    expect(h.location.assign).toHaveBeenCalledWith('/b')
+  })
+
+  it.each(['/\\evil.com', '//evil.com'])('never assigns %s, and fails the flow instead', async (path) => {
+    const h = build()
+    await begin(h, [{ selector: '#gone', description: 'x', interactionType: 'click', path }])
+    expect(h.location.assign).not.toHaveBeenCalled()
+    expect(h.events.at(-1)).toEqual({ type: 'flow_step_failed', stepIndex: 0, totalSteps: 1, selector: '#gone' })
+  })
+
   it('emits flow_step_failed and clears the store when a non-link target is missing', async () => {
     const h = build()
     await begin(h, [button('missing'), button('b')])
@@ -154,7 +167,26 @@ describe('skipping and fallback', () => {
   })
 })
 
+describe('starting', () => {
+  it('clears a highlight left by the previous flow', async () => {
+    const h = build()
+    await begin(h, [button('b')])
+    expect(h.highlighter.clear).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('auto mode', () => {
+  it('highlights a none step and never clicks it', async () => {
+    const h = build({ mode: 'auto' })
+    const clicks = vi.fn()
+    document.querySelector('#b')!.addEventListener('click', clicks)
+    const none: NavigateStep = { selector: '#b', description: 'B', interactionType: 'none' }
+    await begin(h, [none])
+    expect(h.highlighter.highlightStep).toHaveBeenCalledWith(none)
+    expect(clicks).not.toHaveBeenCalled()
+    expect(h.events.at(-1)).toEqual({ type: 'flow_completed', stepIndex: 1, totalSteps: 1 })
+  })
+
   it('persists the next index, clicks for the user and completes', async () => {
     const clicked: string[] = []
     document.querySelector('#b')!.addEventListener('click', () => clicked.push('b'))

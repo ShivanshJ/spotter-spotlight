@@ -1,7 +1,9 @@
 // What an id, an action name or a param name may be made of, and what a role may be. Printed fields can't hold whitespace or quotes.
 export const IDENTIFIER = /^[A-Za-z0-9_]+$/
-// `/`, or `/` and a first character that isn't a slash, so `//host` is rejected. No whitespace or quotes (a path ends up inside `a[href="..."]`).
-export const PATH = /^\/([^/ \t\r\n"][^ \t\r\n"]*)?$/
+// `/`, or `/` and a first character that isn't a slash, so `//host` is rejected. No backslash (browsers read `/\host` as `//host`),
+// no control characters, space, DEL or quotes (a path ends up inside `a[href="..."]`). Non-ASCII is allowed.
+// eslint-disable-next-line no-control-regex -- the control characters are the point
+export const PATH = /^\/([^/\\\x00-\x20"\x7f][^\\\x00-\x20"\x7f]*)?$/
 export const ROLE_PATTERN = '[a-z]+'
 export const ROLE = new RegExp(`^${ROLE_PATTERN}$`)
 

@@ -1,7 +1,27 @@
 import fs from 'fs/promises'
-import { GraphSchema, type Graph } from './schema'
+import { GraphSchema, type Graph, type Page } from './schema'
 
 const OUTDATED = 'This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it.'
+
+// Parents name pages by pattern path. A parent that names no page ends the chain.
+function cycleFrom(start: string, parentOf: Map<string, string>): string[] | null {
+  const walk = [start]
+  let next = parentOf.get(start)
+  while (next !== undefined && next !== start && !walk.includes(next)) {
+    walk.push(next)
+    next = parentOf.get(next)
+  }
+  return next === start ? [...walk, start] : null
+}
+
+function rejectParentCycle(pages: Page[]): void {
+  const parentOf = new Map<string, string>()
+  for (const page of pages) if (page.parent && !parentOf.has(page.path)) parentOf.set(page.path, page.parent)
+  for (const page of pages) {
+    const cycle = cycleFrom(page.path, parentOf)
+    if (cycle) throw new Error(`Parent cycle: ${cycle.join(' → ')}`)
+  }
+}
 
 export function parseGraph(raw: unknown): Graph {
   if (raw && typeof raw === 'object' && 'routes' in raw) throw new Error(OUTDATED)
@@ -9,7 +29,9 @@ export function parseGraph(raw: unknown): Graph {
     const version = (raw as { version?: unknown }).version
     throw new Error(`Unsupported graph version ${version === undefined ? '(none)' : JSON.stringify(version)}`)
   }
-  return GraphSchema.parse(raw)
+  const graph = GraphSchema.parse(raw)
+  rejectParentCycle(graph.pages)
+  return graph
 }
 
 export async function loadGraph(file: string): Promise<Graph> {

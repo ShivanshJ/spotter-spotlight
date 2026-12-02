@@ -5,7 +5,7 @@ export const MAX_TURNS = 6
 export type NavigateStep = {
   selector: string
   description: string
-  interactionType: 'click' | 'expand' | 'none'
+  interactionType: 'click' | 'none'
   path?: string
 }
 

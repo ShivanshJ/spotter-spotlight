@@ -19,7 +19,7 @@ type ViewCase = {
   expectedParents?: Record<string, string | null>
   expectedCurrent?: { path: string; pattern: string }
 }
-type StepsCase = { name: string; url: string; page: string; element?: string; expected: Record<string, unknown> }
+type StepsCase = { name: string; graph?: unknown; url?: string; page: string; element?: string; expected: Record<string, unknown> }
 type SummaryCase = { name: string; graph: unknown; url?: string; deny?: string[]; manifest?: ActionManifest[]; expected: string }
 
 const denying = (deny: string[] | undefined) => (deny ? (p: { path: string }) => !deny.includes(p.path) : undefined)
@@ -69,11 +69,11 @@ describe('decision conformance', () => {
 })
 
 describe('steps conformance', () => {
-  const graph = loadConformanceGraph()
   for (const c of readConformanceJson<StepsCase[]>('steps-cases.json')) {
     it(c.name, () => {
-      const view = buildView(graph, { url: c.url })
-      const page = view.graph.pages.find(p => p.path === c.page)!
+      const view = buildView(c.graph ? parseGraph(c.graph) : loadConformanceGraph(), { url: c.url })
+      const page = view.graph.pages.find(p => p.path === c.page)
+      if (!page) throw new Error(`fixture page ${c.page} is not in the view`)
       expect(navigateReply(view, { page, elementId: c.element })).toEqual({ type: 'navigate', ...c.expected })
     })
   }

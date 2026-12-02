@@ -1,5 +1,6 @@
 // The per-request view: pages the host's filter allows, with params filled from the current page.
 // Pages it can't fill are left out. Spec: "The per-request view" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
+import { PATH } from '../graph/ids'
 import { bestMatch, currentPathname, fillPattern, isDynamic, paramsFromPath } from '../graph/paths'
 import { openedSurfaces, type PageContext } from '../graph/lookup'
 import type { Graph, GraphElement, Page } from '../graph/schema'
@@ -17,7 +18,11 @@ type Concrete = (path: string) => string | null
 function concreteFor(graph: Graph, pathname: string, staticPaths: Set<string>): Concrete {
   const paths = graph.pages.map(p => p.path)
   const known = pathname ? paramsFromPath(paths, pathname) : {}
-  return path => (isDynamic(path) ? (pathname ? fillPattern(path, pathname, { known, staticPaths }) : null) : path)
+  return path => {
+    if (!isDynamic(path)) return path
+    const filled = pathname ? fillPattern(path, pathname, { known, staticPaths }) : null
+    return filled !== null && PATH.test(filled) ? filled : null
+  }
 }
 
 function fillTo(element: GraphElement, concrete: Concrete): GraphElement {

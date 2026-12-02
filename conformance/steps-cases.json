@@ -8,7 +8,7 @@
       "breadcrumb": ["Settings", "Billing"],
       "path": "/settings/billing",
       "steps": [
-        { "selector": "role=button[name=\"Account\"]", "description": "Account", "interactionType": "click" },
+        { "selector": "role=button[name=\"Account\"]", "description": "Account", "interactionType": "click", "path": "/settings/billing" },
         { "selector": "role=menuitem[name=\"Billing\"]", "description": "Billing", "interactionType": "click", "path": "/settings/billing" }
       ]
     }
@@ -23,7 +23,7 @@
       "breadcrumb": ["Settings", "Billing"],
       "path": "/settings/billing",
       "steps": [
-        { "selector": "role=button[name=\"Account\"]", "description": "Account", "interactionType": "click" },
+        { "selector": "role=button[name=\"Account\"]", "description": "Account", "interactionType": "click", "path": "/settings/billing" },
         { "selector": "role=menuitem[name=\"Billing\"]", "description": "Billing", "interactionType": "click", "path": "/settings/billing" },
         { "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade the subscription plan", "interactionType": "click" }
       ]
@@ -104,6 +104,526 @@
         { "selector": "a[href=\"/projects/42\"]", "description": "Go to Project", "interactionType": "click", "path": "/projects/42" },
         { "selector": "a[href=\"/projects/42/settings\"]", "description": "Go to Project settings", "interactionType": "click", "path": "/projects/42/settings" },
         { "selector": "role=button[name=\"Rename\"]", "description": "Rename this project", "interactionType": "none" }
+      ]
+    }
+  },
+  {
+    "name": "opens the menu that holds a goal on the page",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/p",
+          "title": "P",
+          "elements": [
+            {
+              "id": "more",
+              "label": "More",
+              "role": "button",
+              "opens": "tools"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "tools",
+          "elements": [
+            {
+              "id": "export",
+              "label": "Export",
+              "role": "menuitem",
+              "description": "Export data"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://a.com/p",
+    "page": "/p",
+    "element": "export",
+    "expected": {
+      "message": "Here it is: Export.",
+      "breadcrumb": [
+        "P"
+      ],
+      "path": "/p",
+      "steps": [
+        {
+          "selector": "role=button[name=\"More\"]",
+          "description": "More",
+          "interactionType": "click"
+        },
+        {
+          "selector": "role=menuitem[name=\"Export\"]",
+          "description": "Export data",
+          "interactionType": "none"
+        }
+      ]
+    }
+  },
+  {
+    "name": "a goal whose to is the current page is still revealed, without a path",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "self",
+              "label": "Self",
+              "role": "link",
+              "to": "/a"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://a.com/a",
+    "page": "/a",
+    "element": "self",
+    "expected": {
+      "message": "Here it is: Self.",
+      "breadcrumb": [
+        "A"
+      ],
+      "path": "/a",
+      "steps": [
+        {
+          "selector": "role=link[name=\"Self\"]",
+          "description": "Self",
+          "interactionType": "click"
+        }
+      ]
+    }
+  },
+  {
+    "name": "starts from a hidden current page",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/paywall",
+          "hidden": true,
+          "elements": [
+            {
+              "id": "skip",
+              "label": "Skip",
+              "role": "link",
+              "to": "/home"
+            }
+          ]
+        },
+        {
+          "path": "/home",
+          "title": "Home"
+        }
+      ]
+    },
+    "url": "https://a.com/paywall",
+    "page": "/home",
+    "expected": {
+      "message": "Taking you to Home.",
+      "breadcrumb": [
+        "Home"
+      ],
+      "path": "/home",
+      "steps": [
+        {
+          "selector": "role=link[name=\"Skip\"]",
+          "description": "Skip",
+          "interactionType": "click",
+          "path": "/home"
+        }
+      ]
+    }
+  },
+  {
+    "name": "starts from nowhere when there is no URL",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a"
+        },
+        {
+          "path": "/b",
+          "parent": "/a"
+        }
+      ]
+    },
+    "page": "/b",
+    "expected": {
+      "message": "Taking you to A → B.",
+      "breadcrumb": [
+        "A",
+        "B"
+      ],
+      "path": "/b",
+      "steps": [
+        {
+          "selector": "a[href=\"/a\"]",
+          "description": "Go to A",
+          "interactionType": "click",
+          "path": "/a"
+        },
+        {
+          "selector": "a[href=\"/b\"]",
+          "description": "Go to B",
+          "interactionType": "click",
+          "path": "/b"
+        }
+      ]
+    }
+  },
+  {
+    "name": "stops the parent chain after 3 parents",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a"
+        },
+        {
+          "path": "/a/b",
+          "parent": "/a"
+        },
+        {
+          "path": "/a/b/c",
+          "parent": "/a/b"
+        },
+        {
+          "path": "/a/b/c/d",
+          "parent": "/a/b/c"
+        },
+        {
+          "path": "/a/b/c/d/e",
+          "parent": "/a/b/c/d"
+        }
+      ]
+    },
+    "url": "https://a.com/x",
+    "page": "/a/b/c/d/e",
+    "expected": {
+      "message": "Taking you to C → D → E.",
+      "breadcrumb": [
+        "C",
+        "D",
+        "E"
+      ],
+      "path": "/a/b/c/d/e",
+      "steps": [
+        {
+          "selector": "a[href=\"/a/b\"]",
+          "description": "Go to B",
+          "interactionType": "click",
+          "path": "/a/b"
+        },
+        {
+          "selector": "a[href=\"/a/b/c\"]",
+          "description": "Go to C",
+          "interactionType": "click",
+          "path": "/a/b/c"
+        },
+        {
+          "selector": "a[href=\"/a/b/c/d\"]",
+          "description": "Go to D",
+          "interactionType": "click",
+          "path": "/a/b/c/d"
+        },
+        {
+          "selector": "a[href=\"/a/b/c/d/e\"]",
+          "description": "Go to E",
+          "interactionType": "click",
+          "path": "/a/b/c/d/e"
+        }
+      ]
+    }
+  },
+  {
+    "name": "stops the breadcrumb after 2 parents",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a"
+        },
+        {
+          "path": "/a/b",
+          "parent": "/a"
+        },
+        {
+          "path": "/a/b/c",
+          "parent": "/a/b"
+        },
+        {
+          "path": "/a/b/c/d",
+          "parent": "/a/b/c"
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "nav",
+          "elements": [
+            {
+              "id": "deep",
+              "label": "Deep",
+              "role": "link",
+              "to": "/a/b/c/d"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://a.com/x",
+    "page": "/a/b/c/d",
+    "expected": {
+      "message": "Taking you to B → C → D.",
+      "breadcrumb": [
+        "B",
+        "C",
+        "D"
+      ],
+      "path": "/a/b/c/d",
+      "steps": [
+        {
+          "selector": "role=link[name=\"Deep\"]",
+          "description": "Deep",
+          "interactionType": "click",
+          "path": "/a/b/c/d"
+        }
+      ]
+    }
+  },
+  {
+    "name": "the first control in lookup order wins: the page before surfaces, then file order",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/x",
+          "elements": [
+            {
+              "id": "first",
+              "label": "First",
+              "role": "link",
+              "to": "/t"
+            },
+            {
+              "id": "second",
+              "label": "Second",
+              "role": "link",
+              "to": "/t"
+            }
+          ]
+        },
+        {
+          "path": "/t"
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "nav",
+          "elements": [
+            {
+              "id": "third",
+              "label": "Third",
+              "role": "link",
+              "to": "/t"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://a.com/x",
+    "page": "/t",
+    "expected": {
+      "message": "Taking you to T.",
+      "breadcrumb": [
+        "T"
+      ],
+      "path": "/t",
+      "steps": [
+        {
+          "selector": "role=link[name=\"First\"]",
+          "description": "First",
+          "interactionType": "click",
+          "path": "/t"
+        }
+      ]
+    }
+  },
+  {
+    "name": "opens every menu around a control, outermost first",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/x"
+        },
+        {
+          "path": "/t"
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "shell",
+          "elements": [
+            {
+              "id": "menu_button",
+              "label": "Menu",
+              "role": "button",
+              "opens": "menu"
+            }
+          ]
+        },
+        {
+          "id": "menu",
+          "elements": [
+            {
+              "id": "more",
+              "label": "More",
+              "role": "menuitem",
+              "opens": "sub"
+            }
+          ]
+        },
+        {
+          "id": "sub",
+          "elements": [
+            {
+              "id": "target",
+              "label": "Target",
+              "role": "menuitem",
+              "to": "/t"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://a.com/x",
+    "page": "/t",
+    "expected": {
+      "message": "Taking you to T.",
+      "breadcrumb": [
+        "T"
+      ],
+      "path": "/t",
+      "steps": [
+        {
+          "selector": "role=button[name=\"Menu\"]",
+          "description": "Menu",
+          "interactionType": "click",
+          "path": "/t"
+        },
+        {
+          "selector": "role=menuitem[name=\"More\"]",
+          "description": "More",
+          "interactionType": "click",
+          "path": "/t"
+        },
+        {
+          "selector": "role=menuitem[name=\"Target\"]",
+          "description": "Target",
+          "interactionType": "click",
+          "path": "/t"
+        }
+      ]
+    }
+  },
+  {
+    "name": "skips a control that has no selector and no role",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "x",
+              "label": "X",
+              "to": "/b"
+            }
+          ]
+        },
+        {
+          "path": "/b"
+        }
+      ]
+    },
+    "url": "https://a.com/a",
+    "page": "/b",
+    "expected": {
+      "message": "Taking you to B.",
+      "breadcrumb": [
+        "B"
+      ],
+      "path": "/b",
+      "steps": [
+        {
+          "selector": "a[href=\"/b\"]",
+          "description": "Go to B",
+          "interactionType": "click",
+          "path": "/b"
+        }
+      ]
+    }
+  },
+  {
+    "name": "treats a goal with no selector and no role as not found",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "bare",
+              "label": "Bare"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://a.com/a",
+    "page": "/a",
+    "element": "bare",
+    "expected": {
+      "message": "You're already on A.",
+      "breadcrumb": [
+        "A"
+      ],
+      "path": "/a",
+      "steps": []
+    }
+  },
+  {
+    "name": "ignores a goal that is not on the page",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a"
+        }
+      ]
+    },
+    "url": "https://a.com/x",
+    "page": "/a",
+    "element": "nope",
+    "expected": {
+      "message": "Taking you to A.",
+      "breadcrumb": [
+        "A"
+      ],
+      "path": "/a",
+      "steps": [
+        {
+          "selector": "a[href=\"/a\"]",
+          "description": "Go to A",
+          "interactionType": "click",
+          "path": "/a"
+        }
       ]
     }
   }

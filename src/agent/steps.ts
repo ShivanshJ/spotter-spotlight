@@ -1,5 +1,5 @@
 // Navigation steps. Spec: "Navigation steps" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
-import { findControlTo, findElement, isClickable, openerOf, selectorOf, titleOf, type Located, type PageContext } from '../graph/lookup'
+import { findControlTo, findElement, isClickable, openerLocated, selectorOf, titleOf, type Located, type PageContext } from '../graph/lookup'
 import type { GraphElement, Page } from '../graph/schema'
 import type { NavigateReply, NavigateStep } from './types'
 import { currentContext, pageContext, type View } from './view'
@@ -13,20 +13,35 @@ function linkStep(page: Page): NavigateStep {
   return { selector: `a[href="${page.path}"]`, description: `Go to ${titleOf(page)}`, interactionType: 'click', path: page.path }
 }
 
-function controlStep(element: GraphElement): NavigateStep[] {
-  const selector = selectorOf(element)
-  if (!selector) return []
-  return [{
-    selector,
+function stepFor(element: GraphElement, path: string | undefined): NavigateStep {
+  return {
+    selector: selectorOf(element)!,
     description: element.description ?? element.label,
     interactionType: isClickable(element) ? 'click' : 'none',
-    ...(element.to ? { path: element.to } : {}),
-  }]
+    ...(path ? { path } : {}),
+  }
 }
 
-function withOpener(context: PageContext, located: Located): NavigateStep[] {
-  const opener = located.surface ? openerOf(context, located.surface.id) : null
-  return [...(opener ? controlStep(opener) : []), ...controlStep(located.element)]
+// The controls to press to reach `located`, outermost opener first. A surface that is not found
+// opened, or is opened from itself, ends the chain.
+function controlsTo(context: PageContext, located: Located): GraphElement[] {
+  const chain = [located.element]
+  const seen = new Set<string>()
+  let surface = located.surface
+  while (surface && !seen.has(surface.id)) {
+    seen.add(surface.id)
+    const opener = openerLocated(context, surface.id)
+    if (!opener) break
+    chain.unshift(opener.element)
+    surface = opener.surface
+  }
+  return chain
+}
+
+// Every step that leads to a page carries that page's path, so the widget can jump there when a
+// control is missing. Steps that reveal a control carry none.
+function stepsThrough(context: PageContext, located: Located, path?: string): NavigateStep[] {
+  return controlsTo(context, located).map(element => stepFor(element, path))
 }
 
 function parentOf(view: View, page: Page): Page | undefined {
@@ -39,7 +54,7 @@ function stepsToPage(view: View, target: Page): NavigateStep[] {
   const walk = (page: Page, depth: number): NavigateStep[] => {
     if (page.path === context.page.path) return []
     const direct = findControlTo(context, page.path)
-    if (direct) return withOpener(context, direct)
+    if (direct) return stepsThrough(context, direct, page.path)
     const parent = depth < MAX_PARENTS ? parentOf(view, page) : undefined
     return [...(parent ? walk(parent, depth + 1) : []), linkStep(page)]
   }
@@ -68,7 +83,7 @@ export function navigateReply(view: View, target: StepTarget): NavigateReply {
   return {
     type: 'navigate',
     message: onPage ? messageOnPage(crumbs, located) : `Taking you to ${crumbs.join(' → ')}.`,
-    steps: [...stepsToPage(view, target.page), ...(located ? withOpener(context, located) : [])],
+    steps: [...stepsToPage(view, target.page), ...(located ? stepsThrough(context, located) : [])],
     path: target.page.path,
     breadcrumb: crumbs,
   }

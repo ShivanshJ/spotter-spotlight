@@ -1,3 +1,4 @@
+import { PATH } from '../graph/ids'
 import type { NavigateStep } from '../agent/types'
 import type { FlowStore } from './flow-store'
 import { linkPathOf } from './flow-steps'
@@ -113,7 +114,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
       await interact(run, step, element)
       return true
     }
-    if (path === null) {
+    if (path === null || !PATH.test(path)) {
       fail(run, step)
       return false
     }
@@ -146,6 +147,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
 
   return {
     start(steps) {
+      highlighter.clear()
       if (steps.length === 0) return Promise.resolve()
       if (current) abandon(current)
       const run = newRun(steps, 0, deps.now())

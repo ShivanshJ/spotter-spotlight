@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findControlTo, findElement, isClickable, openedSurfaces, openerOf, selectorOf, surfacesOn, titleOf } from './lookup'
+import { findControlTo, findElement, isClickable, openedSurfaces, openerLocated, selectorOf, surfacesOn, titleOf } from './lookup'
 import { parseGraph } from './load'
 import { readConformanceJson } from '../test-helpers/conformance'
 
@@ -46,7 +46,7 @@ describe('surfaces', () => {
     const item = findControlTo({ graph, page: page('/projects') }, '/settings/billing')!
     expect(item.element.id).toBe('billing_item')
     expect(item.surface!.id).toBe('account_menu')
-    expect(openerOf({ graph, page: page('/projects') }, 'account_menu')!.id).toBe('account')
+    expect(openerLocated({ graph, page: page('/projects') }, 'account_menu')!.element.id).toBe('account')
   })
   it('does not match a param entry against a sibling page', () => {
     const scoped = { ...graph, surfaces: [{ id: 's', on: ['/projects/:projectId'], elements: [] }] }
@@ -77,14 +77,29 @@ describe('surfaces', () => {
     expect(surfacesOn({ graph: g, page: { path: '/x' } }).map(s => s.id)).toEqual(['a', 'b', 'c'])
   })
   it('prefers the page element when ids collide', () => {
-    const g = { ...graph, surfaces: [{ id: 's', elements: [{ id: 'dup', label: 'Surface' }] }] }
-    const p = { path: '/x', elements: [{ id: 'dup', label: 'Page' }] }
+    const g = { ...graph, surfaces: [{ id: 's', elements: [{ id: 'dup', label: 'Surface', role: 'button' }] }] }
+    const p = { path: '/x', elements: [{ id: 'dup', label: 'Page', role: 'button' }] }
     expect(findElement({ graph: g, page: p }, 'dup')!.element.label).toBe('Page')
+  })
+  it('finds an opener together with the surface it sits in', () => {
+    const g = { ...graph, surfaces: [
+      { id: 'shell', elements: [{ id: 'menu_button', label: 'Menu', role: 'button', opens: 'menu' }] },
+      { id: 'menu', elements: [{ id: 'more', label: 'More', role: 'menuitem', opens: 'sub' }] },
+      { id: 'sub', elements: [] },
+    ] }
+    const context = { graph: g, page: { path: '/x' } }
+    expect(openerLocated(context, 'sub')!.surface!.id).toBe('menu')
+    expect(openerLocated(context, 'shell')).toBeNull()
+  })
+  it('does not find an element that has no selector and no role', () => {
+    const p = { path: '/x', elements: [{ id: 'bare', label: 'Bare' }, { id: 'ok', label: 'Ok', role: 'button' }] }
+    expect(findElement({ graph, page: p }, 'bare')).toBeNull()
+    expect(findElement({ graph, page: p }, 'ok')!.element.id).toBe('ok')
   })
   it('skips elements with no selector and no role', () => {
     const g = { ...graph, surfaces: [{ id: 's', elements: [{ id: 'bare', label: 'Bare', to: '/t', opens: 'm' }, { id: 'm', label: 'M', role: 'link', to: '/t' }] }, { id: 'm', elements: [] }] }
     const context = { graph: g, page: { path: '/x' } }
     expect(findControlTo(context, '/t')!.element.id).toBe('m')
-    expect(openerOf(context, 'm')).toBeNull()
+    expect(openerLocated(context, 'm')).toBeNull()
   })
 })

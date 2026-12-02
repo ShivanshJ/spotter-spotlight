@@ -56,6 +56,12 @@ describe('createFlowStore', () => {
     expect(createFlowStore(storage).load()).toBeNull()
   })
 
+  it.each(['/\\evil.com', '//evil.com'])('rejects a step path of %s', (path) => {
+    const storage = memoryStorage()
+    storage.data.set(FLOW_STORAGE_KEY, JSON.stringify({ ...flow, steps: [{ ...flow.steps[0], path }] }))
+    expect(createFlowStore(storage).load()).toBeNull()
+  })
+
   it('clear removes the flow', () => {
     const storage = memoryStorage()
     const store = createFlowStore(storage)

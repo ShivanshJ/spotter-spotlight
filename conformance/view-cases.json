@@ -191,5 +191,34 @@
       "path": "",
       "pattern": ""
     }
+  },
+  {
+    "name": "a filled path that could leave the site is not filled",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/:workspace/dashboard"
+        },
+        {
+          "path": "/:workspace/billing"
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "nav",
+          "elements": [
+            {
+              "id": "billing",
+              "label": "Billing",
+              "role": "link",
+              "to": "/:workspace/billing"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://app.com/acme/dashboard#/\\evil.com/dashboard",
+    "expectedPaths": []
   }
 ]

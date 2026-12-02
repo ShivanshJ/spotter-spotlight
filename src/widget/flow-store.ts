@@ -1,3 +1,4 @@
+import { PATH } from '../graph/ids'
 import type { NavigateStep } from '../agent/types'
 
 export const FLOW_STORAGE_KEY = 'spotter:flow'
@@ -12,7 +13,7 @@ export interface FlowStore {
 
 type FlowStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-const INTERACTION_TYPES = ['click', 'expand', 'none']
+const INTERACTION_TYPES = ['click', 'none']
 
 function isStep(value: unknown): value is NavigateStep {
   if (typeof value !== 'object' || value === null) return false
@@ -20,7 +21,7 @@ function isStep(value: unknown): value is NavigateStep {
   return (
     typeof step.selector === 'string' &&
     typeof step.description === 'string' &&
-    (step.path === undefined || typeof step.path === 'string') &&
+    (step.path === undefined || (typeof step.path === 'string' && PATH.test(step.path))) &&
     typeof step.interactionType === 'string' &&
     INTERACTION_TYPES.includes(step.interactionType)
   )
