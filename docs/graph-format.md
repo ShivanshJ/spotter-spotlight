@@ -227,7 +227,7 @@ The model returns a JSON object, one of:
 | `{"type":"say","message":"..."}` | Nothing matches, or one detail is missing. Names the closest thing the app has |
 | `{"type":"off_topic"}` | Not about using this app |
 
-The endpoint checks every output against the view. Unknown pages, controls and actions are dropped. A `choose` left with no valid choices becomes a `say`. An unknown `go` or `do` becomes "I couldn't find that in this app."
+The endpoint checks every output against the view. Unknown pages, controls and actions are dropped. A choice that repeats an earlier one (the same page and control, or the same action with the same args) is dropped, then the first 4 are kept. A `choose` left with no valid choices becomes a `say`. An unknown `go` or `do` becomes "I couldn't find that in this app."
 
 ## Responses
 

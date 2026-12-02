@@ -9,7 +9,7 @@ from typing import Any
 
 from .decide import NOT_FOUND, Decision
 from .graph import GraphAction, Page, Param
-from .js_json import js_number
+from .js_json import js_number, js_stringify
 from .lookup import find_element, title_of
 from .steps import navigate_reply
 from .view import GraphView, page_context, path_of_pattern
@@ -222,9 +222,28 @@ def _single(decision: Decision, context: RespondContext) -> Responded:
     return {"response": outcome.reply, **_meta_of(outcome)}
 
 
+def _reply_key(resolved: _Resolved) -> str:
+    """Two choices that do the same thing: the same page and control, or the same action with the same args."""
+    reply = resolved.reply
+    if reply["type"] == "navigate":
+        return js_stringify(["navigate", reply["path"], resolved.element])
+    return js_stringify(["run", reply["action"], reply["args"]])
+
+
+def _without_repeats(resolved: list[_Resolved]) -> list[_Resolved]:
+    seen: set[str] = set()
+    kept = []
+    for outcome in resolved:
+        key = _reply_key(outcome)
+        if key not in seen:
+            seen.add(key)
+            kept.append(outcome)
+    return kept
+
+
 def _choose(decision: Decision, context: RespondContext) -> Responded:
     outcomes = (_resolve(choice, context) for choice in decision["choices"])
-    resolved = [o for o in outcomes if isinstance(o, _Resolved)][:_MAX_CHOICES]
+    resolved = _without_repeats([o for o in outcomes if isinstance(o, _Resolved)])[:_MAX_CHOICES]
     if not resolved:
         return _answer(NOT_FOUND)
     choices = [{"label": r.label, "reply": r.reply} for r in resolved]

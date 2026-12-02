@@ -117,11 +117,29 @@ function single(decision: ChoiceDecision, context: RespondContext): Responded {
   return { response: outcome.reply, ...metaOf(outcome) }
 }
 
+// Two choices that do the same thing: the same page and control, or the same action with the same args.
+function replyKey(resolved: Resolved): string {
+  const { reply } = resolved
+  return reply.type === 'navigate'
+    ? JSON.stringify(['navigate', reply.path, resolved.element ?? null])
+    : JSON.stringify(['run', reply.action, reply.args])
+}
+
+function withoutRepeats(resolved: Resolved[]): Resolved[] {
+  const seen = new Set<string>()
+  return resolved.filter(r => {
+    const key = replyKey(r)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 function choose(decision: Extract<Decision, { type: 'choose' }>, context: RespondContext): Responded {
-  const resolved = decision.choices
+  const outcomes = decision.choices
     .map(choice => resolve(choice, context))
     .filter((outcome): outcome is Resolved => outcome !== null && 'reply' in outcome)
-    .slice(0, MAX_CHOICES)
+  const resolved = withoutRepeats(outcomes).slice(0, MAX_CHOICES)
   if (resolved.length === 0) return answer(NOT_FOUND)
   return {
     response: { type: 'offer', message: decision.message, choices: resolved.map(r => ({ label: r.label, reply: r.reply })) },
