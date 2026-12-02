@@ -345,10 +345,10 @@ spotter-sdk report <events.ndjson> [options]
 
 ```ts
 createSpotterProxy({
-  config: string | SpotterConfig,          // path (re-read on every request) or object
+  config: string | Graph | object,         // path (read once, retried after a failed read), parsed graph or raw object
   llm: { apiKey, baseURL?, model? },
   onAnalytics?: (event: SpotterEvent) => void | Promise<void>,
-  routeFilter?: (route: Route, req) => boolean | Promise<boolean>,
+  routeFilter?: (page: Page, req) => boolean | Promise<boolean>,  // only `true` allows a page
 })
 ```
 

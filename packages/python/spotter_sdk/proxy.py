@@ -5,6 +5,7 @@ import inspect
 import logging
 import os
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -37,7 +38,10 @@ class _GraphSource:
     async def get(self) -> Graph:
         if self._graph is None:
             source = self._source
-            self._graph = parse_graph(source) if isinstance(source, dict) else await asyncio.to_thread(load_graph, source)
+            if isinstance(source, dict):
+                self._graph = parse_graph(source)
+            else:
+                self._graph = await asyncio.to_thread(load_graph, source)
         return self._graph
 
 
@@ -73,7 +77,9 @@ def _finished(event: SpotterEvent, fields: dict[str, Any]) -> SpotterEvent:
     return {**event, "ts": _now(), **present}  # type: ignore[typeddict-item]
 
 
-async def _allowed_pages(graph: Graph, route_filter: RouteFilter | None, request: Any) -> Callable[[Page], bool] | None:
+async def _allowed_pages(
+    graph: Graph, route_filter: RouteFilter | None, request: Any
+) -> Callable[[Page], bool] | None:
     """Only a literal ``True`` allows a page. A filter that raises fails the request closed."""
     if route_filter is None:
         return None
@@ -87,16 +93,19 @@ async def _allowed_pages(graph: Graph, route_filter: RouteFilter | None, request
     return lambda page: page.path in allowed
 
 
-def create_spotter_proxy(
-    *,
-    config: ConfigSource,
-    llm: LLMConfig,
-    on_analytics: AnalyticsHandler | None = None,
-    route_filter: RouteFilter | None = None,
-) -> Handler:
+@dataclass(frozen=True)
+class SpotterProxyOptions:
+    config: ConfigSource
+    llm: LLMConfig
+    on_analytics: AnalyticsHandler | None = None
+    route_filter: RouteFilter | None = None
+
+
+def create_spotter_proxy(options: SpotterProxyOptions) -> Handler:
+    llm, route_filter = options.llm, options.route_filter
     client = create_llm_client(llm)
-    analytics = on_analytics or noop_analytics
-    graphs = _GraphSource(config)
+    analytics = options.on_analytics or noop_analytics
+    graphs = _GraphSource(options.config)
 
     async def handle(query: dict[str, Any] | AgentQuery, request: Any = None) -> dict[str, Any]:
         body = _body_of(query)

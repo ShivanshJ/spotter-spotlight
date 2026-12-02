@@ -215,5 +215,19 @@
   {"name": "a choice with a missing required arg is dropped", "url": "https://app.com/projects", "query": "theme", "manifest": [{"name": "change_theme", "description": "Switch theme", "params": {"theme": {"enum": ["light", "dark"]}}, "required": ["theme"]}], "decision": {"type": "choose", "message": "Which?", "choices": [{"type": "do", "action": "change_theme", "args": {}, "label": "Broken"}, {"type": "do", "action": "change_theme", "args": {"theme": "dark"}, "label": "Dark"}]}, "expected": {"offered": [{"actionName": "change_theme"}], "response": {"type": "offer", "message": "Which?", "choices": [{"label": "Dark", "reply": {"type": "run", "action": "change_theme", "args": {"theme": "dark"}}}]}}},
   {"name": "a do choice without a label uses the action description", "url": "https://app.com/projects", "query": "theme", "manifest": [{"name": "change_theme", "description": "Switch theme", "params": {"theme": {"enum": ["light", "dark"]}}, "required": ["theme"]}], "decision": {"type": "choose", "message": "Which?", "choices": [{"type": "do", "action": "change_theme", "args": {"theme": "dark"}}]}, "expected": {"offered": [{"actionName": "change_theme"}], "response": {"type": "offer", "message": "Which?", "choices": [{"label": "Change the application theme", "reply": {"type": "run", "action": "change_theme", "args": {"theme": "dark"}}}]}}},
   {"name": "go to a dynamic page reports its pattern", "url": "https://app.com/projects/42/files/9", "query": "project", "decision": {"type": "go", "page": "/projects/42"}, "expected": {"routePath": "/projects/:projectId", "response": {"type": "navigate", "message": "Taking you to Projects → Project.", "path": "/projects/42", "breadcrumb": ["Projects", "Project"], "steps": [{"selector": "role=link[name=\"Projects\"]", "description": "Projects", "interactionType": "click", "path": "/projects"}, {"selector": "a[href=\"/projects/42\"]", "description": "Go to Project", "interactionType": "click", "path": "/projects/42"}]}}},
-  {"name": "a file action with no page and no implementation is not found", "url": "https://app.com/projects", "query": "delete my account", "decision": {"type": "do", "action": "delete_account"}, "expected": {"response": {"type": "answer", "message": "I couldn't find that in this app."}}}
+  {"name": "a file action with no page and no implementation is not found", "url": "https://app.com/projects", "query": "delete my account", "decision": {"type": "do", "action": "delete_account"}, "expected": {"response": {"type": "answer", "message": "I couldn't find that in this app."}}},
+  {
+    "name": "args: a number enum option comes back as a JavaScript number",
+    "url": "https://app.com/projects", "query": "pick one",
+    "manifest": [{ "name": "pick_size", "description": "Pick a size", "params": { "e": { "enum": [1.0, 2.5] } }, "required": ["e"] }],
+    "decision": { "type": "do", "action": "pick_size", "args": { "e": "1" } },
+    "expected": { "actionName": "pick_size", "response": { "type": "run", "action": "pick_size", "args": { "e": 1 } } }
+  },
+  {
+    "name": "args: a whole float number arg comes back as a JavaScript number",
+    "url": "https://app.com/projects", "query": "set count",
+    "manifest": [{ "name": "set_count", "description": "Set the count", "params": { "n": { "type": "number" } }, "required": ["n"] }],
+    "decision": { "type": "do", "action": "set_count", "args": { "n": 3.0 } },
+    "expected": { "actionName": "set_count", "response": { "type": "run", "action": "set_count", "args": { "n": 3 } } }
+  }
 ]

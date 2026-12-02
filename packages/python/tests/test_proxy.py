@@ -6,7 +6,7 @@ import pytest
 from spotter_sdk import proxy as proxy_module
 from spotter_sdk.graph import Page, parse_graph
 from spotter_sdk.llm_client import LLMConfig
-from spotter_sdk.proxy import EMPTY_QUERY, PROCESSING_FAILED, create_spotter_proxy
+from spotter_sdk.proxy import EMPTY_QUERY, PROCESSING_FAILED, SpotterProxyOptions, create_spotter_proxy
 from spotter_sdk.respond import MODEL_FAILED
 from tests.fakes import fake_client
 from tests.helpers import read_conformance_json
@@ -32,7 +32,8 @@ def model(monkeypatch):
 
 async def ask(body, request=None, **options):
     events = []
-    handle = create_spotter_proxy(**{"config": GRAPH, "llm": LLM, "on_analytics": events.append, **options})
+    settings = {"config": GRAPH, "llm": LLM, "on_analytics": events.append, **options}
+    handle = create_spotter_proxy(SpotterProxyOptions(**settings))
     response = await handle(body, request)
     return response, events[0]
 
@@ -54,7 +55,8 @@ async def test_do_with_the_manifest_runs_and_logs_the_action(model):
 
 
 async def test_choose_offers_and_logs_what_was_offered(model):
-    model({"type": "choose", "message": "Which?", "choices": [{"type": "go", "page": "/settings/billing"}, {"type": "go", "page": "/projects"}]})
+    choices = [{"type": "go", "page": "/settings/billing"}, {"type": "go", "page": "/projects"}]
+    model({"type": "choose", "message": "Which?", "choices": choices})
     response, event = await ask(QUESTION)
     assert response["type"] == "offer"
     assert event["offered"] == [{"routePath": "/settings/billing"}, {"routePath": "/projects"}]
@@ -125,7 +127,11 @@ async def test_a_model_error_answers_model_failed_and_logs_the_cause(model):
 
 async def test_history_reaches_the_model_as_prior_messages(model):
     client = model({"type": "say", "message": "hi"})
-    history = [{"role": "assistant", "text": "dropped"}, {"role": "user", "text": "billing"}, {"role": "assistant", "text": "There."}]
+    history = [
+        {"role": "assistant", "text": "dropped"},
+        {"role": "user", "text": "billing"},
+        {"role": "assistant", "text": "There."},
+    ]
     await ask({**QUESTION, "query": "and plans?", "history": history})
     messages = client.chat.completions.create.call_args.kwargs["messages"]
     assert messages[1:] == [
@@ -177,7 +183,7 @@ async def test_a_config_path_is_read_once(model, tmp_path):
     model({"type": "say", "message": "hi"})
     file = tmp_path / "spotter.config.json"
     file.write_text(json.dumps(read_conformance_json("graph.json")), encoding="utf-8")
-    handle = create_spotter_proxy(config=file, llm=LLM)
+    handle = create_spotter_proxy(SpotterProxyOptions(config=file, llm=LLM))
     await handle(QUESTION)
     file.write_text("not json", encoding="utf-8")
     assert await handle(QUESTION) == {"type": "answer", "message": "hi"}
@@ -186,7 +192,7 @@ async def test_a_config_path_is_read_once(model, tmp_path):
 async def test_a_failed_config_read_is_retried(model, tmp_path):
     model({"type": "say", "message": "hi"})
     file = tmp_path / "spotter.config.json"
-    handle = create_spotter_proxy(config=str(file), llm=LLM)
+    handle = create_spotter_proxy(SpotterProxyOptions(config=str(file), llm=LLM))
     assert await handle(QUESTION) == {"type": "error", "message": PROCESSING_FAILED}
     file.write_text(json.dumps(read_conformance_json("graph.json")), encoding="utf-8")
     assert await handle(QUESTION) == {"type": "answer", "message": "hi"}
@@ -204,7 +210,7 @@ async def test_a_failing_analytics_handler_does_not_break_the_response(model):
     def broken(event):
         raise RuntimeError("disk full")
 
-    handle = create_spotter_proxy(config=GRAPH, llm=LLM, on_analytics=broken)
+    handle = create_spotter_proxy(SpotterProxyOptions(config=GRAPH, llm=LLM, on_analytics=broken))
     assert await handle(QUESTION) == {"type": "answer", "message": "hi"}
 
 
@@ -215,5 +221,5 @@ async def test_awaits_async_analytics_handlers(model):
     async def on_analytics(event):
         events.append(event)
 
-    await create_spotter_proxy(config=GRAPH, llm=LLM, on_analytics=on_analytics)(QUESTION)
+    await create_spotter_proxy(SpotterProxyOptions(config=GRAPH, llm=LLM, on_analytics=on_analytics))(QUESTION)
     assert len(events) == 1

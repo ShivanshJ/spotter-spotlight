@@ -31,7 +31,7 @@ Role = Annotated[str, _matching(ROLE)]
 PathPattern = Annotated[str, _matching(PATH)]
 
 
-class _Model(BaseModel):
+class StrictModel(BaseModel):
     """Fields are read by their camelCase name only, and a Python name like ``hidden_reason`` is an error.
     A declared optional field may be left out but not set to null, as zod's ``.optional()`` rejects null.
     Unknown fields keep whatever they hold."""
@@ -51,16 +51,16 @@ class _Model(BaseModel):
         return raw
 
 
-_ModelT = TypeVar("_ModelT", bound=_Model)
+StrictModelT = TypeVar("StrictModelT", bound=StrictModel)
 
 
-class Param(_Model):
+class Param(StrictModel):
     type: Literal["string", "number", "boolean"] | None = None
     enum: list[StrictStr | StrictInt | StrictFloat] | None = Field(default=None, min_length=1)
     description: str | None = None
 
 
-class GraphElement(_Model):
+class GraphElement(StrictModel):
     id: Identifier
     label: str
     role: Role | None = None
@@ -71,11 +71,11 @@ class GraphElement(_Model):
     reveals: bool | None = None
 
 
-class Source(_Model):
+class Source(StrictModel):
     file: str
 
 
-class Page(_Model):
+class Page(StrictModel):
     path: PathPattern
     title: str | None = None
     description: str | None = None
@@ -87,14 +87,14 @@ class Page(_Model):
     elements: list[GraphElement] | None = None
 
 
-class Surface(_Model):
+class Surface(StrictModel):
     id: Identifier
     description: str | None = None
     on: list[PathPattern] | None = None
     elements: list[GraphElement]
 
 
-class GraphAction(_Model):
+class GraphAction(StrictModel):
     name: Identifier
     description: str
     keywords: list[str] | None = None
@@ -105,12 +105,12 @@ class GraphAction(_Model):
     confirm: bool | None = None
 
 
-class App(_Model):
+class App(StrictModel):
     name: str | None = None
     description: str | None = None
 
 
-class Graph(_Model):
+class Graph(StrictModel):
     version: Literal["1"]
     app: App | None = None
     pages: list[Page]
@@ -118,7 +118,7 @@ class Graph(_Model):
     actions: list[GraphAction] = Field(default_factory=list)
 
 
-def without(model: _ModelT, field: str) -> _ModelT:
+def without(model: StrictModelT, field: str) -> StrictModelT:
     """A copy with the field left out, as if it was never set (setting it to None would print null)."""
     alias = type(model).model_fields[field].alias or field
     kept = {k: v for k, v in model.model_dump(by_alias=True, exclude_unset=True).items() if k != alias}

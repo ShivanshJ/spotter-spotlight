@@ -1,10 +1,11 @@
 """The one LLM client the agent uses. Mirrors ``src/llm/client.ts``."""
 
-import json
 from dataclasses import dataclass
 from typing import Any
 
 from openai import AsyncOpenAI
+
+from .js_json import parse_js_json
 
 DEFAULT_MODEL = "gpt-4o-mini"
 
@@ -28,14 +29,9 @@ def _json_request(client: Any) -> dict[str, Any]:
     return {"response_format": {"type": "json_object"}, "temperature": 0}
 
 
-def _reject_constant(name: str) -> Any:
-    """JavaScript's ``JSON.parse`` rejects ``NaN`` and ``Infinity``, so both SDKs fail the same way."""
-    raise ValueError(f"{name} is not JSON")
-
-
 def _try_parse(text: str) -> Any:
     try:
-        return json.loads(text, parse_constant=_reject_constant)
+        return parse_js_json(text)
     except ValueError:
         return _UNPARSED
 

@@ -1,9 +1,10 @@
 """The actions the agent may run this request. Mirrors ``src/agent/actions.ts``."""
 
 from .graph import Graph, GraphAction
+from .types import ActionManifest
 
 
-def _merge(manifest: GraphAction, file: GraphAction | None) -> GraphAction:
+def _merge(manifest: ActionManifest, file: GraphAction | None) -> GraphAction:
     params = manifest.params if manifest.params is not None else (file.params if file else None)
     required = manifest.required if manifest.required is not None else (file.required if file else None)
     fields = dict(
@@ -19,7 +20,7 @@ def _merge(manifest: GraphAction, file: GraphAction | None) -> GraphAction:
     return GraphAction.model_validate({k: v for k, v in fields.items() if v is not None})
 
 
-def runnable_actions(graph: Graph, manifest: list[GraphAction] | None = None) -> list[GraphAction]:
+def runnable_actions(graph: Graph, manifest: list[ActionManifest] | None = None) -> list[GraphAction]:
     """Only the manifest's declared fields are read, so nothing else a page registers can leak through.
     A browser action takes its wording and UI location from the file action of the same name.
     A repeated name replaces the earlier registration, which keeps its position."""

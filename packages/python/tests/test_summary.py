@@ -1,15 +1,16 @@
 import pytest
 
 from spotter_sdk.actions import runnable_actions
-from spotter_sdk.graph import GraphAction, parse_graph
-from spotter_sdk.view import build_view
+from spotter_sdk.graph import parse_graph
 from spotter_sdk.summary import summarize_view
 from spotter_sdk.text import inline, trim_text
+from spotter_sdk.types import ActionManifest
+from spotter_sdk.view import build_view
 from tests.helpers import read_conformance_json, read_conformance_text
 
 
 def _manifest(raw):
-    return [GraphAction.model_validate(m) for m in raw]
+    return [ActionManifest.model_validate(m) for m in raw]
 
 
 def test_summary_matches_conformance():

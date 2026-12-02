@@ -119,6 +119,20 @@ describe('spotter-sdk dev', () => {
     expect(logged).toMatchObject({ query: 'change my plan', responseType: 'navigate', routePath: '/billing' })
   })
 
+  it.each([
+    ['not JSON', '{nope'],
+    ['a body that starts with a BOM', '\uFEFF{"query":"q","url":"http://x/"}'],
+  ])('rejects %s with 400 and a fixed message', async (_name, body) => {
+    const res = await fetch(`${devUrl}/__spotter/api`, { method: 'POST', body })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ type: 'error', message: 'request body is not JSON' })
+  })
+
+  it('rejects a body over 64 KB with 413', async () => {
+    const res = await fetch(`${devUrl}/__spotter/api`, { method: 'POST', body: 'q'.repeat(65 * 1024) })
+    expect(res.status).toBe(413)
+  })
+
   it('reloads the graph when the config file changes', async () => {
     const ask = async () => (await fetch(`${devUrl}/__spotter/api`, {
       method: 'POST',

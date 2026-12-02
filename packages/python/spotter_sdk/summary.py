@@ -3,10 +3,10 @@
 import re
 
 from .graph import GraphAction, GraphElement, Page, Param, Surface
-from .view import GraphView, page_context, path_of_pattern
 from .js_json import js_stringify
 from .lookup import surfaces_on, title_of
 from .text import inline
+from .view import GraphView, page_context, path_of_pattern
 
 _MAX_CONTROLS = 20
 _MAX_LISTED_PAGES = 5

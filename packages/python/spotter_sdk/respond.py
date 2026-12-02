@@ -21,6 +21,8 @@ _MAX_CHOICES = 4
 # Not \d: Python's matches every Unicode digit, and $ would allow a trailing newline.
 _NUMBER_TEXT = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 _MAX_SAFE_INTEGER = 2**53 - 1
+# JavaScript writes whole numbers below 1e21 in plain digits, as Python writes an int.
+_PLAIN_INTEGER_LIMIT = 1e21
 
 Responded = dict[str, Any]
 
@@ -61,21 +63,33 @@ def _js_string(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (int, float)):
-        return js_number(value)
+        number = _js_double(value)
+        if math.isnan(number):
+            return "NaN"
+        return js_number(number) if math.isfinite(number) else ("Infinity" if number > 0 else "-Infinity")
     return str(value)
 
 
-def _as_double(value: int | float) -> int | float | None:
-    """The number JavaScript would hold: an int too large for a double is not finite there."""
+def _js_double(value: int | float) -> float:
     try:
-        number = float(value)
+        return float(value)
     except OverflowError:
-        return None
-    if not math.isfinite(number):
-        return None
+        return math.inf if value > 0 else -math.inf
+
+
+def _js_value(value: Any) -> Any:
+    """A number as JavaScript holds it, so it prints the same: a whole float is an int (``1.0`` → ``1``)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    number = _js_double(value)
     if isinstance(value, int) and abs(value) <= _MAX_SAFE_INTEGER:
         return value
-    return int(number) if number.is_integer() and abs(number) <= _MAX_SAFE_INTEGER else number
+    return int(number) if number.is_integer() and abs(number) < _PLAIN_INTEGER_LIMIT else number
+
+
+def _as_double(value: int | float) -> int | float | None:
+    """The number JavaScript would hold; one that is not finite there is no number."""
+    return _js_value(value) if math.isfinite(_js_double(value)) else None
 
 
 def _coerce_number(value: Any) -> int | float | None:
@@ -99,7 +113,8 @@ def _coerce(param: Param, value: Any) -> Any:
         return None
     if param.enum is not None:
         wanted = _js_string(value).lower()
-        return next((option for option in param.enum if _js_string(option).lower() == wanted), None)
+        option = next((option for option in param.enum if _js_string(option).lower() == wanted), None)
+        return _js_value(option)
     if param.type == "number":
         return _coerce_number(value)
     if param.type == "boolean":

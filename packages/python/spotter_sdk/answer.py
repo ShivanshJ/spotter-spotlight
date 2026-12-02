@@ -8,9 +8,9 @@ from typing import Any
 from pydantic import ValidationError
 
 from .actions import runnable_actions
-from .graph import Graph, GraphAction, Page
+from .graph import Graph, Page
 from .llm_client import DEFAULT_MODEL
-from .model import ask_agent
+from .model import AgentRequest, ask_agent
 from .prompt import build_agent_prompt
 from .respond import RespondContext, Responded, respond
 from .summary import summarize_view
@@ -19,8 +19,6 @@ from .types import MAX_TURNS, ActionManifest, Turn
 from .view import build_view
 
 _MAX_TURN_CHARS = 2000
-# The browser may send anything; only these fields reach the prompt.
-_MANIFEST_FIELDS = ("name", "description", "params", "required", "confirm")
 _ROLES = ("user", "assistant")
 
 
@@ -49,11 +47,11 @@ def parse_history(raw: Any) -> list[Turn]:
     return [] if first_user is None else turns[first_user:]
 
 
-def _manifest_item(item: Any) -> GraphAction | None:
+def _manifest_item(item: Any) -> ActionManifest | None:
     if not isinstance(item, dict):
         return None
     try:
-        return GraphAction.model_validate({k: item[k] for k in _MANIFEST_FIELDS if k in item})
+        return ActionManifest.model_validate(item)
     except ValidationError:
         return None
 
@@ -70,13 +68,14 @@ async def answer_message(client: Any, graph: Graph, request: AgentInput) -> Resp
     started = time.monotonic()
     view = build_view(graph, request.url, request.allow)
     actions = runnable_actions(graph, request.actions)
-    decision = await ask_agent(
-        client,
+    agent_request = AgentRequest(
         model=request.model or DEFAULT_MODEL,
         system=build_agent_prompt(summarize_view(view, actions)),
         history=request.history,
         message=request.query,
     )
-    result = respond(decision, RespondContext(view=view, query=request.query, actions=actions, file_actions=graph.actions))
+    decision = await ask_agent(client, agent_request)
+    context = RespondContext(view=view, query=request.query, actions=actions, file_actions=graph.actions)
+    result = respond(decision, context)
     path = {"path": result["response"]["path"]} if result["response"]["type"] == "navigate" else {}
     return {**result, **path, "latencyMs": round((time.monotonic() - started) * 1000)}

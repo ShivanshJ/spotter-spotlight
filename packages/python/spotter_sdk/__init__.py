@@ -1,7 +1,7 @@
 from .analytics import AnalyticsHandler, SpotterEvent, ndjson_logger
 from .graph import Graph, Page, load_graph, parse_graph
 from .llm_client import LLMConfig
-from .proxy import RouteFilter, create_spotter_proxy
+from .proxy import RouteFilter, SpotterProxyOptions, create_spotter_proxy
 from .types import AgentQuery
 
 __all__ = [
@@ -12,6 +12,7 @@ __all__ = [
     "Page",
     "RouteFilter",
     "SpotterEvent",
+    "SpotterProxyOptions",
     "create_spotter_proxy",
     "load_graph",
     "parse_graph",

@@ -7,10 +7,11 @@ import { DEFAULT_MODEL, type LLMConfig } from '../../llm/client'
 import { errorMessage } from '../../errors'
 import { displayPath, requireConfig } from '../command'
 import { createDebugView } from './debug-view'
-import { proxyRequest, proxyUpgrade, readBody, sendJson } from './http-proxy'
+import { BodyTooLargeError, proxyRequest, proxyUpgrade, readBody, sendJson } from './http-proxy'
 import { API_PATH, injectWidget, WIDGET_PATH, widgetScript } from './widget-script'
 
 const DEFAULT_PORT = 4400
+const NOT_JSON = 'request body is not JSON'
 const CANDIDATE_PORTS = [5173, 3000, 8080, 5174, 4200, 8000]
 
 export type DevOptions = {
@@ -84,8 +85,14 @@ function createQueryHandler(options: DevOptions): QueryHandler {
 function answerWith(current: () => ReturnType<typeof createSpotterProxy>): QueryHandler['handle'] {
   return async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { type: 'error', message: 'POST only' })
+    let body: unknown
     try {
-      const body = JSON.parse(await readBody(req))
+      body = JSON.parse(await readBody(req))
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) return sendJson(res, 413, { type: 'error', message: err.message })
+      return sendJson(res, 400, { type: 'error', message: NOT_JSON })
+    }
+    try {
       let status = 200
       await current()({ body }, {
         status(code: number) { status = code; return this },

@@ -43,21 +43,21 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI
-from spotter_sdk import LLMConfig, create_spotter_proxy
+from spotter_sdk import LLMConfig, SpotterProxyOptions, create_spotter_proxy
 from spotter_sdk.fastapi_router import create_spotter_router
 
 app = FastAPI()
 
-handle = create_spotter_proxy(
+handle = create_spotter_proxy(SpotterProxyOptions(
     config=Path(__file__).parent / "spotter.config.json",
     llm=LLMConfig(api_key=os.environ["OPENAI_API_KEY"]),
-)
+))
 app.include_router(create_spotter_router(handle))
 ```
 
 Failures are logged under the `spotter_sdk` logger; the response only carries a generic error message.
 
-The router serves `POST /api/spotter`, which is what the Spotter widget calls by default. Bodies over 64 KB are rejected.
+The router serves `POST /api/spotter`, which is what the Spotter widget calls by default. Bodies over 64 KB are rejected with 413, and a body that is not JSON (including one starting with a BOM) with 400.
 
 ## Requests and responses
 
@@ -100,13 +100,13 @@ Ollama: `LLMConfig(api_key="ollama", base_url="http://localhost:11434/v1", model
 
 ```python
 from pathlib import Path
-from spotter_sdk import ndjson_logger
+from spotter_sdk import SpotterProxyOptions, ndjson_logger
 
-handle = create_spotter_proxy(
+handle = create_spotter_proxy(SpotterProxyOptions(
     config=Path(__file__).parent / "spotter.config.json",
     llm=llm,
     on_analytics=ndjson_logger("logs/spotter-events.ndjson"),
-)
+))
 ```
 
 `npx spotter-sdk report logs/spotter-events.ndjson` turns the log into a static HTML summary, and `npx spotter-sdk eval logs/spotter-events.ndjson` turns its questions into an accuracy check.
@@ -124,7 +124,7 @@ Events have the shape `{type, query, responseType, url, role?, ts, latencyMs?, r
 def route_filter(page, request):
     return not page.path.startswith("/admin") or request.state.user.is_admin
 
-handle = create_spotter_proxy(config=..., llm=llm, route_filter=route_filter)
+handle = create_spotter_proxy(SpotterProxyOptions(config=..., llm=llm, route_filter=route_filter))
 ```
 
 `route_filter(page, request)` gets each `Page` as written in the config (`page.path` is `/projects/:projectId`) and the request. The FastAPI router passes its `Request`. It can be sync or async. Only a return value of exactly `True` allows a page. Rejected pages never reach the model. If the filter raises, the request returns an error. It isn't a security boundary: your app still guards its pages.
@@ -133,7 +133,7 @@ Pages with params are filled from the page the user is on. On `/projects/42`, "s
 
 ## Other frameworks
 
-`config` may be a path (read once, then reused), a dict or a `Graph` from `load_graph`/`parse_graph`. `create_spotter_proxy(...)` returns `async handle(query: dict | AgentQuery, request=None) -> dict`, with no web-framework dependency. Call it from any async handler (Starlette, FastAPI, Django async views) with the JSON body of the widget request, and pass whatever your `route_filter` needs as `request`. Call it from a single long-lived event loop, because the underlying OpenAI client is bound to the loop it first runs on.
+`config` may be a path (read once, then reused), a dict or a `Graph` from `load_graph`/`parse_graph`. `create_spotter_proxy(SpotterProxyOptions(...))` returns `async handle(query: dict | AgentQuery, request=None) -> dict`, with no web-framework dependency. Call it from any async handler (Starlette, FastAPI, Django async views) with the JSON body of the widget request, and pass whatever your `route_filter` needs as `request`. Call it from a single long-lived event loop, because the underlying OpenAI client is bound to the loop it first runs on.
 
 ## Format
 

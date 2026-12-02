@@ -1,6 +1,9 @@
 import subprocess
 import sys
 
+import pytest
+from pydantic import ValidationError
+
 import spotter_sdk
 
 EXPORTS = {
@@ -12,6 +15,7 @@ EXPORTS = {
     "Page",
     "AgentQuery",
     "SpotterEvent",
+    "SpotterProxyOptions",
     "AnalyticsHandler",
     "LLMConfig",
     "ndjson_logger",
@@ -26,6 +30,16 @@ def test_public_exports():
 def test_agent_query_reads_camel_case_and_defaults_history_and_actions():
     query = spotter_sdk.AgentQuery.model_validate({"query": "q", "url": "https://app.com", "sessionToken": "t"})
     assert (query.session_token, query.history, query.actions) == ("t", [], [])
+
+
+def test_agent_query_rejects_python_name_keys():
+    with pytest.raises(ValidationError, match="use sessionToken"):
+        spotter_sdk.AgentQuery.model_validate({"query": "q", "url": "u", "session_token": "t"})
+
+
+def test_agent_query_keeps_history_and_actions_raw():
+    query = spotter_sdk.AgentQuery.model_validate({"query": "q", "url": "u", "actions": [{"name": "Bad Name"}, 1]})
+    assert query.actions == [{"name": "Bad Name"}, 1]
 
 
 def test_importing_the_package_does_not_require_fastapi():

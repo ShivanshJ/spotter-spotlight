@@ -42,6 +42,15 @@ def js_number(value: int | float) -> str:
     return f"-{text}" if number < 0 else text
 
 
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
+
+
+def parse_js_json(text: str | bytes) -> Any:
+    """``JSON.parse``: ``NaN`` and ``Infinity`` are errors, as in JavaScript. Raises ``ValueError``."""
+    return json.loads(text, parse_constant=_reject_constant)
+
+
 def js_stringify(value: Any) -> str:
     """Compact, like ``JSON.stringify(value)``."""
     if isinstance(value, bool) or value is None or isinstance(value, str):

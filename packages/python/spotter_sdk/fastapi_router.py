@@ -1,25 +1,23 @@
 """A FastAPI route for the handler. The body is read as plain JSON, bounded, and checked by the handler,
 so a malformed field is dropped the way the TypeScript endpoint drops it."""
 
-import json
+import codecs
 from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from .js_json import parse_js_json
 from .proxy import Handler
 
 MAX_BODY_BYTES = 64 * 1024
+_NOT_JSON = "request body is not JSON"
 
 
 class _BadBody(Exception):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
         self.status = status
-
-
-def _reject_constant(name: str) -> Any:
-    raise ValueError(f"{name} is not JSON")
 
 
 async def _read_body(request: Request) -> Any:
@@ -30,10 +28,14 @@ async def _read_body(request: Request) -> Any:
         if size > MAX_BODY_BYTES:
             raise _BadBody(413, "request too large")
         chunks.append(chunk)
+    raw = b"".join(chunks)
+    # json.loads would skip a BOM on bytes; JSON.parse in the TypeScript endpoint rejects it.
+    if raw.startswith(codecs.BOM_UTF8):
+        raise _BadBody(400, _NOT_JSON)
     try:
-        return json.loads(b"".join(chunks), parse_constant=_reject_constant)
+        return parse_js_json(raw.decode("utf-8"))
     except ValueError as err:
-        raise _BadBody(400, "request body is not JSON") from err
+        raise _BadBody(400, _NOT_JSON) from err
 
 
 def create_spotter_router(handle: Handler, path: str = "/api/spotter") -> APIRouter:

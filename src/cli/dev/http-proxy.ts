@@ -4,15 +4,25 @@ import zlib from 'zlib'
 
 const MAX_BODY = 64 * 1024
 
+export class BodyTooLargeError extends Error {
+  constructor() {
+    super('request too large')
+  }
+}
+
 export function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks: Buffer[] = []
-    req.on('data', (chunk: Buffer) => {
+    const collect = (chunk: Buffer) => {
       size += chunk.length
-      if (size > MAX_BODY) { reject(new Error('request too large')); req.destroy(); return }
-      chunks.push(chunk)
-    })
+      if (size <= MAX_BODY) return chunks.push(chunk)
+      // Drain the rest unread, so the client still receives the 413 instead of a reset socket.
+      req.off('data', collect)
+      req.resume()
+      reject(new BodyTooLargeError())
+    }
+    req.on('data', collect)
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')))
     req.on('error', reject)
   })

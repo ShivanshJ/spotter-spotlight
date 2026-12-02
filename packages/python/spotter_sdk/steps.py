@@ -5,7 +5,16 @@ Spec: "Navigation steps" in docs/superpowers/specs/2026-12-01-application-graph-
 from typing import Any
 
 from .graph import GraphElement, Page
-from .lookup import Located, PageContext, find_control_to, find_element, is_clickable, opener_located, selector_of, title_of
+from .lookup import (
+    Located,
+    PageContext,
+    find_control_to,
+    find_element,
+    is_clickable,
+    opener_located,
+    selector_of,
+    title_of,
+)
 from .view import GraphView, current_context, page_context
 
 _MAX_PARENTS = 3
@@ -15,7 +24,12 @@ Step = dict[str, Any]
 
 
 def _link_step(page: Page) -> Step:
-    return {"selector": f'a[href="{page.path}"]', "description": f"Go to {title_of(page)}", "interactionType": "click", "path": page.path}
+    return {
+        "selector": f'a[href="{page.path}"]',
+        "description": f"Go to {title_of(page)}",
+        "interactionType": "click",
+        "path": page.path,
+    }
 
 
 def _step_for(element: GraphElement, path: str | None) -> Step:
