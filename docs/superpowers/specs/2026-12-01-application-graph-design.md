@@ -251,9 +251,11 @@ The message is "Taking you to <breadcrumb>." The breadcrumb is the titles of up 
 - **Without a key,** the description is "<title>: <first 5 labels>" when the page has labels, instead of "<Path> page". `hidden` comes from the rules.
 - **Keeping edits on re-run.** An existing file that doesn't parse is replaced, with a warning. Otherwise:
   - A page whose description is generated (the placeholder, or the label summary rebuilt from that page's own title and elements in the existing file) is unreviewed and refreshed.
-  - A reviewed page keeps `title`, `description`, `keywords`, `hidden`, `hiddenReason`, `parent` and its element descriptions.
+  - A reviewed page keeps `title`, `description`, `keywords`, `hidden`, `hiddenReason` and `parent`.
   - `hidden: false` is always kept.
-  - Elements are rebuilt from the scan.
+  - Elements are rebuilt from the scan, but a prior element description always wins over a generated one, and a prior element whose id the scan doesn't produce (added by hand) is kept as written, after the scanned ones.
+  - Unknown and `x-*` fields are kept on the graph, pages, elements and `app_shell`. Keys are written in the schema's order.
+  - A description the model wrote counts as reviewed on the next run, so re-running with a key doesn't overwrite it.
   - `actions`, `app` and surfaces other than `app_shell` are kept as written.
 
 
