@@ -1634,7 +1634,7 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
 - `parse_graph` raises `ValueError` with the same pre-release message as TypeScript when the input has `routes`, and `Unsupported graph version <v>` for any other version than `"1"`, checked before the model validates. `<v>` is the value as compact JSON (`json.dumps(v, separators=(",", ":"), ensure_ascii=False)`, so `1` and `"2"`), or `(none)` when the key is missing. Never `str(v)`.
 - Identifier and path fields use the exact patterns from `src/graph/ids.ts` (`IDENTIFIER`, `ROLE`, `PATH`), copied into `ids.py`. The classes are written out in ASCII. Never `\w`: in Python and in pydantic's Rust regex it matches Unicode letters, which TypeScript rejects.
 - At most 3 parameters per function here too. Port `fill_pattern` and friends with the same grouped arguments as `src/graph/paths.ts`.
-- `JSON.stringify` vs `json.dumps`: titles and labels use `json.dumps(text, ensure_ascii=False)`. Enum values print as JSON too. JSON `1.0` parses as `1` in JavaScript, so print a float that is a whole number as an int (`1.0` → `1`). `summary-cases.json` pins this.
+- `JSON.stringify` vs `json.dumps`: titles and labels use `json.dumps(text, ensure_ascii=False)`. Enum values print as JSON too. JSON `1.0` parses as `1` in JavaScript, so print numbers exactly as `JSON.stringify` does (one shared helper: `1.0` → `1`, `1e21` → `1e+21`). `summary-cases.json` pins this.
 - `text.py` mirrors `src/agent/text.ts`: `trim_text(text)` is `text.strip(" \t\r\n")`, never bare `strip()`, and `inline` collapses `[ \t\r\n]+` and then calls `trim_text`. Never `\s`.
 
 - [ ] **Step 1: `paths.py`.** Move the pattern helpers from `view.py` into `paths.py`: `_segments`, `_parse`, `is_dynamic`, `current_pathname`, `match_pattern`, `_specificity`, `fill_pattern` and helpers. Add `params_from_path(paths: list[str], pathname: str)` (takes paths). Make the old `view.py` import them from `paths.py` and call `params_from_path([r.path for r in config.routes], ...)` directly, updating its tests. No wrapper: the old module is deleted in Task 11.
@@ -1770,6 +1770,8 @@ def test_prompt_matches_conformance():
 ```
 
 `tests/test_decide.py` runs every case in `conformance/decide-cases.json` through `parse_decision` and compares with `==`.
+
+**From the Task 10 review:** `parse_manifest` drops invalid entries one at a time (like `safeParse`) and strips fields outside name, description, params, required and confirm. Keep `paths.py` and `test_paths.py` when deleting the old `view.py`.
 
 **From the Task 7 review:** add `conformance/query-cases.json`, request bodies (with `history` and `actions` exactly as the widget sends them) mapped to the parsed history and manifest. TypeScript's `parseHistory`/`parseManifest` and the Python endpoint's parser both run it. Create it here in Task 11, and add the TypeScript runner for it in the same commit.
 

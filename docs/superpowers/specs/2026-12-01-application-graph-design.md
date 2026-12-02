@@ -144,6 +144,7 @@ Something that can be done without visiting a page.
 
 Each request is answered from a view of the graph built for that user and their current URL. The view is the only thing the model sees and the only thing replies are checked against.
 
+- **The current path.** It is read from the URL by one explicit rule that both SDKs share (pinned by `conformance/pathname-cases.json`). If the fragment starts with `/`, the path is the fragment up to `?`. Otherwise it is the part before `#` and `?`, with any `scheme://host` removed, or `/` when nothing remains. Trailing slashes are trimmed except for the root. A result that fails the path rule is empty. Browsers send already-normalized URLs, so there is no percent-encoding and no dot resolution.
 - **Which pages.** Hidden pages are left out. The host's `allow` filter, if set, receives each page as written in the file (with its pattern path, before filling) and can drop it.
 - **Filling params.** A page with params is filled from the current URL: on `/projects/42/settings`, `/projects/:projectId` becomes `/projects/42`. A page whose params can't all be filled is left out. A control's `to` that can't be filled loses its `to`. Surface controls are filled the same way.
 - **One page per path.** When two pages fill to the same path, the first in file order is kept, and a static page always wins over a filled dynamic one, even when the static page is hidden or filtered out (it is never replaced by a dynamic page the user may not be meant to reach).
