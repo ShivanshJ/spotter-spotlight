@@ -13,18 +13,25 @@ from typing_extensions import NotRequired, TypedDict
 _logger = logging.getLogger("spotter_sdk")
 
 
+class Offered(TypedDict, total=False):
+    routePath: str
+    actionName: str
+
+
 class SpotterEvent(TypedDict):
     """One line of the event log. Fields are only ever added."""
 
     type: Literal["query"]
     query: str
-    responseType: Literal["navigate", "answer", "unhandled", "error"]
+    responseType: Literal["navigate", "run", "offer", "answer", "unhandled", "error"]
     url: str
     role: NotRequired[str]
     ts: NotRequired[str]
     latencyMs: NotRequired[int]
     routePath: NotRequired[str]
     actionName: NotRequired[str]
+    element: NotRequired[str]
+    offered: NotRequired[list[Offered]]
     error: NotRequired[str]
 
 

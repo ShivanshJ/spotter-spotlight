@@ -1,0 +1,321 @@
+[
+  {
+    "name": "keeps a valid conversation as sent",
+    "body": {
+      "history": [
+        {
+          "role": "user",
+          "text": "billing"
+        },
+        {
+          "role": "assistant",
+          "text": "Taking you to Settings → Billing."
+        }
+      ]
+    },
+    "expected": {
+      "history": [
+        {
+          "role": "user",
+          "text": "billing"
+        },
+        {
+          "role": "assistant",
+          "text": "Taking you to Settings → Billing."
+        }
+      ],
+      "actions": []
+    }
+  },
+  {
+    "name": "keeps the last 6 valid turns, then drops leading assistant turns",
+    "body": {
+      "history": [
+        {
+          "role": "user",
+          "text": "1"
+        },
+        {
+          "role": "assistant",
+          "text": "2"
+        },
+        {
+          "role": "user",
+          "text": "3"
+        },
+        {
+          "role": "assistant",
+          "text": "4"
+        },
+        {
+          "role": "user",
+          "text": "5"
+        },
+        {
+          "role": "assistant",
+          "text": "6"
+        },
+        {
+          "role": "user",
+          "text": "7"
+        }
+      ]
+    },
+    "expected": {
+      "history": [
+        {
+          "role": "user",
+          "text": "3"
+        },
+        {
+          "role": "assistant",
+          "text": "4"
+        },
+        {
+          "role": "user",
+          "text": "5"
+        },
+        {
+          "role": "assistant",
+          "text": "6"
+        },
+        {
+          "role": "user",
+          "text": "7"
+        }
+      ],
+      "actions": []
+    }
+  },
+  {
+    "name": "drops turns with an unknown role or non-text before counting",
+    "body": {
+      "history": [
+        {
+          "role": "system",
+          "text": "x"
+        },
+        {
+          "role": "user",
+          "text": 5
+        },
+        "hi",
+        null,
+        [],
+        {
+          "role": "user"
+        },
+        {
+          "role": "user",
+          "text": "ok",
+          "extra": 1
+        }
+      ]
+    },
+    "expected": {
+      "history": [
+        {
+          "role": "user",
+          "text": "ok"
+        }
+      ],
+      "actions": []
+    }
+  },
+  {
+    "name": "a history of only assistant turns is empty",
+    "body": {
+      "history": [
+        {
+          "role": "assistant",
+          "text": "a"
+        },
+        {
+          "role": "assistant",
+          "text": "b"
+        }
+      ]
+    },
+    "expected": {
+      "history": [],
+      "actions": []
+    }
+  },
+  {
+    "name": "cuts turn text to 2000 code points",
+    "body": {
+      "history": [
+        {
+          "role": "user",
+          "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀😀😀"
+        }
+      ]
+    },
+    "expected": {
+      "history": [
+        {
+          "role": "user",
+          "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀😀"
+        }
+      ],
+      "actions": []
+    }
+  },
+  {
+    "name": "history and actions that are not lists are empty",
+    "body": {
+      "history": {
+        "role": "user",
+        "text": "x"
+      },
+      "actions": "change_theme"
+    },
+    "expected": {
+      "history": [],
+      "actions": []
+    }
+  },
+  {
+    "name": "keeps a manifest entry as the widget sends it",
+    "body": {
+      "actions": [
+        {
+          "name": "change_theme",
+          "description": "Switch theme",
+          "params": {
+            "theme": {
+              "enum": [
+                "light",
+                "dark"
+              ]
+            }
+          },
+          "required": [
+            "theme"
+          ],
+          "confirm": true
+        }
+      ]
+    },
+    "expected": {
+      "history": [],
+      "actions": [
+        {
+          "name": "change_theme",
+          "description": "Switch theme",
+          "params": {
+            "theme": {
+              "enum": [
+                "light",
+                "dark"
+              ]
+            }
+          },
+          "required": [
+            "theme"
+          ],
+          "confirm": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "strips fields outside name, description, params, required and confirm",
+    "body": {
+      "actions": [
+        {
+          "name": "export_csv",
+          "description": "Export as CSV",
+          "page": "/projects",
+          "element": "export",
+          "keywords": [
+            "download"
+          ],
+          "handler": "x"
+        }
+      ]
+    },
+    "expected": {
+      "history": [],
+      "actions": [
+        {
+          "name": "export_csv",
+          "description": "Export as CSV"
+        }
+      ]
+    }
+  },
+  {
+    "name": "drops each invalid entry and keeps the rest",
+    "body": {
+      "actions": [
+        {
+          "name": "Bad Name",
+          "description": "x"
+        },
+        {
+          "name": "no_description"
+        },
+        {
+          "name": "nulls",
+          "description": "x",
+          "confirm": null
+        },
+        {
+          "name": "bad_param_key",
+          "description": "x",
+          "params": {
+            "Not Valid": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "bad_param_type",
+          "description": "x",
+          "params": {
+            "n": {
+              "type": "date"
+            }
+          }
+        },
+        {
+          "name": "confirm_text",
+          "description": "x",
+          "confirm": "yes"
+        },
+        "change_theme",
+        null,
+        {
+          "name": "invite_member",
+          "description": "Invite a member",
+          "params": {
+            "email": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "email"
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "history": [],
+      "actions": [
+        {
+          "name": "invite_member",
+          "description": "Invite a member",
+          "params": {
+            "email": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "email"
+          ]
+        }
+      ]
+    }
+  }
+]

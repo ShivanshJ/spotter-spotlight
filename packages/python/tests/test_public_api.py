@@ -3,20 +3,29 @@ import sys
 
 import spotter_sdk
 
+EXPORTS = {
+    "create_spotter_proxy",
+    "RouteFilter",
+    "load_graph",
+    "parse_graph",
+    "Graph",
+    "Page",
+    "AgentQuery",
+    "SpotterEvent",
+    "AnalyticsHandler",
+    "LLMConfig",
+    "ndjson_logger",
+}
+
 
 def test_public_exports():
-    expected = {
-        "create_spotter_proxy",
-        "LLMConfig",
-        "SpotterConfig",
-        "SpotterQuery",
-        "SpotterEvent",
-        "AnalyticsHandler",
-        "load_config",
-    }
-    assert expected <= set(spotter_sdk.__all__)
-    for name in expected:
-        assert hasattr(spotter_sdk, name)
+    assert set(spotter_sdk.__all__) == EXPORTS
+    assert all(hasattr(spotter_sdk, name) for name in EXPORTS)
+
+
+def test_agent_query_reads_camel_case_and_defaults_history_and_actions():
+    query = spotter_sdk.AgentQuery.model_validate({"query": "q", "url": "https://app.com", "sessionToken": "t"})
+    assert (query.session_token, query.history, query.actions) == ("t", [], [])
 
 
 def test_importing_the_package_does_not_require_fastapi():

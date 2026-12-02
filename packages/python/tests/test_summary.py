@@ -2,7 +2,7 @@ import pytest
 
 from spotter_sdk.actions import runnable_actions
 from spotter_sdk.graph import GraphAction, parse_graph
-from spotter_sdk.graph_view import build_view
+from spotter_sdk.view import build_view
 from spotter_sdk.summary import summarize_view
 from spotter_sdk.text import inline, trim_text
 from tests.helpers import read_conformance_json, read_conformance_text

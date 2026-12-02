@@ -1,21 +1,36 @@
 import pytest
 
-from spotter_sdk.navigate_steps import build_navigate_steps
-from spotter_sdk.site_map import find_route_by_path
-from spotter_sdk.view import build_view
+from spotter_sdk.graph import parse_graph
+from spotter_sdk.view import build_view, path_of_pattern
 from tests.helpers import read_conformance_json
 
-CASES = read_conformance_json("context-cases.json")
+GRAPH = parse_graph(read_conformance_json("graph.json"))
 
 
-@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
-def test_matches_conformance_case(conformance_config, case):
-    deny = set(case.get("deny") or [])
-    allow = (lambda route: route.path not in deny) if "deny" in case else None
-    view = build_view(conformance_config, case["url"], allow)
-    assert [route.path for route in view.config.routes] == case["expectedPaths"]
-    if case.get("routePath"):
-        route = find_route_by_path(view.config, case["routePath"])
-        assert view.pattern_of[route.path] == case["expectedRoutePath"]
-        assert build_navigate_steps(view.config, route, case.get("actionName")) == case["expectedSteps"]
+def _view(case):
+    deny = set(case.get("deny", []))
+    graph = parse_graph(case["graph"]) if "graph" in case else GRAPH
+    return build_view(graph, case.get("url"), (lambda p: p.path not in deny) if deny else None)
 
+
+@pytest.mark.parametrize("case", read_conformance_json("view-cases.json"), ids=lambda c: c["name"])
+def test_view_cases(case):
+    view = _view(case)
+    assert [p.path for p in view.graph.pages] == case["expectedPaths"]
+    for path, pattern in case.get("expectedPatterns", {}).items():
+        assert view.pattern_of[path] == pattern
+    for path, parent in case.get("expectedParents", {}).items():
+        assert next(p for p in view.graph.pages if p.path == path).parent == parent
+    if "expectedCurrent" in case:
+        expected = case["expectedCurrent"]
+        assert (view.current.page.path, view.current.pattern) == (expected["path"], expected["pattern"])
+
+
+def test_no_url_gives_an_empty_current_page():
+    view = build_view(GRAPH)
+    assert (view.current.page.path, view.current.pattern) == ("", "")
+
+
+def test_path_of_pattern_fills_from_the_view():
+    view = build_view(GRAPH, "https://app.com/projects/42")
+    assert path_of_pattern(view, "/projects/:projectId/settings") == "/projects/42/settings"

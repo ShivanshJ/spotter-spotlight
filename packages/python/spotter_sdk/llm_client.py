@@ -1,5 +1,6 @@
+"""The one LLM client the agent uses. Mirrors ``src/llm/client.ts``."""
+
 import json
-import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -7,26 +8,7 @@ from openai import AsyncOpenAI
 
 DEFAULT_MODEL = "gpt-4o-mini"
 
-_ROUTING_PROMPT_HEADER = """You are a navigation classifier for a web application.
-Given a user query and the app's site map, determine:
-1. Is this a UI navigation or action request?
-2. If navigate: which route path best matches, and which page action (if any) the user wants to perform there?
-3. If action: which action intent best matches?
-
-Respond with a JSON object, exactly one of:
-- {"type":"navigate","routePath":"/exact/path"}
-- {"type":"navigate","routePath":"/exact/path","actionName":"exact page action name"}
-- {"type":"action","actionIntent":"exact intent string"}
-- {"type":"general"}
-
-Only return "navigate" or "action" if you are confident in the match. When unsure, return "general".
-
-Site map:
-"""
-
-_logger = logging.getLogger("spotter_sdk")
-
-_GENERAL: dict[str, Any] = {"type": "general"}
+_UNPARSED = object()
 
 
 @dataclass(frozen=True)
@@ -36,50 +18,43 @@ class LLMConfig:
     model: str | None = None
 
 
-def _json_request(client: AsyncOpenAI) -> dict[str, Any]:
-    if "api.anthropic.com" in str(getattr(client, "base_url", "")):
-        return {}
-    return {"response_format": {"type": "json_object"}, "temperature": 0}
-
-
-def _parse_model_json(content: str) -> Any:
-    try:
-        return json.loads(content)
-    except json.JSONDecodeError:
-        start, end = content.find("{"), content.rfind("}")
-        if start < 0 or end <= start:
-            raise
-        return json.loads(content[start : end + 1])
-
-
-def build_routing_prompt(site_map_summary: str) -> str:
-    return _ROUTING_PROMPT_HEADER + site_map_summary
-
-
 def create_llm_client(config: LLMConfig) -> AsyncOpenAI:
     return AsyncOpenAI(api_key=config.api_key, base_url=config.base_url)
 
 
-async def route_query(
-    client: AsyncOpenAI,
-    query: str,
-    site_map_summary: str,
-    model: str = DEFAULT_MODEL,
-) -> dict[str, Any]:
+def _json_request(client: Any) -> dict[str, Any]:
+    if "api.anthropic.com" in str(getattr(client, "base_url", None) or ""):
+        return {}
+    return {"response_format": {"type": "json_object"}, "temperature": 0}
+
+
+def _reject_constant(name: str) -> Any:
+    """JavaScript's ``JSON.parse`` rejects ``NaN`` and ``Infinity``, so both SDKs fail the same way."""
+    raise ValueError(f"{name} is not JSON")
+
+
+def _try_parse(text: str) -> Any:
     try:
-        response = await client.chat.completions.create(
-            model=model,
-            **_json_request(client),
-            messages=[
-                {"role": "system", "content": build_routing_prompt(site_map_summary)},
-                {"role": "user", "content": query},
-            ],
-        )
-        content = response.choices[0].message.content
-        if not content:
-            return dict(_GENERAL)
-        result = _parse_model_json(content)
-        return result if isinstance(result, dict) else dict(_GENERAL)
-    except Exception as err:
-        _logger.warning("spotter LLM routing failed", exc_info=True)
-        return {"type": "general", "error": str(err).split("\n")[0] or type(err).__name__}
+        return json.loads(text, parse_constant=_reject_constant)
+    except ValueError:
+        return _UNPARSED
+
+
+def _parse_model_json(content: str) -> Any:
+    whole = _try_parse(content)
+    if whole is not _UNPARSED:
+        return whole
+    start, end = content.find("{"), content.rfind("}")
+    inner = _try_parse(content[start : end + 1]) if start >= 0 and end > start else _UNPARSED
+    if inner is _UNPARSED:
+        raise ValueError("the model did not return JSON")
+    return inner
+
+
+async def complete_json(client: Any, *, model: str, messages: list[dict[str, str]]) -> Any:
+    response = await client.chat.completions.create(model=model, **_json_request(client), messages=messages)
+    choices = response.choices
+    content = choices[0].message.content if choices else None
+    if not content:
+        raise ValueError("empty response from the model")
+    return _parse_model_json(content)

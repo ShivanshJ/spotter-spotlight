@@ -124,11 +124,15 @@ An event log is a valid question file: its rows have `query` and `url` and no `e
 
 The `/conformance` directory holds fixtures every SDK implementation must pass:
 
-- `config.json`: the canonical config
-- `summary.txt`: the expected site-map summary of the view with no page context
-- `routing-prompt.txt`: the expected LLM prompt
-- `navigate-cases.json`: the expected steps
-- `context-cases.json`: the expected views for a given `url` and denied routes, with steps
+- `graph.json`: the canonical graph
+- `view-cases.json`: the expected per-request views for a given `url` and denied pages
+- `pathname-cases.json`: how a page URL becomes a path
+- `manifest.json`, `graph-summary.txt` and `summary-cases.json`: the expected app map the model reads
+- `agent-prompt.txt`: the expected agent prompt
+- `decide-cases.json`: how a model reply becomes a decision
+- `steps-cases.json`: the expected navigation steps
+- `respond-cases.json`: how a decision becomes a response
+- `query-cases.json`: how a request body's `history` and `actions` are read
 
 The TypeScript and Python SDKs both test against them.
 

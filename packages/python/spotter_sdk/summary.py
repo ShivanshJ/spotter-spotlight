@@ -3,7 +3,7 @@
 import re
 
 from .graph import GraphAction, GraphElement, Page, Param, Surface
-from .graph_view import GraphView, page_context, path_of_pattern
+from .view import GraphView, page_context, path_of_pattern
 from .js_json import js_stringify
 from .lookup import surfaces_on, title_of
 from .text import inline

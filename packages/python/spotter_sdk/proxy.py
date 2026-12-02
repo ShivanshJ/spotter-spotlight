@@ -1,72 +1,66 @@
+"""The endpoint handler. Mirrors ``src/proxy/index.ts``."""
+
 import asyncio
 import inspect
 import logging
 import os
-import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
 from .analytics import AnalyticsHandler, SpotterEvent, emit_event, noop_analytics
-from .llm_client import DEFAULT_MODEL, LLMConfig, create_llm_client, route_query
-from .navigate_steps import build_navigate_steps
-from .site_map import find_action_by_intent, find_route_by_path, load_config, summarize_config
-from .types import Route, SpotterConfig, SpotterQuery
-from .view import View, build_view
+from .answer import AgentInput, answer_message, parse_history, parse_manifest
+from .graph import Graph, Page, load_graph, parse_graph
+from .llm_client import LLMConfig, create_llm_client
+from .text import cut_text, trim_text
+from .types import AgentQuery
 
-ConfigSource = str | os.PathLike[str] | dict[str, Any] | SpotterConfig
+ConfigSource = str | os.PathLike[str] | dict[str, Any] | Graph
 Handler = Callable[..., Awaitable[dict[str, Any]]]
+RouteFilter = Callable[[Page, Any], bool | Awaitable[bool]]
 
-RouteFilter = Callable[[Route, Any], bool | Awaitable[bool]]
+PROCESSING_FAILED = "Spotter could not process this request"
+EMPTY_QUERY = "Ask me where to go or what to do."
+_MAX_FIELD_CHARS = 2000
+_MAX_ROLE_CHARS = 100
 
 _logger = logging.getLogger("spotter_sdk")
 
 
-async def _resolve_config(source: ConfigSource) -> SpotterConfig:
-    if isinstance(source, SpotterConfig):
-        return source
-    if isinstance(source, dict):
-        return SpotterConfig.model_validate(source)
-    return await asyncio.to_thread(load_config, source)
+class _GraphSource:
+    """Reads the config once and reuses the graph. A failed read is not kept, so the next request retries."""
+
+    def __init__(self, source: ConfigSource) -> None:
+        self._source = source
+        self._graph = source if isinstance(source, Graph) else None
+
+    async def get(self) -> Graph:
+        if self._graph is None:
+            source = self._source
+            self._graph = parse_graph(source) if isinstance(source, dict) else await asyncio.to_thread(load_graph, source)
+        return self._graph
 
 
-def _unhandled(query: str) -> dict[str, Any]:
-    return {"type": "unhandled", "query": query}
+def _text(value: Any, limit: int) -> str:
+    return cut_text(value, limit) if isinstance(value, str) else ""
 
 
-def _navigate_response(view: View, query: str, result: dict[str, Any], decided: dict[str, Any]) -> dict[str, Any]:
-    route = find_route_by_path(view.config, result.get("routePath"))
-    if route is None:
-        return _unhandled(query)
-    action_name = result.get("actionName")
-    decided["routePath"] = view.pattern_of.get(route.path, route.path)
-    if any(action.name == action_name for action in route.actions or []):
-        decided["actionName"] = action_name
-    return {"type": "navigate", "steps": build_navigate_steps(view.config, route, action_name)}
+def _body_of(query: Any) -> dict[str, Any]:
+    if isinstance(query, AgentQuery):
+        return query.model_dump(by_alias=True, exclude_unset=True)
+    return query if isinstance(query, dict) else {}
 
 
-def _action_response(config: SpotterConfig, query: str, result: dict[str, Any]) -> dict[str, Any]:
-    action = find_action_by_intent(config, result.get("actionIntent"))
-    if action is None:
-        return _unhandled(query)
-    return {"type": "answer", "content": f"Action available but not enabled on this plan: {action.endpoint}"}
-
-
-def _build_response(
-    config: SpotterConfig, view: View, query: str, result: dict[str, Any], decided: dict[str, Any]
-) -> dict[str, Any]:
-    kind = result.get("type")
-    if kind == "navigate":
-        return _navigate_response(view, query, result, decided)
-    if kind == "action":
-        return _action_response(config, query, result)
-    return _unhandled(query)
-
-
-def _base_event(query: str, url: str, role: str | None) -> SpotterEvent:
-    event: SpotterEvent = {"type": "query", "query": query, "responseType": "error", "url": url}
-    if role is not None:
-        event["role"] = role
+def _base_event(body: dict[str, Any]) -> SpotterEvent:
+    event: SpotterEvent = {
+        "type": "query",
+        "query": _text(body.get("query"), _MAX_FIELD_CHARS),
+        "responseType": "error",
+        "url": _text(body.get("url"), _MAX_FIELD_CHARS),
+    }
+    role = body.get("role")
+    if isinstance(role, str):
+        event["role"] = cut_text(role, _MAX_ROLE_CHARS)
     return event
 
 
@@ -74,19 +68,23 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-async def _allowed(
-    config: SpotterConfig, route_filter: RouteFilter | None, request: Any
-) -> Callable[[Route], bool] | None:
+def _finished(event: SpotterEvent, fields: dict[str, Any]) -> SpotterEvent:
+    present = {k: v for k, v in fields.items() if v is not None}
+    return {**event, "ts": _now(), **present}  # type: ignore[typeddict-item]
+
+
+async def _allowed_pages(graph: Graph, route_filter: RouteFilter | None, request: Any) -> Callable[[Page], bool] | None:
+    """Only a literal ``True`` allows a page. A filter that raises fails the request closed."""
     if route_filter is None:
         return None
-    allowed: set[int] = set()
-    for route in config.routes:
-        verdict = route_filter(route, request)
+    allowed: set[str] = set()
+    for page in graph.pages:
+        verdict = route_filter(page, request)
         if inspect.isawaitable(verdict):
             verdict = await verdict
         if verdict is True:
-            allowed.add(id(route))
-    return lambda route: id(route) in allowed
+            allowed.add(page.path)
+    return lambda page: page.path in allowed
 
 
 def create_spotter_proxy(
@@ -98,33 +96,33 @@ def create_spotter_proxy(
 ) -> Handler:
     client = create_llm_client(llm)
     analytics = on_analytics or noop_analytics
-    model = llm.model or DEFAULT_MODEL
+    graphs = _GraphSource(config)
 
-    async def handle(query: dict[str, Any] | SpotterQuery, request: Any = None) -> dict[str, Any]:
-        raw = query.model_dump(by_alias=True) if isinstance(query, SpotterQuery) else query
-        event = _base_event(str(raw.get("query", "")), str(raw.get("url", "")), raw.get("role"))
+    async def handle(query: dict[str, Any] | AgentQuery, request: Any = None) -> dict[str, Any]:
+        body = _body_of(query)
+        event = _base_event(body)
+        if trim_text(event["query"]) == "":
+            await emit_event(analytics, _finished(event, {"responseType": "answer"}))
+            return {"type": "answer", "message": EMPTY_QUERY}
         try:
-            parsed = SpotterQuery.model_validate(query)
-            resolved = await _resolve_config(config)
-            allow = await _allowed(resolved, route_filter, request)
-            started = time.monotonic()
-            view = build_view(resolved, parsed.url, allow)
-            result = await route_query(client, parsed.query, summarize_config(view.config), model)
-            decided: dict[str, Any] = {}
-            response = _build_response(resolved, view, parsed.query, result, decided)
-            event["responseType"] = response["type"]
-            event["ts"] = _now()
-            event["latencyMs"] = round((time.monotonic() - started) * 1000)
-            event.update(decided)  # type: ignore[typeddict-item]
-            if result.get("error"):
-                event["error"] = str(result["error"])
-            await emit_event(analytics, event)
+            graph = await graphs.get()
+            request_input = AgentInput(
+                query=event["query"],
+                url=event["url"],
+                history=parse_history(body.get("history")),
+                actions=parse_manifest(body.get("actions")),
+                allow=await _allowed_pages(graph, route_filter, request),
+                model=llm.model,
+            )
+            answer = await answer_message(client, graph, request_input)
+            response = answer["response"]
+            fields = {k: answer.get(k) for k in ("latencyMs", "routePath", "actionName", "element", "offered", "error")}
+            await emit_event(analytics, _finished(event, {"responseType": response["type"], **fields}))
             return response
         except Exception as err:
-            _logger.exception("spotter request failed")
-            event["ts"] = _now()
-            event["error"] = str(err) or type(err).__name__
-            await emit_event(analytics, event)
-            return {"type": "error", "message": "Spotter could not process this request"}
+            detail = str(err) or type(err).__name__
+            _logger.error("Spotter: %s", detail, exc_info=True)
+            await emit_event(analytics, _finished(event, {"responseType": "error", "error": detail}))
+            return {"type": "error", "message": PROCESSING_FAILED}
 
     return handle

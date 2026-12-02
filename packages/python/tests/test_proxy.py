@@ -1,255 +1,219 @@
 import json
 import logging
 
+import pytest
+
 from spotter_sdk import proxy as proxy_module
+from spotter_sdk.graph import Page, parse_graph
 from spotter_sdk.llm_client import LLMConfig
-from spotter_sdk.proxy import create_spotter_proxy
-from tests.helpers import CONFORMANCE_DIR, read_conformance_json
+from spotter_sdk.proxy import EMPTY_QUERY, PROCESSING_FAILED, create_spotter_proxy
+from spotter_sdk.respond import MODEL_FAILED
+from tests.fakes import fake_client
+from tests.helpers import read_conformance_json
 
+GRAPH = parse_graph(read_conformance_json("graph.json"))
+MANIFEST = read_conformance_json("manifest.json")
 LLM = LLMConfig(api_key="test")
-GENERIC_ERROR = "Spotter could not process this request"
-QUERY = {"query": "change my plan", "url": "https://app.com/home"}
+QUESTION = {"query": "billing", "url": "https://app.com/projects"}
 
 
-def route_returns(monkeypatch, result):
-    async def fake_route_query(client, query, summary, model):
-        return result
+@pytest.fixture
+def model(monkeypatch):
+    """Makes the proxy's LLM client answer with the given decision; returns the fake client."""
+    holder = {}
 
-    monkeypatch.setattr(proxy_module, "route_query", fake_route_query)
+    def answering(content):
+        holder["client"] = fake_client(content)
+        return holder["client"]
 
-
-async def test_returns_page_action_steps(monkeypatch):
-    route_returns(
-        monkeypatch,
-        {"type": "navigate", "routePath": "/settings/billing", "actionName": "change_plan"},
-    )
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM)
-    response = await handle(QUERY)
-    assert response["type"] == "navigate"
-    assert [step["selector"] for step in response["steps"]] == [
-        'a[href="/settings"]',
-        'a[href="/settings/billing"]',
-        '[data-testid="change-plan"]',
-    ]
+    monkeypatch.setattr(proxy_module, "create_llm_client", lambda config: holder["client"])
+    return answering
 
 
-async def test_returns_unhandled_for_unknown_route(monkeypatch):
-    route_returns(monkeypatch, {"type": "navigate", "routePath": "/nope"})
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM)
-    assert await handle(QUERY) == {"type": "unhandled", "query": QUERY["query"]}
+async def ask(body, request=None, **options):
+    events = []
+    handle = create_spotter_proxy(**{"config": GRAPH, "llm": LLM, "on_analytics": events.append, **options})
+    response = await handle(body, request)
+    return response, events[0]
 
 
-async def test_returns_unhandled_for_general(monkeypatch):
-    route_returns(monkeypatch, {"type": "general"})
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM)
-    assert (await handle(QUERY))["type"] == "unhandled"
+async def test_go_navigates_and_logs_the_page(model):
+    model({"type": "go", "page": "/settings/billing"})
+    response, event = await ask(QUESTION)
+    assert (response["type"], response["path"]) == ("navigate", "/settings/billing")
+    assert event["responseType"] == "navigate"
+    assert event["routePath"] == "/settings/billing"
+    assert isinstance(event["latencyMs"], int)
 
 
-async def test_returns_answer_for_known_action(monkeypatch):
-    route_returns(monkeypatch, {"type": "action", "actionIntent": "get user points balance"})
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM)
-    response = await handle(QUERY)
+async def test_do_with_the_manifest_runs_and_logs_the_action(model):
+    model({"type": "do", "action": "change_theme", "args": {"theme": "dark"}})
+    response, event = await ask({**QUESTION, "actions": MANIFEST})
+    assert response == {"type": "run", "action": "change_theme", "args": {"theme": "dark"}}
+    assert (event["responseType"], event["actionName"]) == ("run", "change_theme")
+
+
+async def test_choose_offers_and_logs_what_was_offered(model):
+    model({"type": "choose", "message": "Which?", "choices": [{"type": "go", "page": "/settings/billing"}, {"type": "go", "page": "/projects"}]})
+    response, event = await ask(QUESTION)
+    assert response["type"] == "offer"
+    assert event["offered"] == [{"routePath": "/settings/billing"}, {"routePath": "/projects"}]
+
+
+async def test_absent_event_keys_are_left_out(model):
+    model({"type": "say", "message": "hi"})
+    _, event = await ask(QUESTION)
+    assert set(event) == {"type", "query", "responseType", "url", "ts", "latencyMs"}
+
+
+async def test_route_filter_gets_pages_and_the_request_and_a_rejected_page_cannot_be_reached(model):
+    model({"type": "go", "page": "/settings/billing"})
+    seen = []
+
+    def route_filter(page, request):
+        seen.append((type(page), request))
+        return page.path != "/settings/billing"
+
+    response, _ = await ask(QUESTION, route_filter=route_filter, request="the request")
+    assert seen == [(Page, "the request")] * len(GRAPH.pages)
     assert response["type"] == "answer"
-    assert "GET /api/user/rewards" in response["content"]
 
 
-async def test_returns_unhandled_for_unknown_action(monkeypatch):
-    route_returns(monkeypatch, {"type": "action", "actionIntent": "nope"})
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM)
-    assert (await handle(QUERY))["type"] == "unhandled"
+async def test_route_filter_allows_only_a_literal_true(model):
+    model({"type": "go", "page": "/settings/billing"})
+    response, _ = await ask(QUESTION, route_filter=lambda page, request: 1)
+    assert response["type"] == "answer"
 
 
-async def test_loads_config_from_a_path(monkeypatch):
-    route_returns(monkeypatch, {"type": "navigate", "routePath": "/rewards"})
-    handle = create_spotter_proxy(config=CONFORMANCE_DIR / "config.json", llm=LLM)
-    assert (await handle(QUERY))["type"] == "navigate"
+async def test_route_filter_may_be_async(model):
+    model({"type": "go", "page": "/settings/billing"})
+
+    async def route_filter(page, request):
+        return True
+
+    response, _ = await ask(QUESTION, route_filter=route_filter)
+    assert response["type"] == "navigate"
 
 
-async def test_loads_config_from_a_string_path(monkeypatch):
-    route_returns(monkeypatch, {"type": "navigate", "routePath": "/rewards"})
-    handle = create_spotter_proxy(config=str(CONFORMANCE_DIR / "config.json"), llm=LLM)
-    assert (await handle(QUERY))["type"] == "navigate"
+async def test_a_raising_route_filter_fails_closed(model):
+    model({"type": "go", "page": "/settings/billing"})
+
+    def route_filter(page, request):
+        raise RuntimeError("session lookup failed")
+
+    response, event = await ask(QUESTION, route_filter=route_filter)
+    assert response == {"type": "error", "message": PROCESSING_FAILED}
+    assert event["error"] == "session lookup failed"
 
 
-async def test_returns_error_when_routing_raises(monkeypatch):
-    async def boom(client, query, summary, model):
-        raise RuntimeError("network failure")
-
-    monkeypatch.setattr(proxy_module, "route_query", boom)
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM)
-    assert await handle(QUERY) == {"type": "error", "message": GENERIC_ERROR}
-
-
-async def test_logs_the_exception_when_routing_raises(monkeypatch, caplog):
-    async def boom(client, query, summary, model):
-        raise RuntimeError("network failure")
-
-    monkeypatch.setattr(proxy_module, "route_query", boom)
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM)
+async def test_a_pre_release_config_errors_and_logs_the_rerun_message(model, caplog):
+    model({"type": "say", "message": "hi"})
     with caplog.at_level(logging.ERROR, logger="spotter_sdk"):
-        response = await handle(QUERY)
-    record = next(r for r in caplog.records if r.getMessage() == "spotter request failed")
-    assert record.exc_info is not None
-    assert "network failure" not in json.dumps(response)
+        response, event = await ask(QUESTION, config={"version": "1", "routes": [], "actions": []})
+    assert response == {"type": "error", "message": PROCESSING_FAILED}
+    assert "Re-run `spotter-sdk analyze`" in event["error"]
+    assert any("Re-run `spotter-sdk analyze`" in r.getMessage() for r in caplog.records)
 
 
-async def test_returns_error_for_invalid_query():
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM)
-    response = await handle({"url": "https://app.com"})
-    assert response == {"type": "error", "message": GENERIC_ERROR}
+async def test_a_model_error_answers_model_failed_and_logs_the_cause(model):
+    client = model("{}")
+    client.chat.completions.create.side_effect = RuntimeError("401 bad key")
+    response, event = await ask(QUESTION)
+    assert response == {"type": "error", "message": MODEL_FAILED}
+    assert (event["responseType"], event["error"]) == ("error", "401 bad key")
 
 
-async def test_returns_error_for_missing_config_file():
-    handle = create_spotter_proxy(config="/does/not/exist.json", llm=LLM)
-    response = await handle(QUERY)
-    assert response == {"type": "error", "message": GENERIC_ERROR}
-    assert "/does/not/exist.json" not in response["message"]
-
-
-async def test_passes_the_configured_model_to_routing(monkeypatch):
-    seen = {}
-
-    async def spy(client, query, summary, model):
-        seen["model"] = model
-        return {"type": "general"}
-
-    monkeypatch.setattr(proxy_module, "route_query", spy)
-    handle = create_spotter_proxy(
-        config=read_conformance_json("config.json"),
-        llm=LLMConfig(api_key="k", model="anthropic/claude-sonnet-4"),
-    )
-    await handle(QUERY)
-    assert seen["model"] == "anthropic/claude-sonnet-4"
-
-
-async def test_emits_analytics_event_with_role(monkeypatch):
-    route_returns(monkeypatch, {"type": "navigate", "routePath": "/rewards"})
-    events = []
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM, on_analytics=events.append)
-    await handle({**QUERY, "role": "admin"})
-    assert events == [
-        {
-            "type": "query",
-            "query": QUERY["query"],
-            "responseType": "navigate",
-            "url": QUERY["url"],
-            "role": "admin",
-            "routePath": "/rewards",
-            "ts": events[0]["ts"],
-            "latencyMs": events[0]["latencyMs"],
-        }
+async def test_history_reaches_the_model_as_prior_messages(model):
+    client = model({"type": "say", "message": "hi"})
+    history = [{"role": "assistant", "text": "dropped"}, {"role": "user", "text": "billing"}, {"role": "assistant", "text": "There."}]
+    await ask({**QUESTION, "query": "and plans?", "history": history})
+    messages = client.chat.completions.create.call_args.kwargs["messages"]
+    assert messages[1:] == [
+        {"role": "user", "content": "billing"},
+        {"role": "assistant", "content": "There."},
+        {"role": "user", "content": "and plans?"},
     ]
 
 
-async def test_omits_role_from_analytics_event_when_request_has_none(monkeypatch):
-    route_returns(monkeypatch, {"type": "navigate", "routePath": "/rewards"})
-    events = []
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM, on_analytics=events.append)
-    await handle(QUERY)
-    assert events == [
-        {
-            "type": "query",
-            "query": QUERY["query"],
-            "responseType": "navigate",
-            "url": QUERY["url"],
-            "routePath": "/rewards",
-            "ts": events[0]["ts"],
-            "latencyMs": events[0]["latencyMs"],
-        }
-    ]
-    assert "role" not in events[0]
+async def test_an_empty_query_answers_without_calling_the_model(model):
+    client = model({"type": "say", "message": "hi"})
+    response, event = await ask({"query": " \n\t ", "url": QUESTION["url"]})
+    assert response == {"type": "answer", "message": EMPTY_QUERY}
+    assert event["responseType"] == "answer"
+    client.chat.completions.create.assert_not_called()
 
 
-async def test_awaits_async_analytics_handlers(monkeypatch):
-    route_returns(monkeypatch, {"type": "general"})
+async def test_a_query_or_url_that_is_not_a_string_is_empty(model):
+    model({"type": "say", "message": "hi"})
+    _, event = await ask({"query": "billing", "url": 42})
+    assert event["url"] == ""
+    response, _ = await ask({"query": ["billing"], "url": QUESTION["url"]})
+    assert response == {"type": "answer", "message": EMPTY_QUERY}
+
+
+async def test_query_and_url_are_cut_to_2000_code_points(model):
+    client = model({"type": "say", "message": "hi"})
+    _, event = await ask({"query": "😀" * 2500, "url": "https://app.com/" + "u" * 2500})
+    assert (len(event["query"]), len(event["url"])) == (2000, 2000)
+    assert len(client.chat.completions.create.call_args.kwargs["messages"][-1]["content"]) == 2000
+
+
+async def test_role_is_logged_only_when_it_is_a_string_cut_to_100(model):
+    model({"type": "say", "message": "hi"})
+    _, event = await ask({**QUESTION, "role": "r" * 150})
+    assert len(event["role"]) == 100
+    _, event = await ask({**QUESTION, "role": {"admin": True}})
+    assert "role" not in event
+
+
+async def test_a_missing_config_file_errors_without_leaking_the_path(model):
+    model({"type": "say", "message": "hi"})
+    response, event = await ask(QUESTION, config="/does/not/exist.json")
+    assert response == {"type": "error", "message": PROCESSING_FAILED}
+    assert event["error"]
+
+
+async def test_a_config_path_is_read_once(model, tmp_path):
+    model({"type": "say", "message": "hi"})
+    file = tmp_path / "spotter.config.json"
+    file.write_text(json.dumps(read_conformance_json("graph.json")), encoding="utf-8")
+    handle = create_spotter_proxy(config=file, llm=LLM)
+    await handle(QUESTION)
+    file.write_text("not json", encoding="utf-8")
+    assert await handle(QUESTION) == {"type": "answer", "message": "hi"}
+
+
+async def test_a_failed_config_read_is_retried(model, tmp_path):
+    model({"type": "say", "message": "hi"})
+    file = tmp_path / "spotter.config.json"
+    handle = create_spotter_proxy(config=str(file), llm=LLM)
+    assert await handle(QUESTION) == {"type": "error", "message": PROCESSING_FAILED}
+    file.write_text(json.dumps(read_conformance_json("graph.json")), encoding="utf-8")
+    assert await handle(QUESTION) == {"type": "answer", "message": "hi"}
+
+
+async def test_passes_the_configured_model(model):
+    client = model({"type": "say", "message": "hi"})
+    await ask(QUESTION, llm=LLMConfig(api_key="k", model="anthropic/claude-sonnet-4"))
+    assert client.chat.completions.create.call_args.kwargs["model"] == "anthropic/claude-sonnet-4"
+
+
+async def test_a_failing_analytics_handler_does_not_break_the_response(model):
+    model({"type": "say", "message": "hi"})
+
+    def broken(event):
+        raise RuntimeError("disk full")
+
+    handle = create_spotter_proxy(config=GRAPH, llm=LLM, on_analytics=broken)
+    assert await handle(QUESTION) == {"type": "answer", "message": "hi"}
+
+
+async def test_awaits_async_analytics_handlers(model):
+    model({"type": "say", "message": "hi"})
     events = []
 
     async def on_analytics(event):
         events.append(event)
 
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM, on_analytics=on_analytics)
-    await handle(QUERY)
+    await create_spotter_proxy(config=GRAPH, llm=LLM, on_analytics=on_analytics)(QUESTION)
     assert len(events) == 1
-
-
-async def test_a_failing_analytics_handler_does_not_break_the_response(monkeypatch):
-    route_returns(monkeypatch, {"type": "general"})
-
-    def broken(event):
-        raise RuntimeError("disk full")
-
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM, on_analytics=broken)
-    assert (await handle(QUERY))["type"] == "unhandled"
-
-
-async def test_works_without_an_analytics_handler(monkeypatch):
-    route_returns(monkeypatch, {"type": "general"})
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM)
-    assert (await handle(QUERY))["type"] == "unhandled"
-
-
-async def test_ndjson_logging_handler_pattern(monkeypatch, tmp_path):
-    route_returns(monkeypatch, {"type": "general"})
-    log = tmp_path / "spotter-session.ndjson"
-
-    def on_analytics(event):
-        with log.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(event) + "\n")
-
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM, on_analytics=on_analytics)
-    await handle(QUERY)
-    await handle(QUERY)
-    lines = log.read_text(encoding="utf-8").strip().splitlines()
-    assert [json.loads(line)["responseType"] for line in lines] == ["unhandled", "unhandled"]
-
-
-async def test_fills_record_ids_from_the_current_page(monkeypatch):
-    seen = {}
-
-    async def fake_route_query(client, query, summary, model):
-        seen["summary"] = summary
-        return {"type": "navigate", "routePath": "/projects/42/settings", "actionName": "rename_project"}
-
-    monkeypatch.setattr(proxy_module, "route_query", fake_route_query)
-    events = []
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM, on_analytics=events.append)
-    response = await handle({"query": "rename this project", "url": "https://app.com/projects/42"})
-    assert "/projects/42/settings" in seen["summary"]
-    assert [step["selector"] for step in response["steps"]][-1] == 'role=button[name="Rename"]'
-    assert events[0]["routePath"] == "/projects/:projectId/settings"
-    assert events[0]["actionName"] == "rename_project"
-    assert isinstance(events[0]["latencyMs"], int)
-    assert events[0]["ts"].endswith("Z")
-
-
-async def test_route_filter_sees_the_request(monkeypatch):
-    seen = {}
-
-    async def fake_route_query(client, query, summary, model):
-        seen["summary"] = summary
-        return {"type": "navigate", "routePath": "/settings/billing"}
-
-    monkeypatch.setattr(proxy_module, "route_query", fake_route_query)
-
-    async def only_owners(route, request):
-        return route.path != "/settings/billing" or request["owner"]
-
-    handle = create_spotter_proxy(config=read_conformance_json("config.json"), llm=LLM, route_filter=only_owners)
-    assert (await handle(QUERY, {"owner": False}))["type"] == "unhandled"
-    assert "/settings/billing" not in seen["summary"]
-    assert (await handle(QUERY, {"owner": True}))["type"] == "navigate"
-
-
-async def test_route_filter_errors_fail_closed(monkeypatch):
-    route_returns(monkeypatch, {"type": "navigate", "routePath": "/rewards"})
-    events = []
-
-    def broken(route, request):
-        raise RuntimeError("session lookup failed")
-
-    handle = create_spotter_proxy(
-        config=read_conformance_json("config.json"), llm=LLM, route_filter=broken, on_analytics=events.append
-    )
-    assert (await handle(QUERY))["type"] == "error"
-    assert events[0]["responseType"] == "error"
-    assert events[0]["error"] == "session lookup failed"

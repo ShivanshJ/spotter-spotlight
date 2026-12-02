@@ -1,0 +1,233 @@
+"""From decision to response. Mirrors ``src/agent/respond.ts``; ``conformance/respond-cases.json`` pins it.
+Spec: "Responses" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
+"""
+
+import math
+import re
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from .decide import NOT_FOUND, Decision
+from .graph import GraphAction, Page, Param
+from .js_json import js_number
+from .lookup import find_element, title_of
+from .steps import navigate_reply
+from .view import GraphView, page_context, path_of_pattern
+
+OFF_TOPIC = "I can help you find your way around this app and get things done in it."
+MODEL_FAILED = "I couldn't reach the model. Please try again in a moment."
+# Capped after unknown choices are dropped, so a made-up page can't push out a real one.
+_MAX_CHOICES = 4
+# Not \d: Python's matches every Unicode digit, and $ would allow a trailing newline.
+_NUMBER_TEXT = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+_MAX_SAFE_INTEGER = 2**53 - 1
+
+Responded = dict[str, Any]
+
+
+@dataclass
+class RespondContext:
+    view: GraphView
+    query: str
+    actions: list[GraphAction]
+    file_actions: list[GraphAction]
+
+
+@dataclass
+class _Resolved:
+    reply: dict[str, Any]
+    label: str
+    route_path: str | None = None
+    action: GraphAction | None = None
+    element: str | None = None
+
+
+@dataclass
+class _Ask:
+    message: str
+
+
+_Outcome = _Resolved | _Ask | None
+
+
+@dataclass
+class _Checked:
+    args: dict[str, Any] = field(default_factory=dict)
+    missing: str | None = None
+
+
+def _js_string(value: Any) -> str:
+    """JavaScript's ``String(value)`` for the scalars JSON holds."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return js_number(value)
+    return str(value)
+
+
+def _as_double(value: int | float) -> int | float | None:
+    """The number JavaScript would hold: an int too large for a double is not finite there."""
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    if not math.isfinite(number):
+        return None
+    if isinstance(value, int) and abs(value) <= _MAX_SAFE_INTEGER:
+        return value
+    return int(number) if number.is_integer() and abs(number) <= _MAX_SAFE_INTEGER else number
+
+
+def _coerce_number(value: Any) -> int | float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return _as_double(value)
+    if isinstance(value, str) and _NUMBER_TEXT.fullmatch(value):
+        return _as_double(float(value))
+    return None
+
+
+def _coerce_boolean(value: Any) -> bool | None:
+    if value is True or value == "true":
+        return True
+    return False if value is False or value == "false" else None
+
+
+def _coerce(param: Param, value: Any) -> Any:
+    if value is None or value == "" or isinstance(value, (dict, list)):
+        return None
+    if param.enum is not None:
+        wanted = _js_string(value).lower()
+        return next((option for option in param.enum if _js_string(option).lower() == wanted), None)
+    if param.type == "number":
+        return _coerce_number(value)
+    if param.type == "boolean":
+        return _coerce_boolean(value)
+    return _js_string(value)
+
+
+def check_args(action: GraphAction, raw: dict[str, Any]) -> _Checked:
+    args: dict[str, Any] = {}
+    for name, param in (action.params or {}).items():
+        value = _coerce(param, raw.get(name))
+        if value is not None:
+            args[name] = value
+    missing = next((name for name in action.required or [] if name not in args), None)
+    return _Checked(missing=missing) if missing else _Checked(args=args)
+
+
+def _answer(message: str) -> Responded:
+    return {"response": {"type": "answer", "message": message}}
+
+
+def _find_page(context: RespondContext, path: str) -> Page | None:
+    return next((p for p in context.view.graph.pages if p.path == path), None)
+
+
+def _go_to(context: RespondContext, page: Page, element_id: str | None) -> _Resolved:
+    found = element_id and find_element(page_context(context.view, page), element_id)
+    element = element_id if found else None
+    return _Resolved(
+        reply=navigate_reply(context.view, page, element),
+        label=f"Open {title_of(page)}",
+        route_path=context.view.pattern_of.get(page.path, page.path),
+        element=element,
+    )
+
+
+def _with_label(resolved: _Resolved, label: str | None) -> _Resolved:
+    return replace(resolved, label=label) if label else resolved
+
+
+def _resolve_go(decision: Decision, context: RespondContext) -> _Outcome:
+    page = _find_page(context, decision["page"])
+    return _with_label(_go_to(context, page, decision.get("element")), decision.get("label")) if page else None
+
+
+def _resolve_where_it_lives(decision: Decision, context: RespondContext) -> _Outcome:
+    """An action the app has not implemented is shown where the graph says it lives."""
+    file = next((a for a in context.file_actions if a.name == decision["action"]), None)
+    path = path_of_pattern(context.view, file.page) if file and file.page else None
+    page = _find_page(context, path) if path else None
+    if page is None or file is None:
+        return None
+    return _with_label(_go_to(context, page, file.element), decision.get("label"))
+
+
+def _resolve_do(decision: Decision, context: RespondContext) -> _Outcome:
+    action = next((a for a in context.actions if a.name == decision["action"]), None)
+    if action is None:
+        return _resolve_where_it_lives(decision, context)
+    checked = check_args(action, decision["args"])
+    if checked.missing:
+        return _Ask(f"What {checked.missing} should I use?")
+    reply = {"type": "run", "action": action.name, "args": checked.args}
+    return _Resolved(reply=reply, label=decision.get("label") or action.description, action=action)
+
+
+def _resolve(decision: Decision, context: RespondContext) -> _Outcome:
+    return _resolve_go(decision, context) if decision["type"] == "go" else _resolve_do(decision, context)
+
+
+def _meta_of(resolved: _Resolved) -> dict[str, str]:
+    meta = {
+        "routePath": resolved.route_path,
+        "actionName": resolved.action.name if resolved.action else None,
+        "element": resolved.element,
+    }
+    return {k: v for k, v in meta.items() if v is not None}
+
+
+def _offered_of(resolved: _Resolved) -> dict[str, str]:
+    offered = {}
+    if resolved.route_path:
+        offered["routePath"] = resolved.route_path
+    if resolved.action:
+        offered["actionName"] = resolved.action.name
+    return offered
+
+
+def _confirm_offer(action: GraphAction, run: dict[str, Any]) -> Responded:
+    return {
+        "response": {"type": "offer", "message": f"{action.description}?", "choices": [{"label": "Yes", "reply": run}]},
+        "offered": [{"actionName": action.name}],
+    }
+
+
+def _single(decision: Decision, context: RespondContext) -> Responded:
+    """Picking a labelled choice is the consent, so only a lone decision asks first."""
+    outcome = _resolve(decision, context)
+    if outcome is None:
+        return _answer(NOT_FOUND)
+    if isinstance(outcome, _Ask):
+        return _answer(outcome.message)
+    if outcome.action and outcome.action.confirm and outcome.reply["type"] == "run":
+        return _confirm_offer(outcome.action, outcome.reply)
+    return {"response": outcome.reply, **_meta_of(outcome)}
+
+
+def _choose(decision: Decision, context: RespondContext) -> Responded:
+    outcomes = (_resolve(choice, context) for choice in decision["choices"])
+    resolved = [o for o in outcomes if isinstance(o, _Resolved)][:_MAX_CHOICES]
+    if not resolved:
+        return _answer(NOT_FOUND)
+    choices = [{"label": r.label, "reply": r.reply} for r in resolved]
+    return {
+        "response": {"type": "offer", "message": decision["message"], "choices": choices},
+        "offered": [_offered_of(r) for r in resolved],
+    }
+
+
+def respond(decision: Decision, context: RespondContext) -> Responded:
+    """``decision`` is a parsed decision or a model failure (``{"type": "failed", "error": ...}``)."""
+    kind = decision["type"]
+    if kind in ("go", "do"):
+        return _single(decision, context)
+    if kind == "choose":
+        return _choose(decision, context)
+    if kind == "say":
+        return _answer(decision["message"])
+    if kind == "off_topic":
+        return {"response": {"type": "unhandled", "query": context.query, "message": OFF_TOPIC}}
+    return {"response": {"type": "error", "message": MODEL_FAILED}, "error": decision["error"]}

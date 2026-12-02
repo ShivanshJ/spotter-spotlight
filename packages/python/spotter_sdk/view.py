@@ -1,40 +1,112 @@
-"""The per-request view of the graph: routes the host's filter allows, with params filled from
-the current page. Mirrors ``src/proxy/view.ts``; ``conformance/context-cases.json`` keeps them in step.
+"""The per-request view: pages the host's filter allows, with params filled from the current page.
+Pages it can't fill are left out. Mirrors ``src/agent/view.ts``.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from .paths import FillOptions, current_pathname, fill_pattern, is_dynamic, params_from_path
-from .types import Route, SpotterConfig
+from .graph import Graph, GraphElement, Page, without
+from .ids import PATH
+from .lookup import PageContext, opened_surfaces
+from .paths import FillOptions, best_match, current_pathname, fill_pattern, is_dynamic, params_from_path
+
+Concrete = Callable[[str], str | None]
+
 
 @dataclass
-class View:
-    config: SpotterConfig
-    pattern_of: dict[str, str] = field(default_factory=dict)
+class Current:
+    page: Page
+    pattern: str
 
 
-def build_view(config: SpotterConfig, url: str | None = None, allow: Callable[[Route], bool] | None = None) -> View:
-    pathname = current_pathname(url)
-    known = params_from_path([r.path for r in config.routes], pathname) if pathname else {}
-    static_paths = {r.path for r in config.routes if not is_dynamic(r.path)}
+@dataclass
+class GraphView:
+    """``opened`` is worked out on the full graph, so a surface whose opener sits on a page this user
+    can't see is not mistaken for one shown on every page. ``current`` is the full-graph page the user
+    is on, even when it is hidden or filtered out, because navigation starts from it."""
+
+    graph: Graph
+    pattern_of: dict[str, str]
+    opened: set[str]
+    current: Current
+
+
+def _concrete_for(graph: Graph, pathname: str, static_paths: set[str]) -> Concrete:
+    known = params_from_path([p.path for p in graph.pages], pathname) if pathname else {}
+    options = FillOptions(known, static_paths)
 
     def concrete(path: str) -> str | None:
         if not is_dynamic(path):
             return path
-        return fill_pattern(path, pathname, FillOptions(known, static_paths)) if pathname else None
+        filled = fill_pattern(path, pathname, options) if pathname else None
+        return filled if filled is not None and PATH.fullmatch(filled) else None
 
+    return concrete
+
+
+def _fill_to(element: GraphElement, concrete: Concrete) -> GraphElement:
+    if not element.to:
+        return element
+    to = concrete(element.to)
+    return element.model_copy(update={"to": to}) if to is not None else without(element, "to")
+
+
+def _concrete_page(page: Page, path: str, concrete: Concrete) -> Page:
+    parent = concrete(page.parent) if page.parent else None
+    update: dict[str, object] = {"path": path}
+    if parent:
+        update["parent"] = parent
+    if page.elements is not None:
+        update["elements"] = [_fill_to(e, concrete) for e in page.elements]
+    filled = page.model_copy(update=update)
+    return filled if parent or not page.parent else without(filled, "parent")
+
+
+def _without_absent_parents(pages: list[Page]) -> list[Page]:
+    present = {p.path for p in pages}
+    return [p if not p.parent or p.parent in present else without(p, "parent") for p in pages]
+
+
+def _current_of(graph: Graph, pathname: str, concrete: Concrete) -> Current:
+    match = best_match([p.path for p in graph.pages], pathname) if pathname else None
+    page = next((p for p in graph.pages if p.path == match.pattern), None) if match else None
+    if match is None or page is None:
+        return Current(Page.model_construct(path=pathname), pathname)
+    return Current(_concrete_page(page, pathname, concrete), match.pattern)
+
+
+def build_view(graph: Graph, url: str | None = None, allow: Callable[[Page], bool] | None = None) -> GraphView:
+    pathname = current_pathname(url)
+    static_paths = {p.path for p in graph.pages if not is_dynamic(p.path)}
+    concrete = _concrete_for(graph, pathname, static_paths)
     pattern_of: dict[str, str] = {}
-    routes: list[Route] = []
-    for route in config.routes:
-        if route.navigable is False or (allow is not None and not allow(route)):
+    collected: list[Page] = []
+    for page in graph.pages:
+        if page.hidden is True or (allow is not None and not allow(page)):
             continue
-        path = concrete(route.path)
+        path = concrete(page.path)
         if path is None or path in pattern_of:
             continue
-        pattern_of[path] = route.path
-        update: dict[str, object] = {"path": path}
-        if route.reachable_from is not None:
-            update["reachable_from"] = [p for p in (concrete(r) for r in route.reachable_from) if p is not None]
-        routes.append(route.model_copy(update=update))
-    return View(config=config.model_copy(update={"routes": routes}), pattern_of=pattern_of)
+        if is_dynamic(page.path) and path in static_paths:
+            continue
+        pattern_of[path] = page.path
+        collected.append(_concrete_page(page, path, concrete))
+    surfaces = [s.model_copy(update={"elements": [_fill_to(e, concrete) for e in s.elements]}) for s in graph.surfaces]
+    return GraphView(
+        graph=graph.model_copy(update={"pages": _without_absent_parents(collected), "surfaces": surfaces}),
+        pattern_of=pattern_of,
+        opened=opened_surfaces(graph),
+        current=_current_of(graph, pathname, concrete),
+    )
+
+
+def page_context(view: GraphView, page: Page) -> PageContext:
+    return PageContext(view.graph, page, view.pattern_of.get(page.path, page.path), view.opened)
+
+
+def current_context(view: GraphView) -> PageContext:
+    return PageContext(view.graph, view.current.page, view.current.pattern, view.opened)
+
+
+def path_of_pattern(view: GraphView, pattern: str) -> str | None:
+    return next((path for path, candidate in view.pattern_of.items() if candidate == pattern), None)

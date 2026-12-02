@@ -1,0 +1,80 @@
+"""Reading the model's decision. Mirrors ``src/agent/decide.ts``; ``conformance/decide-cases.json`` pins it.
+
+Only the shape is checked here, never the view. A decision is a dict with the TypeScript ``Decision`` keys,
+and optional keys are left out rather than set to ``None``.
+"""
+
+from typing import Any
+
+from .text import cut_text, trim_text
+
+NOT_FOUND = "I couldn't find that in this app."
+
+_MAX_LABEL = 60
+
+Decision = dict[str, Any]
+
+
+def _text(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return trim_text(value) or None
+
+
+def _label_of(raw: dict[str, Any]) -> dict[str, str]:
+    label = _text(raw.get("label"))
+    return {"label": cut_text(label, _MAX_LABEL)} if label else {}
+
+
+def _go_of(raw: dict[str, Any]) -> Decision | None:
+    page = _text(raw.get("page"))
+    if not page:
+        return None
+    element = _text(raw.get("element"))
+    return {"type": "go", "page": page, **({"element": element} if element else {}), **_label_of(raw)}
+
+
+def _do_of(raw: dict[str, Any]) -> Decision | None:
+    action = _text(raw.get("action"))
+    if not action:
+        return None
+    args = raw.get("args")
+    return {"type": "do", "action": action, "args": args if isinstance(args, dict) else {}, **_label_of(raw)}
+
+
+def _say_of(raw: dict[str, Any]) -> Decision | None:
+    message = _text(raw.get("message"))
+    return {"type": "say", "message": message} if message else None
+
+
+def _choice_of(raw: Any) -> Decision | None:
+    if not isinstance(raw, dict):
+        return None
+    kind = raw.get("type")
+    if kind == "go":
+        return _go_of(raw)
+    return _do_of(raw) if kind == "do" else None
+
+
+def _choose_of(raw: dict[str, Any]) -> Decision:
+    listed = raw.get("choices")
+    choices = [c for c in (_choice_of(item) for item in (listed if isinstance(listed, list) else [])) if c is not None]
+    return {"type": "choose", "message": _text(raw.get("message")) or "Which one?", "choices": choices}
+
+
+def _decision_of(raw: dict[str, Any]) -> Decision | None:
+    kind = raw.get("type")
+    if kind == "go":
+        return _go_of(raw)
+    if kind == "do":
+        return _do_of(raw)
+    if kind == "choose":
+        return _choose_of(raw)
+    if kind == "say":
+        return _say_of(raw)
+    return {"type": "off_topic"} if kind == "off_topic" else None
+
+
+def parse_decision(raw: Any) -> Decision:
+    record = raw if isinstance(raw, dict) else {}
+    return _decision_of(record) or {"type": "say", "message": NOT_FOUND}

@@ -8,6 +8,7 @@ import { parseDecision } from './decide'
 import { buildAgentPrompt } from './prompt'
 import { navigateReply } from './steps'
 import { respond } from './respond'
+import { parseHistory, parseManifest } from './answer'
 import type { ActionManifest } from './types'
 
 type ViewCase = {
@@ -89,6 +90,16 @@ describe('respond conformance', () => {
       const view = buildView(graph, { url: c.url })
       const context = { view, query: c.query, actions: runnableActions(graph, c.manifest ?? []), fileActions: graph.actions }
       expect(respond(parseDecision(c.decision), context)).toEqual(c.expected)
+    })
+  }
+})
+
+type QueryCase = { name: string; body: { history?: unknown; actions?: unknown }; expected: { history: unknown[]; actions: unknown[] } }
+
+describe('query conformance', () => {
+  for (const c of readConformanceJson<QueryCase[]>('query-cases.json')) {
+    it(c.name, () => {
+      expect({ history: parseHistory(c.body.history), actions: parseManifest(c.body.actions) }).toEqual(c.expected)
     })
   }
 })
