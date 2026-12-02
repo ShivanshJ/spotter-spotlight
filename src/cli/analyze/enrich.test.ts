@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { enrichRoutes, isPlaceholderDescription, placeholderDescription, toInsight, buildPagePrompt } from './enrich'
+import { enrichRoutes, toInsight, buildPagePrompt } from './enrich'
 import { SourceReader, type InspectedRoute } from './page-inspect'
 
 function route(path: string, extra: Partial<InspectedRoute> = {}): InspectedRoute {
@@ -34,40 +34,44 @@ function fakeClient(reply: (prompt: string) => unknown) {
 
 const options = { rootDir: '/app', reader: new SourceReader() }
 
-describe('placeholders', () => {
-  it('recognises generated and empty descriptions', () => {
-    expect(placeholderDescription('/settings/billing')).toBe('Settings Billing page')
-    expect(isPlaceholderDescription('/settings/billing', 'Settings Billing page')).toBe(true)
-    expect(isPlaceholderDescription('/settings/billing', '/settings/billing')).toBe(true)
-    expect(isPlaceholderDescription('/settings/billing', 'Change your plan')).toBe(false)
-  })
-})
-
 describe('toInsight', () => {
-  it('keeps only actions tied to a known control', () => {
+  it('keeps descriptions only for known control ids', () => {
     const insight = toInsight({
       navigable: true,
-      title: 'Billing',
+      title: ' Billing ',
       description: 'Change your plan.',
-      actions: [
-        { name: 'changePlan', description: 'Upgrade or downgrade', control: 'upgradePlanButton' },
-        { name: 'made_up', description: 'Not real', control: 'noSuchControl' },
+      controls: [
+        { id: 'upgrade_plan_button', description: 'Upgrade or downgrade' },
+        { id: 'no_such_control', description: 'Not real' },
       ],
     }, route('/billing'))
-    expect(insight.actions).toEqual([
-      { name: 'change_plan', description: 'Upgrade or downgrade', selector: 'role=button[name="Upgrade plan"]' },
-    ])
-    expect(insight.title).toBe('Billing')
+    expect(insight).toEqual({
+      hidden: false,
+      title: 'Billing',
+      description: 'Change your plan.',
+      keywords: [],
+      controlDescriptions: { upgrade_plan_button: 'Upgrade or downgrade' },
+    })
   })
 
-  it('drops actions and keeps the note for hidden pages', () => {
+  it('keeps at most 6 trimmed, unique keywords', () => {
+    const insight = toInsight({ navigable: true, description: 'd', keywords: [' pay ', 'pay', '', 'a', 'b', 'c', 'd', 'e', 'f'] }, route('/billing'))
+    expect(insight.keywords).toEqual(['pay', 'a', 'b', 'c', 'd', 'e'])
+  })
+
+  it('keeps at most 8 control descriptions', () => {
+    const controls = Array.from({ length: 10 }, (_, n) => ({ key: `c${n}`, selector: `#c${n}`, label: `C${n}` }))
     const insight = toInsight({
-      navigable: false,
-      note: 'Paywall interstitial',
-      description: 'Upgrade prompt',
-      actions: [{ name: 'x', description: 'y', control: 'upgradePlanButton' }],
-    }, route('/paywall'))
-    expect(insight).toMatchObject({ navigable: false, note: 'Paywall interstitial', actions: [] })
+      navigable: true,
+      description: 'd',
+      controls: controls.map(c => ({ id: c.key, description: 'x' })),
+    }, route('/many', { controls }))
+    expect(Object.keys(insight.controlDescriptions)).toHaveLength(8)
+  })
+
+  it('hides the page with the model\'s reason', () => {
+    const insight = toInsight({ navigable: false, note: 'Paywall interstitial', description: 'Upgrade prompt' }, route('/paywall'))
+    expect(insight).toMatchObject({ hidden: true, hiddenReason: 'Paywall interstitial' })
   })
 })
 
@@ -78,11 +82,16 @@ describe('enrichRoutes', () => {
       null,
       options
     )
-    expect(insights.get('/billing')).toMatchObject({ navigable: true, description: 'Billing page', actions: [] })
-    expect(insights.get('/paywall')?.navigable).toBe(false)
-    expect(insights.get('/api/x')?.note).toBe('API endpoint')
-    expect(insights.get('/rules/:id')).toMatchObject({ navigable: true, description: 'Rules detail page' })
-    expect(insights.get('/docs/*')?.navigable).toBe(false)
+    expect(insights.get('/billing')).toEqual({ hidden: false, description: 'Billing: Upgrade plan', keywords: [], controlDescriptions: {} })
+    expect(insights.get('/paywall')?.hidden).toBe(true)
+    expect(insights.get('/api/x')?.hiddenReason).toBe('API endpoint')
+    expect(insights.get('/rules/:id')).toMatchObject({ hidden: false, description: 'Rules: Upgrade plan' })
+    expect(insights.get('/docs/*')?.hidden).toBe(true)
+  })
+
+  it('without a key or controls, writes the placeholder', async () => {
+    const { insights } = await enrichRoutes([route('/rules/:id', { controls: [] })], null, options)
+    expect(insights.get('/rules/:id')?.description).toBe('Rules detail page')
   })
 
   it('tells the model when a page is for one record', () => {
@@ -97,7 +106,6 @@ describe('enrichRoutes', () => {
       note: 'Interstitial',
       title: 'T',
       description: `About ${prompt.split('\n')[0]}`,
-      actions: [],
     }))
     const { insights, failures } = await enrichRoutes(
       [route('/billing'), route('/paywall'), route('/api/x')],
@@ -106,9 +114,9 @@ describe('enrichRoutes', () => {
     )
     expect(failures).toEqual([])
     expect(client.prompts).toHaveLength(2)
-    expect(insights.get('/billing')).toMatchObject({ navigable: true, description: 'About Path: /billing' })
-    expect(insights.get('/paywall')).toMatchObject({ navigable: false, note: 'Interstitial' })
-    expect(insights.get('/api/x')?.note).toBe('API endpoint')
+    expect(insights.get('/billing')).toMatchObject({ hidden: false, description: 'About Path: /billing' })
+    expect(insights.get('/paywall')).toMatchObject({ hidden: true, hiddenReason: 'Interstitial' })
+    expect(insights.get('/api/x')?.hiddenReason).toBe('API endpoint')
   })
 
   it('falls back to placeholders and stops calling after an auth error', async () => {
@@ -119,7 +127,7 @@ describe('enrichRoutes', () => {
     expect(client.prompts).toHaveLength(1)
     expect(failures).toHaveLength(3)
     expect(failures[0].error).toBe('401 Incorrect API key')
-    expect(insights.get('/b')?.description).toBe('B page')
+    expect(insights.get('/b')?.description).toBe('B: Upgrade plan')
   })
 })
 
@@ -128,6 +136,11 @@ describe('buildPagePrompt', () => {
     const prompt = buildPagePrompt(route('/billing'), ['/billing', '/team'], options)
     expect(prompt).toContain('Path: /billing')
     expect(prompt).toContain('Other routes: /team')
-    expect(prompt).toContain('- upgradePlanButton: button "Upgrade plan"')
+    expect(prompt).toContain('- upgrade_plan_button: button "Upgrade plan"')
+  })
+
+  it('shows where a link goes', () => {
+    const controls = [{ key: 'teamLink', selector: 'role=link[name="Team"]', label: 'Team', role: 'link', to: '/team' }]
+    expect(buildPagePrompt(route('/billing', { controls }), [], options)).toContain('- team_link: link "Team" → /team')
   })
 })

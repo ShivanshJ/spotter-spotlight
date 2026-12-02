@@ -4,8 +4,6 @@ import type { InspectedRoute } from './page-inspect'
 
 export type Verdict = { navigable: false; note: string }
 
-export const LEGACY_DYNAMIC_NOTE = "Needs a specific record id, which Spotter can't fill in yet"
-
 const NAME_HINTS: [RegExp, string][] = [
   [/^(health|healthz|healthcheck|ping|status\.json|robots\.txt|sitemap\.xml)$/, 'Health check or machine-readable endpoint'],
   [/^(callback|oauth|oauth2|sso|auth-callback|redirect)$/, 'Auth callback or redirect, not a page users visit directly'],

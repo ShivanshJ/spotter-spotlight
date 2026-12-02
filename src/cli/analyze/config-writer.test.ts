@@ -1,204 +1,165 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fsp from 'fs/promises'
 import path from 'path'
 import os from 'os'
-import { writeConfig } from './config-writer'
-import type { RouteWithDescription } from './config-writer'
+import { hasReviewedPages, writeGraph, type PageDraft } from './config-writer'
+import { parseGraph } from '../../graph/load'
+import type { Control } from './analyzers/extract'
 
-const routes: RouteWithDescription[] = [
-  { path: '/', componentFile: 'page.tsx', selectors: {}, description: 'Home page' },
-  {
-    path: '/settings/appearance',
-    componentFile: 'appearance/page.tsx',
-    selectors: { darkModeToggle: '[data-testid="dark-mode-toggle"]' },
-    description: 'Change theme and appearance settings',
-  },
-]
+const pay: Control = { key: 'payButton', selector: 'role=button[name="Pay"]', label: 'Pay', role: 'button' }
+const menu: Control = { key: 'openMenu', selector: 'role=button[name="Menu"]', label: 'Menu', role: 'button' }
+
+function draft(routePath: string, extra: Partial<PageDraft> = {}): PageDraft {
+  return {
+    path: routePath,
+    componentFile: `/app/src${routePath === '/' ? '/home' : routePath}.tsx`,
+    files: [],
+    controls: [],
+    selectors: {},
+    resourceOnly: false,
+    hidden: false,
+    description: `${routePath} generated`,
+    keywords: [],
+    controlDescriptions: {},
+    ...extra,
+  }
+}
 
 let tmpDir: string
+let outputPath: string
 
 beforeEach(async () => {
   tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'spotter-test-'))
+  outputPath = path.join(tmpDir, 'out', 'spotter.config.json')
 })
 
 afterEach(async () => {
   await fsp.rm(tmpDir, { recursive: true, force: true })
+  vi.restoreAllMocks()
 })
 
-describe('writeConfig', () => {
-  it('writes a valid spotter.config.json', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    await writeConfig(routes, { outputPath })
+const write = (drafts: PageDraft[], shell: { controls: Control[]; pages: string[] } | null = null) =>
+  writeGraph(drafts, { outputPath, rootDir: '/app', shell })
 
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.version).toBe('1')
-    expect(content).not.toHaveProperty('baseUrl')
-    expect(content.routes).toHaveLength(2)
-    expect(content.routes[0].path).toBe('/')
+async function readFile(): Promise<Record<string, unknown> & { pages: Record<string, unknown>[] }> {
+  return JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
+}
+
+async function editFile(edit: (raw: Awaited<ReturnType<typeof readFile>>) => void): Promise<void> {
+  const raw = await readFile()
+  edit(raw)
+  await fsp.writeFile(outputPath, JSON.stringify(raw))
+}
+
+describe('writeGraph', () => {
+  it('writes a graph that parses, with elements, source and derived parents', async () => {
+    await write([
+      draft('/settings'),
+      draft('/settings/billing', { title: 'Billing', controls: [pay], keywords: ['pay'], controlDescriptions: { pay_button: 'Pay the bill' } }),
+    ])
+    const raw = await readFile()
+    expect(() => parseGraph(raw)).not.toThrow()
+    expect(raw.pages[1]).toEqual({
+      path: '/settings/billing',
+      title: 'Billing',
+      description: '/settings/billing generated',
+      keywords: ['pay'],
+      parent: '/settings',
+      elements: [{ id: 'pay_button', label: 'Pay', role: 'button', selector: 'role=button[name="Pay"]', description: 'Pay the bill' }],
+      source: { file: 'src/settings/billing.tsx' },
+    })
+    expect(raw).toMatchObject({ version: '1', surfaces: [], actions: [] })
   })
 
-  it('preserves existing descriptions on merge', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    await writeConfig(routes, { outputPath })
-
-    const updatedRoutes: RouteWithDescription[] = [
-      ...routes,
-      { path: '/new-page', componentFile: 'new.tsx', selectors: {}, description: 'New page' },
-    ]
-    await writeConfig(updatedRoutes, { outputPath })
-
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    const appearance = content.routes.find((r: { path: string }) => r.path === '/settings/appearance')
-    expect(appearance.description).toBe('Change theme and appearance settings')
+  it('replaces a file that does not parse, with a warning', async () => {
+    await fsp.mkdir(path.dirname(outputPath), { recursive: true })
+    await fsp.writeFile(outputPath, JSON.stringify({ version: '1', routes: [] }))
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await write([draft('/')])
+    expect(log.mock.calls[0][0]).toMatch(/^! Replacing .*spotter\.config\.json: This config was written by a pre-release/)
+    expect((await readFile()).pages).toHaveLength(1)
   })
 
-  it('does not overwrite a manually-edited description', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    await writeConfig(routes, { outputPath })
-
-    const existing = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    existing.routes[0].description = 'Manually edited home description'
-    await fsp.writeFile(outputPath, JSON.stringify(existing, null, 2))
-
-    await writeConfig(routes, { outputPath })
-
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.routes[0].description).toBe('Manually edited home description')
+  it('refreshes a label-summary description from an earlier run', async () => {
+    await write([draft('/billing', { controls: [pay], description: 'Billing: Pay' })])
+    await write([draft('/billing', { controls: [pay], description: 'Pay your bills' })])
+    expect((await readFile()).pages[0].description).toBe('Pay your bills')
   })
 
-  it('preserves existing actions and mcpServers on merge', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    await writeConfig(routes, { outputPath })
-
-    const existing = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    existing.actions = [{ intent: 'change theme', type: 'api', endpoint: '/api/prefs', auth: 'session' }]
-    await fsp.writeFile(outputPath, JSON.stringify(existing, null, 2))
-
-    await writeConfig(routes, { outputPath })
-
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.actions).toHaveLength(1)
+  it('keeps a reviewed page\'s description, title, keywords and element descriptions', async () => {
+    await write([draft('/billing', { controls: [pay] })])
+    await editFile(raw => {
+      Object.assign(raw.pages[0], { description: 'Handwritten', title: 'Money', keywords: ['cash'] })
+      ;(raw.pages[0].elements as Record<string, unknown>[])[0].description = 'Reviewed'
+    })
+    await write([draft('/billing', { title: 'Billing', controls: [pay], controlDescriptions: { pay_button: 'Model' } })])
+    expect((await readFile()).pages[0]).toMatchObject({
+      description: 'Handwritten',
+      title: 'Money',
+      keywords: ['cash'],
+      elements: [{ id: 'pay_button', description: 'Reviewed' }],
+    })
   })
 
-  it('creates the output directory if it does not exist', async () => {
-    const outputPath = path.join(tmpDir, 'subdir', 'spotter.config.json')
-    await writeConfig(routes, { outputPath })
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.version).toBe('1')
+  it('keeps hidden: false set by the developer', async () => {
+    await write([draft('/paywall', { hidden: true, hiddenReason: 'Interstitial' })])
+    await editFile(raw => {
+      raw.pages[0].hidden = false
+      delete raw.pages[0].hiddenReason
+    })
+    await write([draft('/paywall', { hidden: true, hiddenReason: 'Interstitial' })])
+    const page = (await readFile()).pages[0]
+    expect(page.hidden).toBe(false)
+    expect(page).not.toHaveProperty('hiddenReason')
   })
 
-  it('derives reachableFrom from existing ancestor routes', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    const nested: RouteWithDescription[] = [
-      { path: '/settings', componentFile: 's.tsx', selectors: {}, description: 'Settings' },
-      { path: '/settings/billing', componentFile: 'b.tsx', selectors: {}, description: 'Billing' },
-    ]
-    await writeConfig(nested, { outputPath })
-
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.routes[0]).not.toHaveProperty('reachableFrom')
-    expect(content.routes[1].reachableFrom).toEqual(['/settings'])
+  it('keeps prior actions, app and custom surfaces', async () => {
+    await write([draft('/')])
+    const custom = { id: 'help_menu', elements: [{ id: 'docs', label: 'Docs' }] }
+    const actions = [{ name: 'invite', description: 'Invite a teammate' }]
+    await editFile(raw => Object.assign(raw, { app: { name: 'Acme' }, actions, surfaces: [custom] }))
+    await write([draft('/')], { controls: [menu], pages: ['/'] })
+    const raw = await readFile()
+    expect(raw).toMatchObject({ app: { name: 'Acme' }, actions })
+    expect((raw.surfaces as { id: string }[]).map(s => s.id)).toEqual(['app_shell', 'help_menu'])
   })
 
-  it('writes title from the discovered page title', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    const titled: RouteWithDescription[] = [
-      { path: '/billing', componentFile: 'b.tsx', selectors: {}, pageTitle: 'Billing', description: 'Billing' },
-    ]
-    await writeConfig(titled, { outputPath })
-
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.routes[0].title).toBe('Billing')
+  it('keeps x- fields on the graph, a page and an element', async () => {
+    await write([draft('/billing', { controls: [pay] })])
+    await editFile(raw => {
+      raw['x-team'] = 'growth'
+      raw.pages[0]['x-owner'] = 'ana'
+      ;(raw.pages[0].elements as Record<string, unknown>[])[0]['x-track'] = true
+    })
+    await write([draft('/billing', { controls: [pay] })])
+    const raw = await readFile()
+    expect(raw['x-team']).toBe('growth')
+    expect(raw.pages[0]['x-owner']).toBe('ana')
+    expect((raw.pages[0].elements as Record<string, unknown>[])[0]['x-track']).toBe(true)
   })
 
-  it('preserves manually authored page actions and reachableFrom on merge', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    await writeConfig(routes, { outputPath })
-
-    const existing = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    existing.routes[1].actions = [{ name: 'toggle_theme', description: 'Toggle dark mode', selector: '[data-testid="x"]' }]
-    existing.routes[1].reachableFrom = ['/custom-parent']
-    await fsp.writeFile(outputPath, JSON.stringify(existing, null, 2))
-
-    await writeConfig(routes, { outputPath })
-
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.routes[1].actions[0].name).toBe('toggle_theme')
-    expect(content.routes[1].reachableFrom).toEqual(['/custom-parent'])
+  it('leaves app_shell.on out when the shell covers every page', async () => {
+    await write([draft('/'), draft('/team')], { controls: [menu], pages: ['/', '/team'] })
+    const [shell] = (await readFile()).surfaces as Record<string, unknown>[]
+    expect(shell).toEqual({
+      id: 'app_shell',
+      description: 'Shared navigation and menus',
+      elements: [{ id: 'open_menu', label: 'Menu', role: 'button', selector: 'role=button[name="Menu"]' }],
+    })
   })
 
-  it('omits actions when none exist', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    await writeConfig(routes, { outputPath })
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.routes[0]).not.toHaveProperty('actions')
-  })
-})
-
-describe('writeConfig: placeholders, hidden routes and generated actions', () => {
-  it('upgrades placeholder descriptions but keeps written ones', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    await writeConfig([
-      { path: '/billing', componentFile: 'b.tsx', selectors: {}, description: 'Billing page' },
-      { path: '/team', componentFile: 't.tsx', selectors: {}, description: 'Invite teammates' },
-    ], { outputPath })
-    await writeConfig([
-      { path: '/billing', componentFile: 'b.tsx', selectors: {}, description: 'Change your plan' },
-      { path: '/team', componentFile: 't.tsx', selectors: {}, description: 'Something new' },
-    ], { outputPath })
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.routes.map((r: { description: string }) => r.description)).toEqual(['Change your plan', 'Invite teammates'])
-  })
-
-  it('writes navigable: false with a note, and keeps the developer\'s choice on re-runs', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    const paywall = { path: '/paywall', componentFile: 'p.tsx', selectors: {}, description: 'Paywall' }
-    await writeConfig([{ ...paywall, navigable: false, note: 'Interstitial' }], { outputPath })
-    let content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.routes[0]).toMatchObject({ navigable: false, note: 'Interstitial' })
-
-    content.routes[0].navigable = true
-    await fsp.writeFile(outputPath, JSON.stringify(content))
-    await writeConfig([{ ...paywall, navigable: false, note: 'Interstitial' }], { outputPath })
-    content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.routes[0].navigable).toBe(true)
-    expect(content.routes[0]).not.toHaveProperty('note')
-  })
-
-  it('adds generated actions only where none exist yet', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    const generated = [{ name: 'change_plan', description: 'Change plan', selector: 'role=button[name="Change plan"]' }]
-    const billing = { path: '/billing', componentFile: 'b.tsx', selectors: {}, description: 'Billing' }
-    await writeConfig([{ ...billing, actions: generated }], { outputPath })
-    const content = JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
-    expect(content.routes[0].actions).toEqual(generated)
-    content.routes[0].actions = [{ name: 'mine', description: 'Mine', selector: '#mine' }]
-    await fsp.writeFile(outputPath, JSON.stringify(content))
-    await writeConfig([{ ...billing, actions: generated }], { outputPath })
-    expect(JSON.parse(await fsp.readFile(outputPath, 'utf-8')).routes[0].actions[0].name).toBe('mine')
+  it('lists the pages app_shell covers when it is not all of them', async () => {
+    await write([draft('/'), draft('/login')], { controls: [menu], pages: ['/'] })
+    expect(((await readFile()).surfaces as Record<string, unknown>[])[0].on).toEqual(['/'])
   })
 })
 
-describe('writeConfig: refreshing unreviewed routes', () => {
-  it('lets a later model run overrule a guess from a no-key run', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    const base = { path: '/paywall', componentFile: 'p.tsx', selectors: {} }
-    await writeConfig([{ ...base, description: 'Paywall page', navigable: false, note: 'guessed' }], { outputPath })
-    const config = await writeConfig([{ ...base, description: 'Upgrade to unlock exports', title: 'Upgrade' }], { outputPath })
-    expect(config.routes[0]).toMatchObject({ description: 'Upgrade to unlock exports', title: 'Upgrade' })
-    expect(config.routes[0].navigable).toBeUndefined()
-  })
-
-  it('un-hides routes an older version hid only for having a record id', async () => {
-    const outputPath = path.join(tmpDir, 'spotter.config.json')
-    const prior = {
-      version: '1', actions: [], mcpServers: [],
-      routes: [{ path: '/projects/:id', description: 'Projects :id page', navigable: false, note: "Needs a specific record id, which Spotter can't fill in yet", selectors: {} }],
-    }
-    await fsp.writeFile(outputPath, JSON.stringify(prior))
-    const config = await writeConfig([{ path: '/projects/:id', componentFile: 'p.tsx', selectors: {}, description: 'Projects detail page' }], { outputPath })
-    expect(config.routes[0]).toMatchObject({ description: 'Projects detail page' })
-    expect(config.routes[0].navigable).toBeUndefined()
-    expect(config.routes[0].note).toBeUndefined()
+describe('hasReviewedPages', () => {
+  it('is false for a missing or generated file and true once a description is written', async () => {
+    expect(await hasReviewedPages(outputPath)).toBe(false)
+    await write([draft('/billing', { description: 'Billing page' })])
+    expect(await hasReviewedPages(outputPath)).toBe(false)
+    await editFile(raw => { raw.pages[0].description = 'Pay bills' })
+    expect(await hasReviewedPages(outputPath)).toBe(true)
   })
 })

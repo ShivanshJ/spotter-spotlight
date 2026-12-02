@@ -1,16 +1,17 @@
 import path from 'path'
 import { detectAnalyzer } from './analyzers/registry'
 import { extractRoutes, type RouteFileSpec } from './analyzers/route-config'
-import { enrichRoutes, isPlaceholderDescription, type EnrichOptions } from './enrich'
-import { inspectApp, SourceReader, type InspectedRoute } from './page-inspect'
+import { enrichRoutes, type EnrichOptions } from './enrich'
+import { inspectApp, SourceReader, type InspectedRoute, type ShellScan } from './page-inspect'
 import { loadTranslations, type Translations } from './i18n'
 import { nameVerdict, ruleVerdict } from './navigable'
-import { writeConfig, type RouteWithDescription } from './config-writer'
+import { writeGraph, type PageDraft } from './config-writer'
+import { isGenerated } from './elements'
 import { listWithMore, plural, relativeTo } from '../util'
 import { displayPath } from '../command'
 import { DEFAULT_MODEL, type LLMConfig } from '../../llm/client'
 import type { DiscoveredRoute } from './analyzers/types'
-import type { SpotterConfig } from '../../types'
+import type { Graph } from '../../graph/schema'
 
 export type AnalyzeOptions = {
   rootDir: string
@@ -36,6 +37,13 @@ function isExcluded(routePath: string, exclude: string[]): boolean {
   })
 }
 
+// The shell surface already offers its controls on every page it covers, so a page's copy is dropped.
+function withoutShellControls(pages: InspectedRoute[], shell: ShellScan | null): InspectedRoute[] {
+  if (!shell) return pages
+  const shared = new Set(shell.controls.map(c => c.selector))
+  return pages.map(p => ({ ...p, controls: p.controls.filter(c => !shared.has(c.selector)) }))
+}
+
 function hiddenReason(route: InspectedRoute): string | undefined {
   return (ruleVerdict(route) ?? nameVerdict(route.path))?.note
 }
@@ -48,14 +56,13 @@ class AnalyzeRun {
   async run(): Promise<InspectedRoute[]> {
     const { framework, routes } = this.excludeRoutes(await this.discover())
     const translations = this.readTranslations()
-    const { pages } = inspectApp(routes, this.options.rootDir, { reader: this.reader, translations })
+    const scan = inspectApp(routes, this.options.rootDir, { reader: this.reader, translations })
+    const pages = withoutShellControls(scan.pages, scan.shell)
     if (this.options.dryRun) {
-      this.printDryRun(framework, pages, translations)
+      this.printDryRun(framework, { pages, shell: scan.shell }, translations)
       return pages
     }
-    const controls = pages.reduce((n, r) => n + r.controls.length, 0)
-    if (controls > 0) this.log(`✓ Found ${plural(controls, 'control')} (buttons, tabs, menu items)`)
-    this.printSummary(await this.enrichAndWrite(pages))
+    this.printSummary(await this.enrichAndWrite(pages, scan.shell))
     return pages
   }
 
@@ -105,7 +112,8 @@ class AnalyzeRun {
     return translations
   }
 
-  private printDryRun(framework: string | null, pages: InspectedRoute[], translations: Translations | null): void {
+  private printDryRun(framework: string | null, scan: { pages: InspectedRoute[]; shell: ShellScan | null }, translations: Translations | null): void {
+    const { pages, shell } = scan
     if (this.options.json) {
       console.log(JSON.stringify({
         framework,
@@ -118,6 +126,7 @@ class AnalyzeRun {
           hidden: hiddenReason(r),
           controls: r.controls,
         })),
+        shell: shell ? { pages: shell.pages, controls: shell.controls } : null,
       }, null, 2))
       return
     }
@@ -128,7 +137,7 @@ class AnalyzeRun {
     console.log('\n(dry run: nothing written)')
   }
 
-  private async enrichAndWrite(pages: InspectedRoute[]): Promise<SpotterConfig> {
+  private async enrichAndWrite(pages: InspectedRoute[], shell: ShellScan | null): Promise<Graph> {
     const { llmConfig, rootDir, client, outputPath } = this.options
     if (llmConfig && pages.length) this.log(`  Reading pages with ${llmConfig.model ?? DEFAULT_MODEL}...`)
     const { insights, failures } = await enrichRoutes(pages, llmConfig, { rootDir, reader: this.reader, client })
@@ -136,22 +145,24 @@ class AnalyzeRun {
       this.log(`! The model failed on ${plural(failures.length, 'page')}: ${failures[0].error}`)
       this.log('  Those pages got placeholder descriptions. Check your key, SPOTTER_LLM_BASE_URL and SPOTTER_LLM_MODEL, then re-run.')
     }
-    const entries: RouteWithDescription[] = pages.map(r => ({ ...r, ...insights.get(r.path)! }))
-    return writeConfig(entries, { outputPath })
+    const drafts: PageDraft[] = pages.map(r => ({ ...r, ...insights.get(r.path)! }))
+    return writeGraph(drafts, { outputPath, rootDir, shell })
   }
 
-  private printSummary(config: SpotterConfig): void {
-    const hidden = config.routes.filter(r => r.navigable === false)
-    const actions = config.routes.reduce((n, r) => n + (r.navigable === false ? 0 : r.actions?.length ?? 0), 0)
-    this.log(`✓ ${plural(config.routes.length - hidden.length, 'page')}${actions ? `, ${plural(actions, 'action')}` : ''}, ${hidden.length} hidden`)
+  private printSummary(graph: Graph): void {
+    const hidden = graph.pages.filter(p => p.hidden === true)
+    this.log(`✓ ${plural(graph.pages.length - hidden.length, 'page')}, ${hidden.length} hidden`)
     if (hidden.length) {
-      const width = Math.min(32, Math.max(...hidden.map(r => r.path.length)))
-      for (const r of hidden) this.log(`    ${r.path.padEnd(width)}  ${r.note ?? ''}`)
-      this.log('  Hidden routes stay in the config with "navigable": false. Set it to true to show one.')
+      const width = Math.min(32, Math.max(...hidden.map(p => p.path.length)))
+      for (const p of hidden) this.log(`    ${p.path.padEnd(width)}  ${p.hiddenReason ?? ''}`)
     }
+    const onPages = graph.pages.reduce((n, p) => n + (p.elements?.length ?? 0), 0)
+    const shared = graph.surfaces.find(s => s.id === 'app_shell')?.elements.length ?? 0
+    this.log(`✓ ${plural(onPages, 'control')} on pages, ${shared} shared (app shell)`)
+    if (hidden.length) this.log('  Hidden pages stay in the config with "hidden": true. Set it to false to show one.')
     const rulesOnly = !this.options.llmConfig
     this.log(`✓ Written to ${displayPath(this.options.outputPath)}${rulesOnly ? ' (rules only)' : ''}`)
-    if (rulesOnly && config.routes.some(r => isPlaceholderDescription(r.path, r.description))) {
+    if (rulesOnly && graph.pages.some(isGenerated)) {
       this.log('  Descriptions are placeholders. Add an LLM key and re-run to fill them in.')
     }
   }

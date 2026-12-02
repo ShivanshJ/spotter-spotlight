@@ -1,68 +1,128 @@
 import fsp from 'fs/promises'
 import path from 'path'
-import type { DiscoveredRoute } from './analyzers/types'
-import type { PageAction, Route, SpotterConfig } from '../../types'
+import { loadGraph, parseGraph } from '../../graph/load'
+import { ElementSchema, PageSchema, SurfaceSchema, type Graph, type GraphElement, type Page, type Surface } from '../../graph/schema'
+import { errorMessage } from '../../errors'
 import { deriveReachableFrom } from './reachability'
-import { isPlaceholderDescription } from './enrich'
-import { LEGACY_DYNAMIC_NOTE } from './navigable'
+import { isGenerated, toElements } from './elements'
+import { displayPath } from '../command'
+import { relativeTo } from '../util'
+import type { PageInsight } from './enrich'
+import type { InspectedRoute, ShellScan } from './page-inspect'
 
-export type RouteWithDescription = DiscoveredRoute & {
-  selectors: Record<string, string>
-  description: string
-  title?: string
-  navigable?: boolean
-  note?: string
-  actions?: PageAction[]
+export type PageDraft = InspectedRoute & PageInsight
+
+export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellScan | null }
+
+const SHELL_ID = 'app_shell'
+const SHELL_DESCRIPTION = 'Shared navigation and menus'
+
+type MergeContext = { prior: Page | undefined; derivedParent: string | undefined; rootDir: string }
+
+type Fields = Record<string, unknown>
+
+function isMissing(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException).code === 'ENOENT'
 }
 
-async function readExisting(outputPath: string): Promise<SpotterConfig | null> {
+async function readPrior(outputPath: string): Promise<Graph | null> {
   try {
-    return JSON.parse(await fsp.readFile(outputPath, 'utf-8')) as SpotterConfig
-  } catch { return null }
-}
-
-function mergeRoute(r: RouteWithDescription, existing: Route | undefined, reachableFrom: string[] | undefined): Route {
-  const legacyHidden = existing?.navigable === false && existing.note === LEGACY_DYNAMIC_NOTE
-  const reviewed = !!existing && !legacyHidden && !isPlaceholderDescription(r.path, existing.description)
-  const keepFlag = existing?.navigable === true || (reviewed && existing?.navigable === false)
-  const navigable = keepFlag ? existing!.navigable : (r.navigable === false ? false : undefined)
-  const note = navigable === false ? (keepFlag ? existing!.note : r.note) : undefined
-  return {
-    path: r.path,
-    navigable,
-    note,
-    title: reviewed ? existing!.title ?? r.title ?? r.pageTitle : r.title ?? existing?.title ?? r.pageTitle,
-    description: reviewed ? existing!.description : r.description,
-    reachableFrom: existing?.reachableFrom ?? reachableFrom,
-    actions: existing?.actions ?? (r.actions?.length ? r.actions : undefined),
-    selectors: r.selectors,
+    return await loadGraph(outputPath)
+  } catch (err) {
+    if (!isMissing(err)) console.log(`! Replacing ${displayPath(outputPath)}: ${errorMessage(err)}`)
+    return null
   }
 }
 
-export async function hasReviewedRoutes(outputPath: string): Promise<boolean> {
-  const existing = await readExisting(outputPath)
-  return !!existing?.routes.some(r => !isPlaceholderDescription(r.path, r.description))
+// Fields the format doesn't define (extensions, `x-*`), which a re-run keeps as written.
+function unknownFields(value: object | undefined, known: { shape: object }): Fields {
+  const knownKeys = new Set(Object.keys(known.shape))
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([key]) => !knownKeys.has(key)))
 }
 
-export async function writeConfig(
-  routes: RouteWithDescription[],
-  options: { outputPath: string }
-): Promise<SpotterConfig> {
-  const prior = await readExisting(options.outputPath)
-  const priorByPath = new Map(prior?.routes.map(r => [r.path, r]) ?? [])
+function clean<T extends Fields>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
+}
 
-  const derivedReachableFrom = deriveReachableFrom(routes.map(r => r.path))
+function describedById(elements: GraphElement[] | undefined): Record<string, string> {
+  return Object.fromEntries((elements ?? []).flatMap(e => (e.description ? [[e.id, e.description]] : [])))
+}
 
-  const mergedRoutes = routes.map(r => mergeRoute(r, priorByPath.get(r.path), derivedReachableFrom.get(r.path)))
+// New elements keep the unknown fields of the prior element with the same id.
+function withPriorExtras(elements: GraphElement[], prior: GraphElement[] | undefined): GraphElement[] {
+  const priorById = new Map((prior ?? []).map(e => [e.id, e]))
+  return elements.map(e => ({ ...unknownFields(priorById.get(e.id), ElementSchema), ...e }))
+}
 
-  const config: SpotterConfig = {
+function mergePage(draft: PageDraft, context: MergeContext): Page {
+  const { prior, derivedParent, rootDir } = context
+  const reviewed = !!prior && !isGenerated(prior)
+  const keepHidden = prior?.hidden === false || (reviewed && prior?.hidden === true)
+  const hidden = keepHidden ? prior!.hidden : draft.hidden ? true : undefined
+  const hiddenReason = hidden === true ? (keepHidden ? prior!.hiddenReason : draft.hiddenReason) : undefined
+  const descriptions = { ...draft.controlDescriptions, ...(reviewed ? describedById(prior!.elements) : {}) }
+  const elements = withPriorExtras(toElements(draft.controls, descriptions), prior?.elements)
+  const title = reviewed ? prior!.title ?? draft.title : draft.title ?? prior?.title
+  const keywords = reviewed ? prior!.keywords ?? draft.keywords : draft.keywords
+  return clean({
+    ...unknownFields(prior, PageSchema),
+    path: draft.path,
+    title,
+    description: reviewed ? prior!.description : draft.description,
+    keywords: keywords?.length ? keywords : undefined,
+    parent: prior?.parent ?? derivedParent,
+    elements: elements.length ? elements : undefined,
+    hidden,
+    hiddenReason,
+    source: { file: relativeTo(rootDir, draft.componentFile) },
+  })
+}
+
+function shellSurface(shell: ShellScan, prior: Surface | undefined, pagePaths: string[]): Surface {
+  const everyPage = pagePaths.every(p => shell.pages.includes(p))
+  const elements = toElements(shell.controls, describedById(prior?.elements))
+  return clean({
+    ...unknownFields(prior, SurfaceSchema),
+    id: SHELL_ID,
+    description: prior?.description ?? SHELL_DESCRIPTION,
+    on: everyPage ? undefined : shell.pages,
+    elements: withPriorExtras(elements, prior?.elements),
+  })
+}
+
+function mergeSurfaces(prior: Graph | null, shell: ShellScan | null | undefined, pagePaths: string[]): Surface[] {
+  const priorShell = prior?.surfaces.find(s => s.id === SHELL_ID)
+  const kept = prior?.surfaces.filter(s => s.id !== SHELL_ID) ?? []
+  return shell ? [shellSurface(shell, priorShell, pagePaths), ...kept] : kept
+}
+
+export async function hasReviewedPages(outputPath: string): Promise<boolean> {
+  try {
+    return (await loadGraph(outputPath)).pages.some(p => !isGenerated(p))
+  } catch {
+    return false
+  }
+}
+
+// The graph goes through `parseGraph` before it is saved: a file it rejects is an analyzer bug, never something to write.
+export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Promise<Graph> {
+  const prior = await readPrior(options.outputPath)
+  const priorByPath = new Map(prior?.pages.map(p => [p.path, p]) ?? [])
+  const paths = drafts.map(d => d.path)
+  const derivedParents = deriveReachableFrom(paths)
+  const pages = drafts.map(draft => mergePage(draft, {
+    prior: priorByPath.get(draft.path),
+    derivedParent: derivedParents.get(draft.path)?.[0],
+    rootDir: options.rootDir,
+  }))
+  const graph = parseGraph({
+    ...prior,
     version: '1',
-    routes: mergedRoutes,
+    pages,
+    surfaces: mergeSurfaces(prior, options.shell, paths),
     actions: prior?.actions ?? [],
-    mcpServers: prior?.mcpServers ?? [],
-  }
-
+  })
   await fsp.mkdir(path.dirname(options.outputPath), { recursive: true })
-  await fsp.writeFile(options.outputPath, JSON.stringify(config, null, 2) + '\n', 'utf-8')
-  return config
+  await fsp.writeFile(options.outputPath, JSON.stringify(graph, null, 2) + '\n', 'utf-8')
+  return graph
 }

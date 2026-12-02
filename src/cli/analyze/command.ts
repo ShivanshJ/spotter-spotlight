@@ -3,7 +3,7 @@ import { DEFAULT_MODEL } from '../../llm/client'
 import { CliError, CONFIG_FILE, type Command } from '../command'
 import { ensureLLMSettings, terminalIO } from '../llm/setup'
 import { analyze } from './analyze'
-import { hasReviewedRoutes } from './config-writer'
+import { hasReviewedPages } from './config-writer'
 import type { LLMSettings } from '../llm/settings'
 import type { RouteFileSpec } from './analyzers/route-config'
 
@@ -18,7 +18,7 @@ async function llmSettings(rootDir: string, outputPath: string, model?: string):
     model,
     purpose: "analyze sends each page's source code to the model, once, to write descriptions and actions.",
   })
-  if (!settings.config && !terminalIO().interactive && !(await hasReviewedRoutes(outputPath))) {
+  if (!settings.config && !terminalIO().interactive && !(await hasReviewedPages(outputPath))) {
     throw new CliError('No LLM key. Set OPENAI_API_KEY or ANTHROPIC_API_KEY, or pass --no-llm for rules only.')
   }
   return settings

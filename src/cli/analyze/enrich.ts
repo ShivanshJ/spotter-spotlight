@@ -1,17 +1,19 @@
 import { z } from 'zod'
 import { completeJson, createLLMClient, DEFAULT_MODEL, type ChatClient, type LLMConfig } from '../../llm/client'
 import { errorMessage } from '../../errors'
-import type { PageAction } from '../../types'
+import { inline } from '../../agent/text'
 import type { InspectedRoute, SourceReader } from './page-inspect'
 import { nameVerdict, ruleVerdict } from './navigable'
 import { mapLimit, relativeTo } from '../util'
+import { labelSummary, toElements } from './elements'
 
 export type PageInsight = {
-  navigable: boolean
-  note?: string
+  hidden: boolean
+  hiddenReason?: string
   title?: string
   description: string
-  actions: PageAction[]
+  keywords: string[]
+  controlDescriptions: Record<string, string>
 }
 
 export type EnrichResult = {
@@ -27,41 +29,29 @@ export type EnrichOptions = {
   client?: ChatClient
 }
 
-const MAX_ACTIONS = 6
-
-export function placeholderDescription(routePath: string): string {
-  const segments = routePath.split('/').filter(Boolean)
-  if (segments.length === 0) return 'Home page'
-  const words = segments.filter(s => !/^[:*]/.test(s)).map(s => s.charAt(0).toUpperCase() + s.slice(1))
-  return words.join(' ') + (segments.some(s => s.startsWith(':')) ? ' detail page' : ' page')
-}
-
-export function isPlaceholderDescription(routePath: string, description: string | undefined): boolean {
-  return !description || description === routePath || description === placeholderDescription(routePath)
-}
+const MAX_KEYWORDS = 6
+const MAX_CONTROL_DESCRIPTIONS = 8
 
 const InsightSchema = z.object({
   navigable: z.boolean(),
   note: z.string().optional().nullable(),
   title: z.string().optional().nullable(),
   description: z.string().min(1),
-  actions: z.array(z.object({
-    name: z.string(),
-    description: z.string(),
-    control: z.string(),
-  })).optional().nullable(),
+  keywords: z.array(z.string()).optional().nullable(),
+  controls: z.array(z.object({ id: z.string(), description: z.string() })).optional().nullable(),
 })
 
 const SYSTEM_PROMPT = `You map a web app's pages for an in-app assistant. Users type requests like "change my plan" or "invite a teammate"; the assistant takes them to the right page and highlights the right control.
 
 You get one route: its path, the other routes in the app, the controls found in the page's code, and the code itself.
 
-Return JSON: {"navigable": true|false, "note": "...", "title": "...", "description": "...", "actions": [{"name": "snake_case_name", "description": "...", "control": "<control key>"}]}
+Return JSON: {"navigable": true|false, "note": "...", "title": "...", "description": "...", "keywords": ["..."], "controls": [{"id": "<control id>", "description": "..."}]}
 
-- navigable: false when this is not a page a user would ask to be taken to: redirects, interstitials (loading screens, paywalls, upsell walls), auth callbacks, logout, error pages, internal test or debug pages, routes that render no UI. When false, "note" says why in a few words and "actions" is empty.
+- navigable: false when this is not a page a user would ask to be taken to: redirects, interstitials (loading screens, paywalls, upsell walls), auth callbacks, logout, error pages, internal test or debug pages, routes that render no UI. When false, "note" says why in a few words.
 - title: the page name a user would say, e.g. "Billing" or "Team members".
 - description: one sentence in the words a user would type, naming the main things they can see or do here. No implementation details, and don't just repeat the path.
-- actions: up to ${MAX_ACTIONS} things a user can do on this page, each tied to one control from the list by its key. Use only keys from the list. Skip generic controls (close, cancel, back, open menu) and links to other pages. Empty when nothing fits.`
+- keywords: up to ${MAX_KEYWORDS} words or short phrases users would type for this page that the description doesn't contain, e.g. "pay", "upgrade" for billing.
+- controls: up to ${MAX_CONTROL_DESCRIPTIONS} {"id": "<control id>", "description": "what the user can do with it"} for the controls that matter. Use only ids from the list. Skip generic controls (close, cancel, back).`
 
 function sourceExcerpt(route: InspectedRoute, options: EnrichOptions): string {
   const budget = options.maxSourceChars ?? 12_000
@@ -86,45 +76,52 @@ function recordNote(routePath: string): string {
 }
 
 export function buildPagePrompt(route: InspectedRoute, allPaths: string[], options: EnrichOptions): string {
-  const controls = route.controls.length
-    ? route.controls.map(c => `- ${c.key}: ${c.role ?? 'element'} "${c.label}"`).join('\n')
+  const elements = toElements(route.controls)
+  const controls = elements.length
+    ? elements.map(e => `- ${e.id}: ${e.role ?? 'element'} "${e.label}"${e.to ? ` → ${e.to}` : ''}`).join('\n')
     : '(none found)'
   const others = allPaths.filter(p => p !== route.path).slice(0, 80).join(', ')
   return `Path: ${route.path}${recordNote(route.path)}\nOther routes: ${others || '(none)'}\n\nControls:\n${controls}\n\nCode:\n${sourceExcerpt(route, options)}`
 }
 
-function snakeCase(name: string): string {
-  return name.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase()
+function uniqueTexts(texts: string[], max: number): string[] {
+  return [...new Set(texts.map(inline).filter(Boolean))].slice(0, max)
+}
+
+function controlDescriptions(controls: { id: string; description: string }[], route: InspectedRoute): Record<string, string> {
+  const known = new Set(toElements(route.controls).map(e => e.id))
+  const described: Record<string, string> = {}
+  for (const c of controls) {
+    const description = inline(c.description)
+    if (!known.has(c.id) || !description || c.id in described) continue
+    if (Object.keys(described).length >= MAX_CONTROL_DESCRIPTIONS) break
+    described[c.id] = description
+  }
+  return described
 }
 
 export function toInsight(raw: unknown, route: InspectedRoute): PageInsight {
   const parsed = InsightSchema.parse(raw)
-  const byKey = new Map(route.controls.map(c => [c.key, c]))
-  const seen = new Set<string>()
-  const actions: PageAction[] = []
-  for (const a of parsed.navigable ? parsed.actions ?? [] : []) {
-    const control = byKey.get(a.control)
-    const name = snakeCase(a.name)
-    if (!control || !name || seen.has(name) || actions.length >= MAX_ACTIONS) continue
-    seen.add(name)
-    actions.push({ name, description: a.description.trim(), selector: control.selector })
-  }
+  const note = parsed.note ? inline(parsed.note) : ''
+  const title = parsed.title ? inline(parsed.title) : ''
   return {
-    navigable: parsed.navigable,
-    ...(parsed.navigable || !parsed.note ? {} : { note: parsed.note.trim() }),
-    ...(parsed.title ? { title: parsed.title.trim() } : {}),
-    description: parsed.description.trim(),
-    actions,
+    hidden: !parsed.navigable,
+    ...(!parsed.navigable && note ? { hiddenReason: note } : {}),
+    ...(title ? { title } : {}),
+    description: inline(parsed.description),
+    keywords: uniqueTexts(parsed.keywords ?? [], MAX_KEYWORDS),
+    controlDescriptions: controlDescriptions(parsed.controls ?? [], route),
   }
 }
 
 function offlineInsight(route: InspectedRoute): PageInsight {
   const verdict = ruleVerdict(route) ?? nameVerdict(route.path)
   return {
-    navigable: !verdict,
-    ...(verdict ? { note: verdict.note } : {}),
-    description: placeholderDescription(route.path),
-    actions: [],
+    hidden: !!verdict,
+    ...(verdict ? { hiddenReason: verdict.note } : {}),
+    description: labelSummary({ path: route.path, title: route.pageTitle }, route.controls.map(c => c.label)),
+    keywords: [],
+    controlDescriptions: {},
   }
 }
 
