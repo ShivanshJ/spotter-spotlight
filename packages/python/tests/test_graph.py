@@ -93,13 +93,18 @@ def test_rejects_null_on_a_declared_optional_field():
         parse_graph({"version": "1", "pages": [{"path": "/", "title": None}]})
 
 
-def test_reads_camel_case_names_only():
-    graph = parse_graph({"version": "1", "pages": [{"path": "/", "hidden_reason": "paywall"}]})
-    assert graph.pages[0].hidden_reason is None
+def test_rejects_python_names():
+    with pytest.raises(ValueError, match="hidden_reason: use hiddenReason"):
+        parse_graph({"version": "1", "pages": [{"path": "/", "hidden_reason": "paywall"}]})
+
+
+def test_dumps_defaulted_surfaces_and_actions():
+    dumped = parse_graph({"version": "1", "pages": []}).model_dump(by_alias=True, exclude_unset=True)
+    assert dumped == {"version": "1", "pages": [], "surfaces": [], "actions": []}
 
 
 def test_keeps_unknown_fields_set_to_null():
-    raw = {"version": "1", "x-note": None, "pages": [{"path": "/", "x-owner": None}]}
+    raw = {"version": "1", "x-note": None, "pages": [{"path": "/", "x-owner": None}], "surfaces": [], "actions": []}
     assert parse_graph(raw).model_dump(by_alias=True, exclude_unset=True) == raw
 
 

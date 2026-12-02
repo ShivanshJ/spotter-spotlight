@@ -32,15 +32,19 @@ PathPattern = Annotated[str, _matching(PATH)]
 
 
 class _Model(BaseModel):
-    """Fields are read by their camelCase name only. A declared optional field may be left out but not
-    set to null, as zod's ``.optional()`` rejects null; unknown fields keep whatever they hold."""
+    """Fields are read by their camelCase name only, and a Python name like ``hidden_reason`` is an error.
+    A declared optional field may be left out but not set to null, as zod's ``.optional()`` rejects null.
+    Unknown fields keep whatever they hold."""
 
     model_config = ConfigDict(alias_generator=to_camel, extra="allow", strict=True)
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_null_fields(cls, raw: Any) -> Any:
+    def _reject_null_and_python_names(cls, raw: Any) -> Any:
         if isinstance(raw, dict):
+            for name, info in cls.model_fields.items():
+                if info.alias and info.alias != name and name in raw:
+                    raise ValueError(f"{name}: use {info.alias}")
             nulls = [f.alias for f in cls.model_fields.values() if f.alias in raw and raw[f.alias] is None]
             if nulls:
                 raise ValueError(f"{', '.join(nulls)} may be left out but not null")
@@ -154,6 +158,9 @@ def parse_graph(raw: Any) -> Graph:
         raise ValueError(_OUTDATED)
     if isinstance(raw, list) or (isinstance(raw, dict) and raw.get("version") != "1"):
         raise ValueError(f"Unsupported graph version {_version_text(raw)}")
+    if isinstance(raw, dict):
+        # TypeScript's defaults count as set, so a parsed graph dumps them.
+        raw = {**raw, "surfaces": raw.get("surfaces", []), "actions": raw.get("actions", [])}
     graph = Graph.model_validate(raw)
     _reject_parent_cycle(graph.pages)
     return graph

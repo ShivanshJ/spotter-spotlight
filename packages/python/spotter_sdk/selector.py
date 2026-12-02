@@ -5,7 +5,7 @@ import re
 from .ids import ROLE_PATTERN
 
 # JavaScript's `.`: anything but a line terminator.
-_ANY = "[^\n\r  ]"
+_ANY = "[^\n\r\u2028\u2029]"
 _ROLE_SELECTOR = re.compile(rf'role=({ROLE_PATTERN})\[name="((?:[^"\\]|\\{_ANY})*)"\]')
 _ESCAPED = re.compile(rf"\\({_ANY})")
 
