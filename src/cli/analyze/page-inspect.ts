@@ -1,6 +1,6 @@
 // Reads each page component plus the local components it imports (two levels deep) and the
 // controls in them. Components most pages import (app shell, nav bar) are left out of every page and
-// scanned once by `inspectShell`.
+// scanned once into the app shell by `inspectApp`.
 import path from 'path'
 import { readText } from '../files'
 import { resolveSourceFile } from './analyzers/route-config'
@@ -11,6 +11,8 @@ import { translatorFor, type Translations } from './i18n'
 export type InspectOptions = { reader?: SourceReader; translations?: Translations | null }
 
 export type ShellScan = { controls: Control[]; pages: string[] }
+
+export type AppScan = { pages: InspectedRoute[]; shell: ShellScan | null }
 
 export type InspectedRoute = DiscoveredRoute & {
   files: string[]
@@ -36,7 +38,7 @@ export class SourceReader {
   }
 }
 
-type FileWalk = { rootDir: string; reader: SourceReader; skip?: Set<string> }
+type FileWalk = { rootDir: string; reader: SourceReader }
 
 function localImports(file: string, walk: FileWalk): string[] {
   const { rootDir, reader } = walk
@@ -50,7 +52,6 @@ function localImports(file: string, walk: FileWalk): string[] {
 }
 
 function pageFiles(entry: string, walk: FileWalk): string[] {
-  const skip = walk.skip ?? new Set<string>()
   const files = [entry]
   let frontier = [entry]
   for (let depth = 0; depth < MAX_DEPTH && frontier.length; depth++) {
@@ -58,7 +59,7 @@ function pageFiles(entry: string, walk: FileWalk): string[] {
     for (const file of frontier) {
       for (const imported of localImports(file, walk)) {
         if (files.length >= MAX_FILES_PER_PAGE) return files
-        if (files.includes(imported) || skip.has(imported)) continue
+        if (files.includes(imported)) continue
         files.push(imported)
         next.push(imported)
       }
@@ -68,14 +69,15 @@ function pageFiles(entry: string, walk: FileWalk): string[] {
   return files
 }
 
-function sharedComponents(routes: DiscoveredRoute[], rootDir: string, reader: SourceReader): Set<string> {
+// A component imported by at least half the pages (and by at least 4) is part of the app shell.
+const SHELL_MIN_PAGES = 4
+
+function sharedComponents(walks: string[][]): Set<string> {
   const pageCount = new Map<string, number>()
-  for (const r of routes) {
-    for (const f of new Set(pageFiles(r.componentFile, { rootDir, reader }).slice(1))) {
-      pageCount.set(f, (pageCount.get(f) ?? 0) + 1)
-    }
+  for (const files of walks) {
+    for (const f of new Set(files.slice(1))) pageCount.set(f, (pageCount.get(f) ?? 0) + 1)
   }
-  const threshold = Math.max(4, Math.ceil(routes.length / 2))
+  const threshold = Math.max(SHELL_MIN_PAGES, Math.ceil(walks.length / 2))
   return new Set([...pageCount].filter(([, n]) => n >= threshold).map(([f]) => f))
 }
 
@@ -95,12 +97,15 @@ function controlsIn(files: Iterable<string>, reader: SourceReader, translations:
   return [...byKey.values()]
 }
 
-export function inspectPages(routes: DiscoveredRoute[], rootDir: string, options: InspectOptions = {}): InspectedRoute[] {
+// Walks each page's files once, then splits them into page controls and the app shell.
+export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: InspectOptions = {}): AppScan {
   const reader = options.reader ?? new SourceReader()
-  const shared = sharedComponents(routes, rootDir, reader)
-  return routes.map(r => {
-    const files = pageFiles(r.componentFile, { rootDir, reader, skip: shared })
-    const controls = controlsIn(files, reader, options.translations ?? null)
+  const translations = options.translations ?? null
+  const walks = routes.map(r => pageFiles(r.componentFile, { rootDir, reader }))
+  const shared = sharedComponents(walks)
+  const pages = routes.map((r, n) => {
+    const files = walks[n].filter(f => !shared.has(f))
+    const controls = controlsIn(files, reader, translations)
     return {
       ...r,
       files,
@@ -109,16 +114,14 @@ export function inspectPages(routes: DiscoveredRoute[], rootDir: string, options
       resourceOnly: isResourceOnly(reader.read(r.componentFile)),
     }
   })
+  return { pages, shell: shellOf({ routes, walks, shared }, reader, translations) }
 }
 
-// The components most pages import, scanned once, and the paths of the pages that show them.
-export function inspectShell(routes: DiscoveredRoute[], rootDir: string, options: InspectOptions = {}): ShellScan | null {
-  const reader = options.reader ?? new SourceReader()
-  const shared = sharedComponents(routes, rootDir, reader)
-  const controls = controlsIn(shared, reader, options.translations ?? null)
+type ShellParts = { routes: DiscoveredRoute[]; walks: string[][]; shared: Set<string> }
+
+function shellOf(parts: ShellParts, reader: SourceReader, translations: Translations | null): ShellScan | null {
+  const controls = controlsIn(parts.shared, reader, translations)
   if (controls.length === 0) return null
-  const pages = routes
-    .filter(r => pageFiles(r.componentFile, { rootDir, reader }).some(f => shared.has(f)))
-    .map(r => r.path)
+  const pages = parts.routes.filter((_, n) => parts.walks[n].some(f => parts.shared.has(f))).map(r => r.path)
   return { controls, pages }
 }

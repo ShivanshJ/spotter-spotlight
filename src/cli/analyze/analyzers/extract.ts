@@ -38,8 +38,11 @@ const MENU_ITEM_TAG = /^([A-Z]\w*)?MenuItem$/
 const TAB_TAG = /^(Tab|TabsTrigger)$/
 const LINK_TAG = /^(a|Link|NavLink|RouterLink|router-link)$/
 const TRIGGER_TAG = /(Dialog|Modal|Sheet|Popover|Drawer|Menu)Trigger$/
-const NAVIGATE_CALL = /\b(?:navigate|router\.push|push)\(\s*['"`](\/[^'"`]*)['"`]/
-const OPEN_SETTER = /\bset\w*(?:Open|Show|Visible|Expanded)\w*\(\s*(?:true|!)/
+// Router navigation only: `items.push('/tmp')` is an array, not a route change.
+const NAVIGATE_CALL = /(?:\bnavigate|\brouter\.push|\bhistory\.push|(?<![\w.])push)\(\s*['"`](\/[^'"`]*)['"`]/
+// `setInviteOpen(true)`, `setShowFilters(!showFilters)`, `setOpen(o => !o)`; not `setOpenedAt(true)`.
+const OPEN_SETTER = /\bset(?:Is)?(?:\w*(?:Open|Show|Visible|Expanded)|Show\w*)\(\s*(?:true\b|!|\w+\s*=>\s*!)/
+const TEMPLATE_HOLE = '${'
 const MAX_LABEL = 40
 
 type Navigation = { to?: string; href?: string; reveals?: boolean }
@@ -57,10 +60,15 @@ function linkTarget(el: JsxElement): Navigation | undefined {
   return to ? { to, href } : undefined
 }
 
+function navigatedTo(source: string): string | undefined {
+  const target = NAVIGATE_CALL.exec(source)?.[1]
+  return target?.includes(TEMPLATE_HOLE) ? undefined : staticPath(target)
+}
+
 function navigationOf(el: JsxElement): Navigation {
   const link = linkTarget(el)
   if (link) return link
-  const called = staticPath(NAVIGATE_CALL.exec(el.source)?.[1])
+  const called = navigatedTo(el.source)
   if (called) return { to: called }
   return TRIGGER_TAG.test(el.tag) || OPEN_SETTER.test(el.source) ? { reveals: true } : {}
 }
@@ -174,6 +182,7 @@ function controlOf(el: JsxElement): Control | null {
   }
 }
 
+// A link's role selector survives a router basename and hash routing; its raw href is the last resort.
 function handleOf(el: JsxElement, nav: Navigation): Control | null {
   const role = roleOf(el, nav)
   const testId = el.attrs.get('data-testid') ?? el.attrs.get('data-test-id') ?? el.attrs.get('data-cy')
@@ -189,8 +198,8 @@ function handleOf(el: JsxElement, nav: Navigation): Control | null {
   }
   if (ariaLabel) return { key: toCamelCase(ariaLabel), selector: `[aria-label="${cssString(ariaLabel)}"]`, ...base }
   if (id && /^[A-Za-z][\w-]*$/.test(id) && (role || text)) return { key: toCamelCase(id), selector: `#${id}`, ...base }
-  if (nav.href && text) return { key: toCamelCase(`${text} link`), selector: `a[href="${cssString(nav.href)}"]`, ...base }
   if (role && text) return { key: toCamelCase(`${text} ${role}`), selector: roleSelector(role, text), ...base }
+  if (nav.href && nav.to) return { key: toCamelCase(`${nav.to} link`), selector: `a[href="${cssString(nav.href)}"]`, label: nav.to, role: 'link' }
   return null
 }
 

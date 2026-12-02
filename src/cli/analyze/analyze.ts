@@ -2,7 +2,7 @@ import path from 'path'
 import { detectAnalyzer } from './analyzers/registry'
 import { extractRoutes, type RouteFileSpec } from './analyzers/route-config'
 import { enrichRoutes, isPlaceholderDescription, type EnrichOptions } from './enrich'
-import { inspectPages, SourceReader, type InspectedRoute } from './page-inspect'
+import { inspectApp, SourceReader, type InspectedRoute } from './page-inspect'
 import { loadTranslations, type Translations } from './i18n'
 import { nameVerdict, ruleVerdict } from './navigable'
 import { writeConfig, type RouteWithDescription } from './config-writer'
@@ -48,7 +48,7 @@ class AnalyzeRun {
   async run(): Promise<InspectedRoute[]> {
     const { framework, routes } = this.excludeRoutes(await this.discover())
     const translations = this.readTranslations()
-    const pages = inspectPages(routes, this.options.rootDir, { reader: this.reader, translations })
+    const { pages } = inspectApp(routes, this.options.rootDir, { reader: this.reader, translations })
     if (this.options.dryRun) {
       this.printDryRun(framework, pages, translations)
       return pages

@@ -134,11 +134,15 @@ describe('links', () => {
       <a href="//x.com">Protocol relative</a>
       <Link to={path}>Dynamic</Link>`)
     expect(controls.map(c => [c.label, c.role, c.to, c.selector])).toEqual([
-      ['Billing', 'link', '/settings/billing', 'a[href="/settings/billing"]'],
-      ['Team', 'link', '/team', 'a[href="/team"]'],
-      ['Help', 'link', '/help', 'a[href="/help?x=1"]'],
-      ['Projects', 'link', '/projects', 'a[href="/projects"]'],
+      ['Billing', 'link', '/settings/billing', 'role=link[name="Billing"]'],
+      ['Team', 'link', '/team', 'role=link[name="Team"]'],
+      ['Help', 'link', '/help', 'role=link[name="Help"]'],
+      ['Projects', 'link', '/projects', 'role=link[name="Projects"]'],
     ])
+  })
+  it('falls back to the href for a link without a label', () => {
+    const [c] = extractControls('<Link to="/billing?tab=1"><Icon name="card" /></Link>')
+    expect(c).toMatchObject({ selector: 'a[href="/billing?tab=1"]', label: '/billing', role: 'link', to: '/billing' })
   })
   it('keeps a test id selector and adds to', () => {
     const [c] = extractControls('<Link to="/a" data-testid="go-a">A</Link>')
@@ -149,6 +153,20 @@ describe('links', () => {
       <button onClick={() => navigate('/billing')}>Upgrade</button>
       <Button onClick={() => router.push("/team")}>Team</Button>`)
     expect(controls.map(c => c.to)).toEqual(['/billing', '/team'])
+  })
+  it('reads history.push() and a bare push()', () => {
+    const controls = extractControls(`
+      <button onClick={() => history.push('/a')}>A</button>
+      <button onClick={() => push('/b')}>B</button>`)
+    expect(controls.map(c => c.to)).toEqual(['/a', '/b'])
+  })
+  it('ignores a template path', () => {
+    const [c] = extractControls('<button onClick={() => navigate(`/users/${id}`)}>Open</button>')
+    expect(c.to).toBeUndefined()
+  })
+  it('ignores push on something that is not a router', () => {
+    const [c] = extractControls('<button onClick={() => items.push("/tmp")}>Add</button>')
+    expect(c.to).toBeUndefined()
   })
 })
 
@@ -163,5 +181,13 @@ describe('reveals', () => {
     expect(controls.map(c => [c.label, c.reveals ?? false])).toEqual([
       ['Invite', true], ['Account', true], ['Add member', true], ['Filters', true], ['Save', false],
     ])
+  })
+  it('marks a toggling updater', () => {
+    const [c] = extractControls('<button onClick={() => setOpen(o => !o)}>Menu</button>')
+    expect(c.reveals).toBe(true)
+  })
+  it('ignores a setter whose name only starts with Open', () => {
+    const [c] = extractControls('<button onClick={() => setOpenedAt(true)}>Stamp</button>')
+    expect(c.reveals).toBeUndefined()
   })
 })

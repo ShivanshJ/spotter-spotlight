@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fsp from 'fs/promises'
 import os from 'os'
 import path from 'path'
-import { inspectPages, inspectShell, isResourceOnly } from './page-inspect'
+import { inspectApp, isResourceOnly } from './page-inspect'
 
 let dir: string
 
@@ -18,7 +18,7 @@ function route(p: string, file: string) {
   return { path: p, componentFile: path.join(dir, file), selectors: {} }
 }
 
-describe('inspectPages', () => {
+describe('inspectApp pages', () => {
   it('collects controls from the page and the components it imports', async () => {
     await write('app/routes/billing.tsx', `
       import { PlanCard } from '~/components/plan-card'
@@ -31,7 +31,7 @@ describe('inspectPages', () => {
       export function InvoiceList() { return <button aria-label="Download invoice">↓</button> }`)
     await write('app/lib/money.ts', 'export const formatMoney = (n: number) => String(n)')
 
-    const [billing] = inspectPages([route('/billing', 'app/routes/billing.tsx')], dir)
+    const [billing] = inspectApp([route('/billing', 'app/routes/billing.tsx')], dir).pages
     expect(billing.files.map(f => path.relative(dir, f))).toEqual([
       'app/routes/billing.tsx', 'app/components/plan-card.tsx', 'app/components/invoice-list.tsx',
     ])
@@ -46,7 +46,7 @@ describe('inspectPages', () => {
     for (const name of ['a', 'b', 'c', 'd']) {
       await write(`app/routes/${name}.tsx`, `import { Nav } from '../components/nav'\nexport default () => <><Nav /><Button>Do ${name}</Button></>`)
     }
-    const routes = inspectPages(['a', 'b', 'c', 'd'].map(n => route(`/${n}`, `app/routes/${n}.tsx`)), dir)
+    const routes = inspectApp(['a', 'b', 'c', 'd'].map(n => route(`/${n}`, `app/routes/${n}.tsx`)), dir).pages
     expect(Object.keys(routes[0].selectors)).toEqual(['doAButton'])
   })
 
@@ -58,7 +58,7 @@ describe('inspectPages', () => {
   })
 })
 
-describe('inspectShell', () => {
+describe('inspectApp shell', () => {
   const names = ['a', 'b', 'c', 'd', 'e']
   const routes = () => [...names, 'login'].map(n => route(`/${n}`, `app/routes/${n}.tsx`))
 
@@ -73,19 +73,31 @@ describe('inspectShell', () => {
   })
 
   it('scans the shared components once', () => {
-    expect(inspectShell(routes(), dir)?.controls.map(c => [c.label, c.to])).toEqual([['Billing', '/billing'], ['Account', undefined]])
+    expect(inspectApp(routes(), dir).shell?.controls.map(c => [c.label, c.to])).toEqual([['Billing', '/billing'], ['Account', undefined]])
   })
 
   it('lists the pages that show the shell', () => {
-    expect(inspectShell(routes(), dir)?.pages).toEqual(['/a', '/b', '/c', '/d', '/e'])
+    expect(inspectApp(routes(), dir).shell?.pages).toEqual(['/a', '/b', '/c', '/d', '/e'])
   })
 
   it('keeps shell controls out of the page controls', () => {
-    const labels = inspectPages(routes(), dir).flatMap(r => r.controls.map(c => c.label))
+    const labels = inspectApp(routes(), dir).pages.flatMap(r => r.controls.map(c => c.label))
     expect(labels).toEqual(['Do a', 'Do b', 'Do c', 'Do d', 'Do e', 'Sign in'])
   })
 
   it('returns null when no component is shared', () => {
-    expect(inspectShell([route('/login', 'app/routes/login.tsx')], dir)).toBeNull()
+    expect(inspectApp([route('/login', 'app/routes/login.tsx')], dir).shell).toBeNull()
+  })
+
+  it('needs half the pages, and at least 4, to import a component', async () => {
+    const all = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10']
+    const shellAt = async (importers: number) => {
+      for (const [n, name] of all.entries()) {
+        const imports = n < importers ? "import { Shell } from '../components/Shell'\n" : ''
+        await write(`app/routes/${name}.tsx`, `${imports}export default () => <Button>Do ${name}</Button>`)
+      }
+      return inspectApp(all.map(n => route(`/${n}`, `app/routes/${n}.tsx`)), dir).shell?.pages.length ?? 0
+    }
+    expect([await shellAt(4), await shellAt(5)]).toEqual([0, 5])
   })
 })
