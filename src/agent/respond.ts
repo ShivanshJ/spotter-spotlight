@@ -15,8 +15,10 @@ const MAX_CHOICES = 4
 export type RespondContext = { view: View; query: string; actions: GraphAction[]; fileActions: GraphAction[] }
 export type Responded = { response: AgentResponse; routePath?: string; actionName?: string; element?: string; offered?: Offered[]; error?: string }
 
-type Resolved = { reply: NavigateReply | RunReply; label: string; routePath?: string; actionName?: string; element?: string }
+type Resolved = { reply: NavigateReply | RunReply; label: string; routePath?: string; action?: GraphAction; element?: string }
 type Outcome = Resolved | { message: string } | null
+
+const NUMBER_TEXT = /^-?\d+(\.\d+)?$/
 
 function coerceBoolean(value: unknown): boolean | undefined {
   if (value === true || value === 'true') return true
@@ -24,8 +26,8 @@ function coerceBoolean(value: unknown): boolean | undefined {
 }
 
 function coerceNumber(value: unknown): number | undefined {
-  const n = Number(value)
-  return Number.isFinite(n) ? n : undefined
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
+  return typeof value === 'string' && NUMBER_TEXT.test(value) ? Number(value) : undefined
 }
 
 function coerce(param: Param, value: unknown): unknown {
@@ -36,7 +38,7 @@ function coerce(param: Param, value: unknown): unknown {
   return String(value)
 }
 
-export function checkArgs(action: GraphAction, raw: Record<string, unknown>): { args: Record<string, unknown> } | { missing: string } {
+function checkArgs(action: GraphAction, raw: Record<string, unknown>): { args: Record<string, unknown> } | { missing: string } {
   const args: Record<string, unknown> = {}
   for (const [name, param] of Object.entries(action.params ?? {})) {
     const value = coerce(param, raw[name])
@@ -82,7 +84,7 @@ function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
   if (!action) return resolveWhereItLives(decision, context)
   const checked = checkArgs(action, decision.args)
   if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
-  return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, actionName: action.name }
+  return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, action }
 }
 
 function resolve(decision: ChoiceDecision, context: RespondContext): Outcome {
@@ -90,28 +92,28 @@ function resolve(decision: ChoiceDecision, context: RespondContext): Outcome {
 }
 
 function metaOf(resolved: Resolved): Omit<Responded, 'response'> {
-  const { routePath, actionName, element } = resolved
+  const { routePath, element } = resolved
+  const actionName = resolved.action?.name
   return Object.fromEntries(Object.entries({ routePath, actionName, element }).filter(([, v]) => v !== undefined))
 }
 
 function offeredOf(resolved: Resolved): Offered {
-  return { ...(resolved.routePath ? { routePath: resolved.routePath } : {}), ...(resolved.actionName ? { actionName: resolved.actionName } : {}) }
+  return { ...(resolved.routePath ? { routePath: resolved.routePath } : {}), ...(resolved.action ? { actionName: resolved.action.name } : {}) }
 }
 
 function confirmOffer(action: GraphAction, run: RunReply): Responded {
-  const args = Object.entries(run.args).map(([k, v]) => `${k}: ${String(v)}`).join(', ')
   return {
-    response: { type: 'offer', message: `${action.description}${args ? ` (${args})` : ''}?`, choices: [{ label: 'Yes', reply: run }] },
+    response: { type: 'offer', message: `${action.description}?`, choices: [{ label: 'Yes', reply: run }] },
     offered: [{ actionName: action.name }],
   }
 }
 
+// Picking a labelled choice is the consent, so only a lone decision asks first.
 function single(decision: ChoiceDecision, context: RespondContext): Responded {
   const outcome = resolve(decision, context)
   if (!outcome) return answer(NOT_FOUND)
   if ('message' in outcome) return answer(outcome.message)
-  const action = outcome.reply.type === 'run' ? context.actions.find(a => a.name === outcome.actionName) : undefined
-  if (action?.confirm && outcome.reply.type === 'run') return confirmOffer(action, outcome.reply)
+  if (outcome.action?.confirm && outcome.reply.type === 'run') return confirmOffer(outcome.action, outcome.reply)
   return { response: outcome.reply, ...metaOf(outcome) }
 }
 
