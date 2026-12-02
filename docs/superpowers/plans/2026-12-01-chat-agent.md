@@ -1642,7 +1642,7 @@ Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,s
   - `ids.py`: `snake_case`, `words`, `element_id`, `claim_id`, matching `src/graph/ids.ts` exactly.
   - `selector.py`: `role_selector`, `parse_role_selector`, matching `src/graph/selector.ts`.
 
-- [ ] **Step 3: `lookup.py`.** `title_of`, `selector_of`, `is_clickable`, `surfaces_on(graph, page, pattern=None)`, `find_element`, `find_control_to`, `opener_of`, with a `Located` dataclass (`element`, `surface`).
+- [ ] **Step 3: `lookup.py`.** `title_of`, `selector_of`, `is_clickable`, `surfaces_on(graph, page, pattern=None)`, `find_element`, `find_control_to`, `opener_located`, with a `Located` dataclass (`element`, `surface`).
 
 - [ ] **Step 4: `graph_view.py` and `summary.py`.**
   - `graph_view.py`: `build_view(graph, url=None, allow=None) -> GraphView(graph, pattern_of, opened, current)`, plus `page_context` and `current_context`, mirroring `src/agent/view.ts` (current page from the full graph, parents outside the view dropped, static pages win over dynamic fills).
@@ -1768,6 +1768,8 @@ def test_prompt_matches_conformance():
 
 `tests/test_decide.py` runs every case in `conformance/decide-cases.json` through `parse_decision` and compares with `==`.
 
+**From the Task 7 review:** add `conformance/query-cases.json`, request bodies (with `history` and `actions` exactly as the widget sends them) mapped to the parsed history and manifest. TypeScript's `parseHistory`/`parseManifest` and the Python endpoint's parser both run it. Create it here in Task 11, and add the TypeScript runner for it in the same commit.
+
 **From the Task 6 review:** the endpoint never returns raw error text; it answers `Spotter could not process this request`, with the detail in the event's `error`. `query` and `url` must be strings, cut to 2000 code points. An empty query answers `Ask me where to go or what to do.` without calling the model. `role` is logged only when it is a string, cut to 100. `route_filter` allows a page only on a literal `True`, and fails closed on an exception. Event keys are left out when absent. A config path is loaded once and the cached graph is reused; a failed load is dropped so the next request retries.
 
 **Porting traps (from the Task 3 review):**
@@ -1866,7 +1868,7 @@ git add -A && git commit -m "feat(python): chat agent endpoint, shared conforman
   - Replace the current doc's "Routes with params" and route-filter text with the spec's per-request view (its old "keep the first" wording is wrong now: a static page always wins). Keep these sections from the current doc, rewritten for pages: Event log (new fields `element`, `offered`; new `responseType` values), Question file (`action` matches an action or element), and Conformance (the fixture list: `graph.json`, `view-cases.json`, `manifest.json`, `graph-summary.txt`, `summary-cases.json`, `agent-prompt.txt`, `steps-cases.json`, `respond-cases.json`). Drop the Compatibility section and any version history ("v1.1", "v1.3"). This is the first published format.
   - Describe the conversation protocol: request `history` and `actions`, local resolution of offers.
 
-- [ ] **Step 2: `README.md`.**
+- [ ] **Step 2: `README.md`.** Also document: matching is by exact accessible name only, hash-routed apps are supported, what `Spotter.action` does when `execute` returns or throws, and that a full page load in auto mode clears the conversation.
   - Update the intro's agent description to go/do/choose.
   - Show a page with elements in the config example.
   - Add a "Let it act: `Spotter.action`" section with the `change_theme` example and the manifest/trust notes.
@@ -1911,7 +1913,7 @@ git add -A && git commit -m "docs: graph format, chat agent and Spotter.action"
   - docs → Task 12.
 - **Names used across tasks:**
   - `parseGraph`/`loadGraph`, `Graph`/`Page`/`GraphElement`/`Surface`/`GraphAction`/`Param`;
-  - `PageContext`, `Located`, `surfacesOn`/`findElement`/`findControlTo`/`openerOf`/`selectorOf`/`isClickable`/`titleOf`;
+  - `PageContext`, `Located`, `surfacesOn`/`findElement`/`findControlTo`/`openerLocated`/`selectorOf`/`isClickable`/`titleOf`;
   - `View`, `buildView`, `pageContext`, `summarizeView`, `runnableActions`, `buildAgentPrompt`, `parseDecision`, `NOT_FOUND`, `askAgent`, `MAX_TURNS`;
   - `navigateReply`, `breadcrumb`, `StepTarget`, `respond`, `RespondContext`, `Responded`, `OFF_TOPIC`, `MODEL_FAILED`;
   - `answerMessage`, `parseHistory`, `parseManifest`, `matchReply`, `createConversation`, `createActionRegistry`, `BrowserAction`, `toElements`, `labelSummary`, `inspectShell`, `ShellScan`, `writeGraph`, `claimId`.
