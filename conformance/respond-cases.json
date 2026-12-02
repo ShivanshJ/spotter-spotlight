@@ -2032,5 +2032,342 @@
         ]
       }
     }
+  },
+  {
+    "name": "do on a click action whose control is reachable here presses it in place, ignoring args",
+    "url": "https://app.com/projects",
+    "query": "log out",
+    "decision": {
+      "type": "do",
+      "action": "log_out",
+      "args": {
+        "now": true
+      }
+    },
+    "expected": {
+      "routePath": "/projects",
+      "actionName": "log_out",
+      "element": "log_out",
+      "response": {
+        "type": "navigate",
+        "message": "Log out of your account.",
+        "steps": [
+          {
+            "selector": "role=button[name=\"Account\"]",
+            "description": "Account",
+            "interactionType": "click"
+          },
+          {
+            "selector": "role=menuitem[name=\"Log out\"]",
+            "description": "Log out",
+            "interactionType": "press"
+          }
+        ],
+        "path": "/projects",
+        "breadcrumb": [
+          "Projects"
+        ]
+      }
+    }
+  },
+  {
+    "name": "do on a click action on another page goes there and presses it",
+    "url": "https://app.com/projects",
+    "query": "download my invoices",
+    "decision": {
+      "type": "do",
+      "action": "download_invoices"
+    },
+    "expected": {
+      "routePath": "/settings/billing",
+      "actionName": "download_invoices",
+      "element": "download_invoices",
+      "response": {
+        "type": "navigate",
+        "message": "Download all invoices.",
+        "steps": [
+          {
+            "selector": "role=button[name=\"Account\"]",
+            "description": "Account",
+            "interactionType": "click",
+            "path": "/settings/billing"
+          },
+          {
+            "selector": "role=menuitem[name=\"Billing\"]",
+            "description": "Billing",
+            "interactionType": "click",
+            "path": "/settings/billing"
+          },
+          {
+            "selector": "role=button[name=\"Download invoices\"]",
+            "description": "Download invoices",
+            "interactionType": "press"
+          }
+        ],
+        "path": "/settings/billing",
+        "breadcrumb": [
+          "Settings",
+          "Billing"
+        ]
+      }
+    }
+  },
+  {
+    "name": "do on a confirm click action offers Yes with the press",
+    "url": "https://app.com/projects",
+    "query": "cancel my subscription",
+    "decision": {
+      "type": "do",
+      "action": "cancel_subscription"
+    },
+    "expected": {
+      "response": {
+        "type": "offer",
+        "message": "Cancel your subscription?",
+        "choices": [
+          {
+            "label": "Yes",
+            "reply": {
+              "type": "navigate",
+              "message": "Cancel your subscription.",
+              "steps": [
+                {
+                  "selector": "role=button[name=\"Account\"]",
+                  "description": "Account",
+                  "interactionType": "click",
+                  "path": "/settings/billing"
+                },
+                {
+                  "selector": "role=menuitem[name=\"Billing\"]",
+                  "description": "Billing",
+                  "interactionType": "click",
+                  "path": "/settings/billing"
+                },
+                {
+                  "selector": "role=button[name=\"Cancel subscription\"]",
+                  "description": "Cancel subscription",
+                  "interactionType": "press"
+                }
+              ],
+              "path": "/settings/billing",
+              "breadcrumb": [
+                "Settings",
+                "Billing"
+              ]
+            }
+          }
+        ]
+      },
+      "offered": [
+        {
+          "actionName": "cancel_subscription"
+        }
+      ]
+    }
+  },
+  {
+    "name": "a registered action wins over a click action of the same name",
+    "url": "https://app.com/projects",
+    "query": "log out",
+    "manifest": [
+      {
+        "name": "log_out",
+        "description": "Sign out"
+      }
+    ],
+    "decision": {
+      "type": "do",
+      "action": "log_out"
+    },
+    "expected": {
+      "actionName": "log_out",
+      "response": {
+        "type": "run",
+        "action": "log_out",
+        "args": {}
+      }
+    }
+  },
+  {
+    "name": "a click action whose control is gone is not runnable and goes to where it lives",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a"
+        }
+      ],
+      "actions": [
+        {
+          "name": "press_it",
+          "description": "Press it",
+          "page": "/a",
+          "element": "nope",
+          "run": "click"
+        }
+      ]
+    },
+    "url": "https://app.com/",
+    "query": "press it",
+    "decision": {
+      "type": "do",
+      "action": "press_it"
+    },
+    "expected": {
+      "routePath": "/a",
+      "response": {
+        "type": "navigate",
+        "message": "Taking you to A.",
+        "steps": [
+          {
+            "selector": "a[href=\"/a\"]",
+            "description": "Go to A",
+            "interactionType": "click",
+            "path": "/a"
+          }
+        ],
+        "path": "/a",
+        "breadcrumb": [
+          "A"
+        ]
+      }
+    }
+  },
+  {
+    "name": "choose resolves a click action, drops its repeat and keeps going to the same control",
+    "url": "https://app.com/projects",
+    "query": "subscription",
+    "decision": {
+      "type": "choose",
+      "message": "Which one?",
+      "choices": [
+        {
+          "type": "do",
+          "action": "cancel_subscription",
+          "label": "Cancel it"
+        },
+        {
+          "type": "do",
+          "action": "cancel_subscription",
+          "label": "Cancel my plan"
+        },
+        {
+          "type": "go",
+          "page": "/settings/billing",
+          "element": "cancel_subscription",
+          "label": "Show me"
+        },
+        {
+          "type": "do",
+          "action": "log_out"
+        }
+      ]
+    },
+    "expected": {
+      "response": {
+        "type": "offer",
+        "message": "Which one?",
+        "choices": [
+          {
+            "label": "Cancel it",
+            "reply": {
+              "type": "navigate",
+              "message": "Cancel your subscription.",
+              "steps": [
+                {
+                  "selector": "role=button[name=\"Account\"]",
+                  "description": "Account",
+                  "interactionType": "click",
+                  "path": "/settings/billing"
+                },
+                {
+                  "selector": "role=menuitem[name=\"Billing\"]",
+                  "description": "Billing",
+                  "interactionType": "click",
+                  "path": "/settings/billing"
+                },
+                {
+                  "selector": "role=button[name=\"Cancel subscription\"]",
+                  "description": "Cancel subscription",
+                  "interactionType": "press"
+                }
+              ],
+              "path": "/settings/billing",
+              "breadcrumb": [
+                "Settings",
+                "Billing"
+              ]
+            }
+          },
+          {
+            "label": "Show me",
+            "reply": {
+              "type": "navigate",
+              "message": "Taking you to Settings → Billing.",
+              "steps": [
+                {
+                  "selector": "role=button[name=\"Account\"]",
+                  "description": "Account",
+                  "interactionType": "click",
+                  "path": "/settings/billing"
+                },
+                {
+                  "selector": "role=menuitem[name=\"Billing\"]",
+                  "description": "Billing",
+                  "interactionType": "click",
+                  "path": "/settings/billing"
+                },
+                {
+                  "selector": "role=button[name=\"Cancel subscription\"]",
+                  "description": "Cancel subscription",
+                  "interactionType": "none"
+                }
+              ],
+              "path": "/settings/billing",
+              "breadcrumb": [
+                "Settings",
+                "Billing"
+              ]
+            }
+          },
+          {
+            "label": "Log out of your account",
+            "reply": {
+              "type": "navigate",
+              "message": "Log out of your account.",
+              "steps": [
+                {
+                  "selector": "role=button[name=\"Account\"]",
+                  "description": "Account",
+                  "interactionType": "click"
+                },
+                {
+                  "selector": "role=menuitem[name=\"Log out\"]",
+                  "description": "Log out",
+                  "interactionType": "press"
+                }
+              ],
+              "path": "/projects",
+              "breadcrumb": [
+                "Projects"
+              ]
+            }
+          }
+        ]
+      },
+      "offered": [
+        {
+          "routePath": "/settings/billing",
+          "actionName": "cancel_subscription"
+        },
+        {
+          "routePath": "/settings/billing"
+        },
+        {
+          "routePath": "/projects",
+          "actionName": "log_out"
+        }
+      ]
+    }
   }
 ]

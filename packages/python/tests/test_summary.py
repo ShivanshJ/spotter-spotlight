@@ -16,7 +16,7 @@ def _manifest(raw):
 def test_summary_matches_conformance():
     graph = parse_graph(read_conformance_json("graph.json"))
     view = build_view(graph, "https://app.com/settings")
-    actions = runnable_actions(graph, _manifest(read_conformance_json("manifest.json")))
+    actions = runnable_actions(view, _manifest(read_conformance_json("manifest.json")))
     assert summarize_view(view, actions) == read_conformance_text("graph-summary.txt")
 
 
@@ -25,7 +25,7 @@ def test_summary_cases(case):
     graph = parse_graph(case["graph"])
     deny = set(case.get("deny", []))
     view = build_view(graph, case.get("url"), (lambda p: p.path not in deny) if deny else None)
-    assert summarize_view(view, runnable_actions(graph, _manifest(case.get("manifest", [])))) == case["expected"]
+    assert summarize_view(view, runnable_actions(view, _manifest(case.get("manifest", [])))) == case["expected"]
 
 
 def test_text_strips_only_ascii_whitespace():

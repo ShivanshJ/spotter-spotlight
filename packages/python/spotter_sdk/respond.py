@@ -7,11 +7,12 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from .actions import click_target
 from .decide import NOT_FOUND, Decision
 from .graph import GraphAction, GraphElement, Page, Param
 from .js_json import js_number, js_stringify
 from .lookup import Located, find_by_selector, find_element, selector_of, title_of
-from .steps import navigate_reply
+from .steps import navigate_reply, press_reply
 from .view import GraphView, current_context, current_page, page_context, path_of_pattern
 
 OFF_TOPIC = "I can help you find your way around this app and get things done in it."
@@ -200,10 +201,31 @@ def _resolve_where_it_lives(decision: Decision, context: RespondContext) -> _Out
     return _with_label(_go_to(context, page, file.element), decision.get("label"))
 
 
+def _sentence(text: str) -> str:
+    return text if text.endswith(".") else f"{text}."
+
+
+def _resolve_click(action: GraphAction, label: str | None, context: RespondContext) -> _Outcome:
+    """A click action takes no args: pressing the control is the whole action."""
+    view = context.view
+    target = click_target(view, action)
+    if target is None:
+        return None
+    return _Resolved(
+        reply=press_reply(view, target, _sentence(action.description)),
+        label=label or action.description,
+        route_path=view.pattern_of.get(target.page.path, target.page.path) if target.page else view.current.pattern,
+        action=action,
+        element=target.located.element.id,
+    )
+
+
 def _resolve_do(decision: Decision, context: RespondContext) -> _Outcome:
     action = next((a for a in context.actions if a.name == decision["action"]), None)
     if action is None:
         return _resolve_where_it_lives(decision, context)
+    if action.run == "click":
+        return _resolve_click(action, decision.get("label"), context)
     checked = check_args(action, decision["args"])
     if checked.missing:
         return _Ask(f"What {checked.missing} should I use?")
@@ -233,9 +255,10 @@ def _offered_of(resolved: _Resolved) -> dict[str, str]:
     return offered
 
 
-def _confirm_offer(action: GraphAction, run: dict[str, Any]) -> Responded:
+def _confirm_offer(action: GraphAction, reply: dict[str, Any]) -> Responded:
+    choices = [{"label": "Yes", "reply": reply}]
     return {
-        "response": {"type": "offer", "message": f"{action.description}?", "choices": [{"label": "Yes", "reply": run}]},
+        "response": {"type": "offer", "message": f"{action.description}?", "choices": choices},
         "offered": [{"actionName": action.name}],
     }
 
@@ -247,16 +270,18 @@ def _single(decision: Decision, context: RespondContext) -> Responded:
         return _answer(NOT_FOUND)
     if isinstance(outcome, _Ask):
         return _answer(outcome.message)
-    if outcome.action and outcome.action.confirm and outcome.reply["type"] == "run":
+    if outcome.action and outcome.action.confirm:
         return _confirm_offer(outcome.action, outcome.reply)
     return {"response": outcome.reply, **_meta_of(outcome)}
 
 
 def _reply_key(resolved: _Resolved) -> str:
-    """Two choices that do the same thing: the same page and control, or the same action with the same args."""
+    """Two choices that do the same thing: the same page and control (pressed by the same action, or
+    only reached), or the same action with the same args."""
     reply = resolved.reply
     if reply["type"] == "navigate":
-        return js_stringify(["navigate", reply["path"], resolved.element])
+        action = resolved.action.name if resolved.action else None
+        return js_stringify(["navigate", reply["path"], resolved.element, action])
     return js_stringify(["run", reply["action"], reply["args"]])
 
 

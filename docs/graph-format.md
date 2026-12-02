@@ -81,7 +81,7 @@ Two errors are fixed:
 
 These fields are paths: page `path` and `parent`, element `to`, action `page`, and `on` entries. So `//host`, `/\host` and `javascript:` are rejected, because a browser reads the first two as another site. Paths filled from the current URL are checked against the same rule, and a page or `to` whose filled path fails it is left out.
 
-A `parent` cycle fails with `Parent cycle: /a → /b → /a`.
+A `parent` cycle fails with `Parent cycle: /a → /b → /a`. An action with `"run": "click"` and no `element` fails with `Action <name>: run "click" needs an element`.
 
 Everything else is free text.
 
@@ -118,7 +118,7 @@ A role selector matches an element with that ARIA role, implicit (`<button>` is 
 
 ### Which elements Spotter clicks
 
-On the way to a goal, and for the goal element itself, Spotter clicks elements whose role is `tab` or `link`, or that have `to`, `opens` or `reveals`. Any other goal element is only highlighted. A "Delete" button is never pressed for the user.
+On the way to a goal, and for the goal element itself, Spotter clicks elements whose role is `tab` or `link`, or that have `to`, `opens` or `reveals`. Any other goal element is only highlighted. A "Delete" button is never pressed for the user unless the user asked for that action: the control of a [click action](#action) is pressed when the agent does that action.
 
 ## Surface
 
@@ -146,11 +146,19 @@ Something that can be done without visiting a page.
 | `keywords` | no | As for pages |
 | `params` | no | `{ "<name>": { "type"?: "string" \| "number" \| "boolean", "enum"?: [...], "description"?: "..." } }` |
 | `required` | no | Param names that must be given |
-| `page` | no | Where the same thing is done in the UI |
-| `element` | no | The control on `page` that does it |
+| `page` | no | Where the same thing is done in the UI. For a click action, the page its `element` is on; left out when the element is in a surface |
+| `element` | no | The control on `page` (or in a surface) that does it |
 | `confirm` | no | Ask before running |
+| `run` | no | How the file alone runs it. `"click"`: pressing `element` is the action, and `element` is then required. Other values are kept but not run |
 
-**Implementations.** An action runs only when the page registers a browser implementation with the same name (`Spotter.action`). A file action with no implementation is never offered as something to run. It still lets the agent take the user to its `page` and `element`.
+```json
+{ "name": "log_out", "description": "Log out of your account", "element": "log_out", "run": "click" }
+{ "name": "mark_all_read", "description": "Mark all notifications as read", "page": "/notifications", "element": "mark_all_read", "run": "click" }
+```
+
+**Implementations.** An action runs when the page registers a browser implementation with the same name (`Spotter.action`), or when it is a click action whose control the user can reach. A registered implementation wins over the click. Otherwise a file action is never offered as something to run. It still lets the agent take the user to its `page` and `element`.
+
+**Click actions.** A click action is runnable in a request when its `element` is found from the user's page (its own elements, then the surfaces present there), or when its `page` is in the view and the element is found there. Otherwise it is left out, so the model never sees it. Doing it presses the real control, so the app's own code, session and confirm dialogs do the work. It takes no params.
 
 **Merging with a registered action.** The widget sends a manifest of its registered actions with each message (see [Conversation protocol](#conversation-protocol)). When a registered action has the same name as a file action:
 
@@ -216,8 +224,10 @@ Only what the user can reach is listed:
 - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. A surface with no `on` that some element opens has no header note: it is shown where its opener is.
 - `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.
 - `User is on:` opens the map (after the `App:` line, when there is one) with the current page's concrete path and, when that page is in the view, its title. A hidden, filtered or unknown page shows the path only. With no URL, the line is left out.
-- `Actions:` lists only runnable actions (registered in the browser). With none, it reads `Actions:` then `  (none)`.
+- `Actions:` lists only runnable actions: those registered in the browser, in manifest order, then the click actions the user can reach, in file order. A name in both is listed once, as the registered action. With none, it reads `Actions:` then `  (none)`.
 - A param that isn't required is written `name?`.
+
+The prompt tells the model to use `do` when the user clearly asks for a listed action ("log out", "mark everything read"), even when its control is on their page, and `choose` only when the message could mean different things.
 
 Free text is made safe. Titles, labels, descriptions, keywords and messages have runs of spaces, tabs and newlines collapsed to one space. Titles and labels are written as JSON strings (`"Say \"hi\""`).
 
@@ -232,7 +242,7 @@ The model returns a JSON object, one of:
 | `{"type":"say","message":"..."}` | Nothing matches, or one detail is missing. Names the closest thing the app has |
 | `{"type":"off_topic"}` | Not about using this app |
 
-The endpoint checks every output against the view. Unknown pages, controls and actions are dropped. A choice that repeats an earlier one (the same page and control, or the same action with the same args) is dropped, then the first 4 are kept. A `choose` left with no valid choices becomes a `say`. An unknown `go` or `do` becomes "I couldn't find that in this app."
+The endpoint checks every output against the view. Unknown pages, controls and actions are dropped. A choice that repeats an earlier one (the same page and control reached the same way, or the same action with the same args) is dropped, then the first 4 are kept. A `choose` left with no valid choices becomes a `say`. An unknown `go` or `do` becomes "I couldn't find that in this app."
 
 ## Responses
 
@@ -249,6 +259,7 @@ What the endpoint sends the widget:
 
 - A `do` on an action with `confirm` becomes an `offer` with one choice, labeled "Yes", and the message `<description>?`. A confirm action picked inside a `choose` runs directly: choosing is the confirmation.
 - A `do` on an action that isn't runnable becomes a `navigate` to its `page` and `element` when those are set. Otherwise it is "I couldn't find that in this app."
+- A `do` on a click action (with no registered action of that name) becomes a `navigate` that presses its control. When the control is found from the user's page, the steps are its opener chain, then the control, on the current page. Otherwise they go to `page` (see [Navigation steps](#navigation-steps)), then the opener chain and the control. The control's step is a press step (`"interactionType": "press"`). The message is the action's `description` followed by a full stop, unless it already ends with one: "Log out of your account." Any args are ignored. `actionName` and `element` name the action and its control; `routePath` is the page the steps end on (the current page's pattern when pressed in place). With `confirm`, it is offered first like any confirm action, and the Yes choice carries the `navigate`. Inside a `choose` it resolves the same way.
 - A `go` with an `element` is shown in place when the same control is on the user's page: if a control with the same selector is found on the current page (its own elements, then the surfaces present on it), and that page is in the view, the `go` targets the current page and reveals that control there. A control with `to`, on either page, is never shown in place (clicking it leaves the page), nor is one whose id finds a different control on the current page. The message is "Here it is: <label>.", the steps only reveal the control, `routePath` and `element` name the current page and its control, and a choice without a label is labeled with the control's label. So a control copied onto several pages never sends the user away from the copy on screen.
 - Args are checked against `params`. Unknown names are dropped, enum values must match, and numbers and booleans are coerced from strings. A missing required arg becomes an `answer`: "What <param> should I use?"
 - `error` carries only a generic message. The detail goes to the server log and the event log.
@@ -271,6 +282,8 @@ To reach page P from the current page C, optionally revealing element E:
 3. **Parent chain.** Otherwise, the steps to reach P's `parent` (when it is a page in the view), then a link step to P. The chain stops after 3 parents.
 4. **Link steps and paths.** A link step uses the selector `a[href="<path>"]`. Steps that lead to a page carry that page's `path`: link steps, controls with `to`, and the openers in front of such a control. If a step's element isn't on the page, the widget changes the URL to `path` directly, but only when `path` passes the path rule. A step whose `path` is the current page is skipped.
 5. **Reveal E.** If E is in a surface, click its opener chain first, outermost first, as in step 2. E itself is clicked when it is clickable (see [Which elements Spotter clicks](#which-elements-spotter-clicks)), otherwise highlighted. Reveal steps carry no `path`, even when E has `to`. An element with no selector and no role can't be located, so it is treated as unknown.
+
+**Press steps.** A click action's control is pressed, not only revealed: its step has `"interactionType": "press"`, and the widget clicks it in every mode, because the user asked for the action. The opener steps before it keep their usual type.
 
 The message is "Taking you to <breadcrumb>.", or on C itself "Here it is: <label>." (or "You're already on <title>." with no E). The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
 
@@ -326,8 +339,8 @@ One JSON object per line (NDJSON), one line per question. `spotter-sdk report` a
 | `ts` | no | ISO 8601 time the answer was sent |
 | `latencyMs` | no | Time spent choosing the answer |
 | `routePath` | no | Page a `navigate` goes to, as written in the graph (`/projects/:projectId`) |
-| `actionName` | no | Action a `run` runs |
-| `element` | no | Control a `navigate` reveals |
+| `actionName` | no | Action a `run` runs, or the click action a `navigate` presses |
+| `element` | no | Control a `navigate` reveals or presses |
 | `offered` | no | Choices of an `offer`, as `[{ routePath?, actionName? }]` |
 | `error` | no | Why the model call or the request failed |
 

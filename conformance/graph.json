@@ -11,7 +11,8 @@
       "keywords": ["pay", "upgrade"], "parent": "/settings",
       "elements": [
         { "id": "change_plan", "label": "Change plan", "role": "button", "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade the subscription plan", "reveals": true },
-        { "id": "cancel_subscription", "label": "Cancel subscription", "role": "button" }
+        { "id": "cancel_subscription", "label": "Cancel subscription", "role": "button" },
+        { "id": "download_invoices", "label": "Download invoices", "role": "button" }
       ]
     },
     {
@@ -58,6 +59,12 @@
       "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"],
       "page": "/settings/appearance", "element": "theme_toggle"
     },
-    { "name": "delete_account", "description": "Delete your account", "confirm": true }
+    { "name": "delete_account", "description": "Delete your account", "confirm": true },
+    { "name": "log_out", "description": "Log out of your account", "element": "log_out", "run": "click" },
+    { "name": "download_invoices", "description": "Download all invoices", "page": "/settings/billing", "element": "download_invoices", "run": "click" },
+    {
+      "name": "cancel_subscription", "description": "Cancel your subscription",
+      "page": "/settings/billing", "element": "cancel_subscription", "run": "click", "confirm": true
+    }
   ]
 }

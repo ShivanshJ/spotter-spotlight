@@ -5,7 +5,8 @@ export const MAX_TURNS = 6
 export type NavigateStep = {
   selector: string
   description: string
-  interactionType: 'click' | 'none'
+  // press: the click is the action the user asked for, so it is made in every widget mode.
+  interactionType: 'click' | 'none' | 'press'
   path?: string
 }
 

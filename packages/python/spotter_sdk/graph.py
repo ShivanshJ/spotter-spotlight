@@ -103,6 +103,8 @@ class GraphAction(StrictModel):
     page: PathPattern | None = None
     element: Identifier | None = None
     confirm: bool | None = None
+    # Kept as any string so a newer file still parses; only "click" is run.
+    run: str | None = None
 
 
 class App(StrictModel):
@@ -146,6 +148,12 @@ def _reject_parent_cycle(pages: list[Page]) -> None:
             raise ValueError(f"Parent cycle: {' → '.join(cycle)}")
 
 
+def _reject_click_without_element(actions: list[GraphAction]) -> None:
+    bad = next((a for a in actions if a.run == "click" and not a.element), None)
+    if bad:
+        raise ValueError(f'Action {bad.name}: run "click" needs an element')
+
+
 def _version_text(raw: dict[str, Any] | list[Any]) -> str:
     """A JavaScript array is an object with no ``version``, so a list reads as ``(none)``."""
     if isinstance(raw, list) or "version" not in raw:
@@ -163,6 +171,7 @@ def parse_graph(raw: Any) -> Graph:
         raw = {**raw, "surfaces": raw.get("surfaces", []), "actions": raw.get("actions", [])}
     graph = Graph.model_validate(raw)
     _reject_parent_cycle(graph.pages)
+    _reject_click_without_element(graph.actions)
     return graph
 
 

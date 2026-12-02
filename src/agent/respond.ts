@@ -3,7 +3,8 @@ import { findBySelector, findElement, selectorOf, titleOf, type Located } from '
 import type { GraphAction, GraphElement, Page, Param } from '../graph/schema'
 import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
 import type { ModelFailure } from './model'
-import { navigateReply } from './steps'
+import { clickTarget } from './actions'
+import { navigateReply, pressReply } from './steps'
 import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
 import { currentContext, currentPage, pageContext, pathOfPattern, type View } from './view'
 
@@ -98,9 +99,28 @@ function resolveWhereItLives(decision: DoDecision, context: RespondContext): Out
   return page ? withLabel(goTo(context, page, file?.element), decision.label) : null
 }
 
+function sentence(text: string): string {
+  return text.endsWith('.') ? text : `${text}.`
+}
+
+// A click action takes no args: pressing the control is the whole action.
+function resolveClick(action: GraphAction, label: string | undefined, context: RespondContext): Outcome {
+  const { view } = context
+  const target = clickTarget(view, action)
+  if (!target) return null
+  return {
+    reply: pressReply(view, target, sentence(action.description)),
+    label: label ?? action.description,
+    routePath: target.page ? view.patternOf.get(target.page.path) ?? target.page.path : view.current.pattern,
+    action,
+    element: target.located.element.id,
+  }
+}
+
 function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
   const action = context.actions.find(a => a.name === decision.action)
   if (!action) return resolveWhereItLives(decision, context)
+  if (action.run === 'click') return resolveClick(action, decision.label, context)
   const checked = checkArgs(action, decision.args)
   if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
   return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, action }
@@ -120,9 +140,9 @@ function offeredOf(resolved: Resolved): Offered {
   return { ...(resolved.routePath ? { routePath: resolved.routePath } : {}), ...(resolved.action ? { actionName: resolved.action.name } : {}) }
 }
 
-function confirmOffer(action: GraphAction, run: RunReply): Responded {
+function confirmOffer(action: GraphAction, reply: NavigateReply | RunReply): Responded {
   return {
-    response: { type: 'offer', message: `${action.description}?`, choices: [{ label: 'Yes', reply: run }] },
+    response: { type: 'offer', message: `${action.description}?`, choices: [{ label: 'Yes', reply }] },
     offered: [{ actionName: action.name }],
   }
 }
@@ -132,15 +152,16 @@ function single(decision: ChoiceDecision, context: RespondContext): Responded {
   const outcome = resolve(decision, context)
   if (!outcome) return answer(NOT_FOUND)
   if ('message' in outcome) return answer(outcome.message)
-  if (outcome.action?.confirm && outcome.reply.type === 'run') return confirmOffer(outcome.action, outcome.reply)
+  if (outcome.action?.confirm) return confirmOffer(outcome.action, outcome.reply)
   return { response: outcome.reply, ...metaOf(outcome) }
 }
 
-// Two choices that do the same thing: the same page and control, or the same action with the same args.
+// Two choices that do the same thing: the same page and control (pressed by the same action, or
+// only reached), or the same action with the same args.
 function replyKey(resolved: Resolved): string {
   const { reply } = resolved
   return reply.type === 'navigate'
-    ? JSON.stringify(['navigate', reply.path, resolved.element ?? null])
+    ? JSON.stringify(['navigate', reply.path, resolved.element ?? null, resolved.action?.name ?? null])
     : JSON.stringify(['run', reply.action, reply.args])
 }
 

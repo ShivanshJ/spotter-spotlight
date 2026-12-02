@@ -47,6 +47,8 @@ const actionFields = {
   page: PathSchema.optional(),
   element: IdentifierSchema.optional(),
   confirm: z.boolean().optional(),
+  // Kept as any string so a newer file still parses; only "click" is run.
+  run: z.string().optional(),
 }
 
 const appFields = { name: z.string().optional(), description: z.string().optional() }

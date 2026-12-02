@@ -15,6 +15,7 @@ Rules:
 - Use only page paths, control ids and action names that appear in the map. Never invent them.
 - A page name or a question ("billing", "where do I pay?") means go.
 - Use do only when the user asks for the change itself and the action is listed. A bare setting name ("dark mode") is ambiguous: use choose with the action and the page where it lives in the UI.
+- When the user clearly asks for a listed action ("log out", "mark everything read"), use do, even when its control is on their page. Use choose only when the message could mean different things.
 - When the app has no match but has something close, use choose with that one choice and a message saying what is missing.
 - Take args from the user's words. For a param with listed options, use one of them.
 - Match on page titles, descriptions, keywords and control labels.
