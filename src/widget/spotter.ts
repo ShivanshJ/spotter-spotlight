@@ -5,7 +5,9 @@ import { createFlowStore } from './flow-store'
 import { waitForElement } from './element-waiter'
 import { createFlowRunner } from './flow-runner'
 import type { FlowEvent, FlowLocation, FlowMode, FlowRunner } from './flow-runner'
-import type { AgentQuery, AgentResponse } from '../agent/types'
+import { createActionRegistry, type ActionRegistry, type BrowserAction } from './actions'
+import { createConversation, matchReply } from './conversation'
+import type { AgentQuery, AgentResponse, Choice, NavigateReply, RunReply } from '../agent/types'
 
 export interface SpotterInitOptions {
   proxyUrl: string
@@ -44,55 +46,91 @@ function buildRunner(options: SpotterInitOptions, navigator: NavigatorController
     store: createFlowStore(),
     waitForElement: (selector) => waitForElement(selector, { timeoutMs: env.waitTimeoutMs }),
     location: env.location,
-    mode: options.mode ?? 'guided',
+    mode: options.mode ?? 'auto',
     onEvent: safely(options.onFlowEvent),
     now: env.now,
   })
 }
 
-function showResponse(instance: Instance, options: SpotterInitOptions, response: AgentResponse): void {
-  const { ui, runner } = instance
-  switch (response.type) {
-    case 'navigate':
-      ui.showSteps(response.steps)
-      void runner.start(response.steps)
-      return
-    case 'answer':
-      ui.showMessage(response.message)
-      return
-    case 'unhandled':
-      if (options.onUnhandled) options.onUnhandled(response.query)
-      else ui.showMessage(response.message)
-      return
-    case 'run':
-    case 'offer':
-      ui.showMessage(response.type === 'offer' ? response.message : 'Done.')
-      return
-    case 'error':
-      ui.showMessage('Something went wrong. Please try again.')
-  }
-}
+type Reply = NavigateReply | RunReply
 
-function handleSubmit(instance: Instance, options: SpotterInitOptions): (queryText: string) => Promise<void> {
-  const { ui } = instance
-  return async (queryText) => {
+function createChat(instance: Instance, options: SpotterInitOptions, registry: ActionRegistry) {
+  const { ui, runner } = instance
+  const conversation = createConversation()
+
+  function say(text: string): void {
+    ui.showMessage(text)
+    conversation.record({ role: 'assistant', text })
+  }
+
+  async function perform(reply: Reply): Promise<void> {
+    if (reply.type === 'navigate') {
+      say(reply.message)
+      void runner.start(reply.steps)
+      return
+    }
+    say(await registry.run(reply.action, reply.args))
+  }
+
+  function userSaid(text: string): void {
+    conversation.record({ role: 'user', text })
+    conversation.clearOffer()
+  }
+
+  function pick(choice: Choice): Promise<void> {
+    ui.showUser(choice.label)
+    userSaid(choice.label)
+    return perform(choice.reply)
+  }
+
+  function offer(message: string, choices: Choice[]): void {
+    say(message)
+    conversation.setOffer(choices)
+    ui.showChoices(choices, i => void pick(choices[i]))
+  }
+
+  async function handle(response: AgentResponse, query: string): Promise<void> {
+    switch (response.type) {
+      case 'navigate':
+      case 'run': return perform(response)
+      case 'offer': return offer(response.message, response.choices)
+      case 'answer': return say(response.message)
+      case 'unhandled': return options.onUnhandled ? options.onUnhandled(query) : say(response.message)
+      case 'error': return say('Something went wrong. Please try again.')
+    }
+  }
+
+  return async (text: string): Promise<void> => {
+    ui.showUser(text)
+    const match = matchReply(text, conversation.offer())
+    if (match.kind === 'choice') {
+      userSaid(text)
+      return perform(match.choice.reply)
+    }
+    if (match.kind === 'cancel') {
+      userSaid(text)
+      return say('OK.')
+    }
     const body: AgentQuery = {
-      query: queryText,
+      query: text,
       url: window.location.href,
       sessionToken: options.sessionToken?.(),
       role: options.role,
+      history: conversation.history(),
+      actions: registry.manifest(),
     }
-
+    userSaid(text)
     try {
-      showResponse(instance, options, await sendQuery(options.proxyUrl, body))
+      await handle(await sendQuery(options.proxyUrl, body), text)
     } catch {
-      ui.showMessage("Couldn't reach Spotter. Check your connection.")
+      say("Couldn't reach Spotter. Check your connection.")
     }
   }
 }
 
 export function createSpotter(getEnvironment: () => SpotterEnvironment) {
   let instance: Instance | null = null
+  const registry = createActionRegistry()
 
   return {
     init(options: SpotterInitOptions): void {
@@ -104,8 +142,12 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       instance = { ui, navigator, runner }
       document.body.appendChild(ui.container)
 
-      ui.onSubmit(handleSubmit(instance, options))
+      ui.onSubmit(createChat(instance, options, registry))
       void runner.resume()
+    },
+
+    action(action: BrowserAction): void {
+      registry.register(action)
     },
 
     destroy(): void {

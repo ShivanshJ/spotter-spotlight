@@ -56,16 +56,34 @@ describe('createUI', () => {
     expect(document.querySelector('[data-spotter-messages]')?.textContent).toContain('I can only help with navigation.')
   })
 
-  it('showSteps renders a numbered step list', () => {
+  it('marks user and assistant bubbles', () => {
     const ui = createUI()
     document.body.appendChild(ui.container)
-    ui.showSteps([
-      { selector: '#foo', description: 'Click the foo button', interactionType: 'click' },
-      { selector: '#bar', description: 'Then click bar', interactionType: 'click' },
-    ])
-    const messages = document.querySelector('[data-spotter-messages]')?.textContent
-    expect(messages).toContain('Click the foo button')
-    expect(messages).toContain('Then click bar')
+    ui.showUser('take me to billing')
+    ui.showMessage('Here you go')
+    const speakers = [...document.querySelectorAll('[data-spotter-bubble]')].map((b) => b.getAttribute('data-spotter-bubble'))
+    expect(speakers).toEqual(['user', 'assistant'])
+  })
+
+  it('renders choices in order', () => {
+    const ui = createUI()
+    document.body.appendChild(ui.container)
+    ui.showChoices([{ label: 'One' }, { label: 'Two' }], vi.fn())
+    const labels = [...document.querySelectorAll('[data-spotter-choices] [data-spotter-choice]')].map((b) => b.textContent)
+    expect(labels).toEqual(['One', 'Two'])
+  })
+
+  it('picks a choice once, then disables the list', () => {
+    const ui = createUI()
+    document.body.appendChild(ui.container)
+    const onPick = vi.fn()
+    ui.showChoices([{ label: 'One' }, { label: 'Two' }], onPick)
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-spotter-choice]')]
+    buttons[1].click()
+    buttons[0].click()
+    buttons[1].click()
+    expect(onPick.mock.calls).toEqual([[1]])
+    expect(buttons.every((b) => b.disabled)).toBe(true)
   })
 
   it('destroy removes the container from DOM', () => {

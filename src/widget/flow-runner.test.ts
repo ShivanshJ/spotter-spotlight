@@ -32,7 +32,7 @@ interface Harness {
   events: FlowEvent[]
   store: ReturnType<typeof createFlowStore>
   highlighter: ReturnType<typeof fakeHighlighter>
-  location: { pathname: string; assign: ReturnType<typeof vi.fn> }
+  location: { href: string; assign: ReturnType<typeof vi.fn> }
   clock: { now: number }
 }
 
@@ -40,7 +40,7 @@ function build(overrides: Partial<FlowRunnerDeps> = {}): Harness {
   const events: FlowEvent[] = []
   const store = createFlowStore(memoryStorage())
   const highlighter = fakeHighlighter()
-  const location = { pathname: '/', assign: vi.fn() }
+  const location = { href: 'https://app.test/', assign: vi.fn() }
   const clock = { now: 1000 }
   const runner = createFlowRunner({
     highlighter,
@@ -115,9 +115,19 @@ describe('skipping and fallback', () => {
 
   it('skips a step whose path is the current page', async () => {
     const h = build()
-    h.location.pathname = '/b'
+    h.location.href = 'https://app.test/b'
     await begin(h, [{ selector: '#gone', description: 'Billing', interactionType: 'click', path: '/b' }, button('b')])
     expect(h.highlighter.highlightStep).toHaveBeenCalledWith(button('b'))
+  })
+
+  it('follows hash routing: skips the current hash path and assigns a hash', async () => {
+    const h = build()
+    h.location.href = 'https://app.test/#/a'
+    await begin(h, [
+      { selector: '#gone', description: 'A', interactionType: 'click', path: '/a' },
+      { selector: '#gone', description: 'C', interactionType: 'click', path: '/c' },
+    ])
+    expect(h.location.assign).toHaveBeenCalledWith('#/c')
   })
 
   it('highlights a final none step and completes without clicking it', async () => {

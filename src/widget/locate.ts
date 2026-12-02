@@ -1,3 +1,4 @@
+import { inline } from '../agent/text'
 import { parseRoleSelector } from '../graph/selector'
 
 const ROLE_ELEMENTS: Record<string, string> = {
@@ -10,29 +11,24 @@ const ROLE_ELEMENTS: Record<string, string> = {
 }
 
 function normalize(text: string | null | undefined): string {
-  return (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+  return inline(text ?? '').toLowerCase()
 }
 
 function accessibleName(el: HTMLElement): string {
   const labelledBy = el.getAttribute('aria-labelledby')
   const labelledText = labelledBy
-    ? labelledBy.split(/\s+/).map((id) => el.ownerDocument.getElementById(id)?.textContent ?? '').join(' ')
+    ? labelledBy.split(/[ \t\r\n]+/).map((id) => el.ownerDocument.getElementById(id)?.textContent ?? '').join(' ')
     : ''
   return normalize(
     el.getAttribute('aria-label') || labelledText || el.textContent || (el as HTMLInputElement).value || el.title
   )
 }
 
+// Exact names only: auto mode clicks what this returns, so "Plan" must never press "Delete plan".
 function byRole(root: Document | Element, role: string, accessible: string): HTMLElement | null {
   const name = normalize(accessible)
   const candidates = [...root.querySelectorAll<HTMLElement>(ROLE_ELEMENTS[role] ?? `[role="${role}"]`)]
-  const named = candidates.map((el) => ({ el, text: accessibleName(el) }))
-  return (
-    named.find((c) => c.text === name)?.el ??
-    named.find((c) => c.text.startsWith(name))?.el ??
-    named.find((c) => c.text.includes(name))?.el ??
-    null
-  )
+  return candidates.find((el) => accessibleName(el) === name) ?? null
 }
 
 export function isValidSelector(selector: string, root: Document | Element = document): boolean {

@@ -288,3 +288,36 @@
   font-size: 14px;
 }
   
+[data-spotter-bubble="user"] {
+  align-self: flex-end;
+  background: #4f46e5;
+  color: #fff;
+}
+
+[data-spotter-choices] {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+[data-spotter-choice] {
+  width: 100%;
+  text-align: left;
+  background: #fff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+[data-spotter-choice]:hover { background: #eef2ff; }
+
+[data-spotter-choice]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

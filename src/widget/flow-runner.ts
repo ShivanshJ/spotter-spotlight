@@ -1,4 +1,5 @@
 import { PATH } from '../graph/ids'
+import { currentPathname } from '../graph/paths'
 import type { NavigateStep } from '../agent/types'
 import type { FlowStore } from './flow-store'
 
@@ -18,8 +19,17 @@ export interface FlowHighlighter {
 }
 
 export interface FlowLocation {
-  pathname: string
+  href: string
   assign(url: string): void
+}
+
+// Same rule as the server's currentPathname: a `#/` URL routes by its hash.
+function isHashRouted(location: FlowLocation): boolean {
+  return new URL(location.href).hash.startsWith('#/')
+}
+
+function go(location: FlowLocation, path: string): void {
+  location.assign(isHashRouted(location) ? `#${path}` : path)
 }
 
 export interface FlowRunnerDeps {
@@ -102,7 +112,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
 
   async function runStep(run: Run, step: NavigateStep): Promise<boolean> {
     const { path } = step
-    if (path === location.pathname) return true
+    if (path === currentPathname(location.href)) return true
     const element = await deps.waitForElement(step.selector)
     if (run.cancelled) return false
     if (element && step.interactionType === 'none') {
@@ -118,7 +128,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
       return false
     }
     persist(run, run.index + 1)
-    location.assign(path)
+    go(location, path)
     return false
   }
 

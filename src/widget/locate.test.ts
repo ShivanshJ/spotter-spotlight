@@ -12,7 +12,12 @@ beforeEach(() => {
 })
 
 describe('locate', () => {
-  it('finds buttons by visible text, preferring an exact match', () => {
+  it('never matches a partial name', () => {
+    expect(locate('role=button[name="Plan"]')).toBeNull()
+    expect(locate('role=button[name="Upgrade"]')).toBeNull()
+  })
+
+  it('finds buttons by their exact visible text, ignoring case', () => {
     expect(locate('role=button[name="Upgrade plan"]')?.id).toBe('a')
     expect(locate('role=button[name="upgrade PLAN now"]')?.id).toBe('f')
   })

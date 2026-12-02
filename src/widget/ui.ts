@@ -1,10 +1,13 @@
-import type { NavigateStep } from '../agent/types'
+import { trimText } from '../agent/text'
+
+type Speaker = 'user' | 'assistant'
 
 export interface UIController {
   container: HTMLElement
   onSubmit: (handler: (query: string) => void) => void
+  showUser: (text: string) => void
   showMessage: (text: string) => void
-  showSteps: (steps: NavigateStep[]) => void
+  showChoices: (choices: { label: string }[], onPick: (index: number) => void) => void
   destroy: () => void
 }
 
@@ -50,37 +53,52 @@ export function createUI(): UIController {
 
   form.addEventListener('submit', (e) => {
     e.preventDefault()
-    const query = input.value.trim()
+    const query = trimText(input.value)
     if (!query) return
     input.value = ''
     submitHandler?.(query)
   })
 
-  function appendBubble(node: Node): void {
+  function appendBubble(speaker: Speaker, node: Node): void {
     const bubble = document.createElement('div')
-    bubble.setAttribute('data-spotter-bubble', '')
+    bubble.setAttribute('data-spotter-bubble', speaker)
     bubble.appendChild(node)
     messages.appendChild(bubble)
     messages.scrollTop = messages.scrollHeight
   }
 
+  function textNode(text: string): HTMLElement {
+    const span = document.createElement('span')
+    span.textContent = text
+    return span
+  }
+
+  function choiceList(choices: { label: string }[], onPick: (index: number) => void): HTMLElement {
+    const list = document.createElement('ol')
+    list.setAttribute('data-spotter-choices', '')
+    const buttons = choices.map((choice, index) => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.setAttribute('data-spotter-choice', '')
+      button.textContent = choice.label
+      button.addEventListener('click', () => {
+        buttons.forEach((b) => { b.disabled = true })
+        onPick(index)
+      }, { once: true })
+      const item = document.createElement('li')
+      item.appendChild(button)
+      list.appendChild(item)
+      return button
+    })
+    return list
+  }
+
   return {
     container,
     onSubmit(handler) { submitHandler = handler },
-    showMessage(text) {
-      const span = document.createElement('span')
-      span.textContent = text
-      appendBubble(span)
-    },
-    showSteps(steps) {
-      const ol = document.createElement('ol')
-      steps.forEach((s) => {
-        const li = document.createElement('li')
-        li.textContent = s.description
-        ol.appendChild(li)
-      })
-      appendBubble(ol)
-    },
+    showUser(text) { appendBubble('user', textNode(text)) },
+    showMessage(text) { appendBubble('assistant', textNode(text)) },
+    showChoices(choices, onPick) { appendBubble('assistant', choiceList(choices, onPick)) },
     destroy() { container.remove() },
   }
 }
