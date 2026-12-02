@@ -2,7 +2,8 @@ import pytest
 
 from spotter_sdk.navigate_steps import build_navigate_steps
 from spotter_sdk.site_map import find_route_by_path
-from spotter_sdk.view import build_view, current_pathname, fill_pattern, match_pattern
+from spotter_sdk.paths import FillOptions, current_pathname, fill_pattern, match_pattern
+from spotter_sdk.view import build_view
 from tests.helpers import read_conformance_json
 
 CASES = read_conformance_json("context-cases.json")
@@ -36,8 +37,8 @@ def test_match_pattern():
 
 
 def test_fill_pattern():
-    assert fill_pattern("/projects/:id/settings", "/projects/42/x", {}) == "/projects/42/settings"
-    assert fill_pattern("/projects/:id/settings", "/teams/5", {}) is None
-    assert fill_pattern("/:workspace/billing", "/settings", {}) is None
-    assert fill_pattern("/projects/:id/settings", "/projects/new", {}, {"/projects/new"}) is None
-    assert fill_pattern("/:lang?/about", "/", {}) == "/about"
+    assert fill_pattern("/projects/:id/settings", "/projects/42/x", FillOptions({})) == "/projects/42/settings"
+    assert fill_pattern("/projects/:id/settings", "/teams/5", FillOptions({})) is None
+    assert fill_pattern("/:workspace/billing", "/settings", FillOptions({})) is None
+    assert fill_pattern("/projects/:id/settings", "/projects/new", FillOptions({}, {"/projects/new"})) is None
+    assert fill_pattern("/:lang?/about", "/", FillOptions({})) == "/about"
