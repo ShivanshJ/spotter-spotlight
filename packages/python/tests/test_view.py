@@ -13,6 +13,12 @@ def _view(case):
     return build_view(graph, case.get("url"), (lambda p: p.path not in deny) if deny else None)
 
 
+def _element_ids_in(graph, where):
+    """``where`` is a page path or a surface id."""
+    holder = next((p for p in graph.pages if p.path == where), None) or next(s for s in graph.surfaces if s.id == where)
+    return [e.id for e in holder.elements or []]
+
+
 @pytest.mark.parametrize("case", read_conformance_json("view-cases.json"), ids=lambda c: c["name"])
 def test_view_cases(case):
     view = _view(case)
@@ -24,6 +30,10 @@ def test_view_cases(case):
     if "expectedCurrent" in case:
         expected = case["expectedCurrent"]
         assert (view.current.page.path, view.current.pattern) == (expected["path"], expected["pattern"])
+    for where, ids in case.get("expectedElements", {}).items():
+        assert _element_ids_in(view.graph, where) == ids
+    if "expectedCurrentElements" in case:
+        assert [e.id for e in view.current.page.elements or []] == case["expectedCurrentElements"]
 
 
 def test_no_url_gives_an_empty_current_page():

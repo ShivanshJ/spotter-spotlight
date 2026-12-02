@@ -240,5 +240,150 @@
     },
     "url": "https://app.com/acme/dashboard#/\\evil.com/dashboard",
     "expectedPaths": []
+  },
+  {
+    "name": "a control that links to a filtered page is left out, on pages, surfaces and the current page",
+    "url": "https://app.com/settings",
+    "deny": [
+      "/settings/billing"
+    ],
+    "expectedPaths": [
+      "/settings",
+      "/settings/appearance",
+      "/projects",
+      "/projects/new",
+      "/reports",
+      "/alerts"
+    ],
+    "expectedElements": {
+      "/settings": [],
+      "app_shell": [
+        "projects_link",
+        "account"
+      ],
+      "account_menu": [
+        "log_out"
+      ]
+    },
+    "expectedCurrentElements": []
+  },
+  {
+    "name": "a control that links to a hidden page is left out, matched before filling; one that links to no page or opens a surface is kept",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "to_hidden",
+              "label": "Hidden",
+              "role": "link",
+              "to": "/hidden"
+            },
+            {
+              "id": "to_hidden_record",
+              "label": "Record",
+              "role": "link",
+              "to": "/records/:recordId"
+            },
+            {
+              "id": "to_nowhere",
+              "label": "Elsewhere",
+              "role": "link",
+              "to": "/elsewhere"
+            },
+            {
+              "id": "menu_button",
+              "label": "Menu",
+              "role": "button",
+              "opens": "menu"
+            }
+          ]
+        },
+        {
+          "path": "/hidden",
+          "hidden": true
+        },
+        {
+          "path": "/records/:recordId",
+          "hidden": true
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "menu",
+          "elements": [
+            {
+              "id": "menu_hidden",
+              "label": "Hidden",
+              "role": "menuitem",
+              "to": "/hidden"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://app.com/a",
+    "expectedPaths": [
+      "/a"
+    ],
+    "expectedElements": {
+      "/a": [
+        "to_nowhere",
+        "menu_button"
+      ],
+      "menu": []
+    },
+    "expectedCurrentElements": [
+      "to_nowhere",
+      "menu_button"
+    ]
+  },
+  {
+    "name": "a hidden current page keeps its full-graph page, without links to pages the user can't see",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a"
+        },
+        {
+          "path": "/b"
+        },
+        {
+          "path": "/gate",
+          "hidden": true,
+          "elements": [
+            {
+              "id": "to_a",
+              "label": "A",
+              "role": "link",
+              "to": "/a"
+            },
+            {
+              "id": "to_b",
+              "label": "B",
+              "role": "link",
+              "to": "/b"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://app.com/gate",
+    "deny": [
+      "/b"
+    ],
+    "expectedPaths": [
+      "/a"
+    ],
+    "expectedCurrent": {
+      "path": "/gate",
+      "pattern": "/gate"
+    },
+    "expectedCurrentElements": [
+      "to_a"
+    ]
   }
 ]

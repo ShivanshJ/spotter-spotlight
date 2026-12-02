@@ -179,11 +179,13 @@ Browsers send already-normalized URLs, so there is no percent-decoding and no do
 
 **One page per path.** When two pages fill to the same path, the first in file order is kept. A static page always wins over a filled dynamic one, even when the static page is hidden or filtered out, so `/projects/new` is never read as a project id.
 
+**Links to pages the user can't see.** A control on a view page or a surface whose `to`, as written before filling, is the path of a hidden or filtered-out page is left out, so an "Admin" sidebar link never reaches a non-admin's prompt. A `to` that matches no page is kept, and `opens` doesn't count.
+
 **Parents.** A `parent` that isn't in the view is dropped, so breadcrumbs and `[in: …]` only name reachable pages.
 
 **Opened surfaces.** Which surfaces some element `opens` is worked out on the full graph, so a surface whose opener sits on a page this user can't see is not mistaken for one present on every page.
 
-**The current page.** The page the user is on is found in the full graph, even when it is hidden or filtered out, because navigation starts from it: its controls and surfaces count as the first step. With no matching page, it is a bare page at the URL's path. With no URL, the path is empty.
+**The current page.** The page the user is on is found in the full graph, even when it is hidden or filtered out, because navigation starts from it: its controls and surfaces count as the first step. Its links to pages the user can't see are left out like any other page's. With no matching page, it is a bare page at the URL's path. With no URL, the path is empty.
 
 ## What the model sees
 
@@ -356,7 +358,7 @@ The `/conformance` directory holds fixtures every SDK must pass. The TypeScript 
 | Fixture | Pins |
 |---|---|
 | `graph.json` | The canonical graph |
-| `view-cases.json` | The per-request view for a `url` and denied pages, optionally with an inline graph and the expected current page |
+| `view-cases.json` | The per-request view for a `url` and denied pages, optionally with an inline graph, the expected current page and the controls left on pages and surfaces |
 | `pathname-cases.json` | How a page URL becomes a path |
 | `manifest.json` | The browser action manifest used by the summary fixtures |
 | `graph-summary.txt` | The summary of `graph.json` the model reads |

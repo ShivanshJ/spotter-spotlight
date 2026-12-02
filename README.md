@@ -253,7 +253,7 @@ handle = create_spotter_proxy(SpotterProxyOptions(
 ))
 ```
 
-Filtered pages never reach the model, and steps never pass through them. If the filter throws, the request returns an error rather than a full map. The filter isn't a security boundary: your app still guards its pages. It keeps Spotter from offering pages a user can't open. The FastAPI router passes the `Request`. If you call `handle(query, request)` yourself, pass whatever your filter needs.
+Filtered pages never reach the model, and steps never pass through them. Controls that link to a filtered page, like an "Admin" sidebar link, are left out of the prompt too. If the filter throws, the request returns an error rather than a full map. The filter isn't a security boundary: your app still guards its pages. It keeps Spotter from offering pages a user can't open. The FastAPI router passes the `Request`. If you call `handle(query, request)` yourself, pass whatever your filter needs.
 
 ## Using other LLMs
 

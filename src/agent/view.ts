@@ -9,11 +9,12 @@ import type { Graph, GraphElement, Page } from '../graph/schema'
 // whose opener sits on a page this user can't see is not mistaken for one shown on every page.
 //
 // `current` is the full-graph page the user is on, even when it is hidden or filtered out, because
-// navigation starts from it.
+// navigation starts from it. Its controls are cut like every other page's.
 export type View = { graph: Graph; patternOf: Map<string, string>; opened: Set<string>; current: { page: Page; pattern: string } }
 export type ViewOptions = { url?: string; allow?: (page: Page) => boolean }
 
 type Concrete = (path: string) => string | null
+type Fill = { path: Concrete; elements: (elements: GraphElement[]) => GraphElement[] }
 
 function concreteFor(graph: Graph, pathname: string, staticPaths: Set<string>): Concrete {
   const paths = graph.pages.map(p => p.path)
@@ -34,14 +35,23 @@ function fillTo(element: GraphElement, concrete: Concrete): GraphElement {
   return withoutTo
 }
 
-function concretePage(page: Page, path: string, concrete: Concrete): Page {
+// A control that links to a page this user can't see is left out, so the prompt never names that
+// page. `to` is matched as written, before filling, so a link to a hidden pattern goes too.
+function fillFor(concrete: Concrete, unseen: Set<string>): Fill {
+  return {
+    path: concrete,
+    elements: elements => elements.filter(e => !e.to || !unseen.has(e.to)).map(e => fillTo(e, concrete)),
+  }
+}
+
+function concretePage(page: Page, path: string, fill: Fill): Page {
   const { parent: rawParent, ...rest } = page
-  const parent = rawParent ? concrete(rawParent) : null
+  const parent = rawParent ? fill.path(rawParent) : null
   return {
     ...rest,
     path,
     ...(parent ? { parent } : {}),
-    ...(page.elements ? { elements: page.elements.map(e => fillTo(e, concrete)) } : {}),
+    ...(page.elements ? { elements: fill.elements(page.elements) } : {}),
   }
 }
 
@@ -55,33 +65,35 @@ function withoutAbsentParents(pages: Page[]): Page[] {
   })
 }
 
-function currentOf(graph: Graph, pathname: string, concrete: Concrete): View['current'] {
+function currentOf(graph: Graph, pathname: string, fill: Fill): View['current'] {
   const match = pathname ? bestMatch(graph.pages.map(p => p.path), pathname) : null
   const page = match && graph.pages.find(p => p.path === match.pattern)
   if (!match || !page) return { page: { path: pathname }, pattern: pathname }
-  return { page: concretePage(page, pathname, concrete), pattern: match.pattern }
+  return { page: concretePage(page, pathname, fill), pattern: match.pattern }
 }
 
 export function buildView(graph: Graph, options: ViewOptions = {}): View {
   const pathname = currentPathname(options.url)
   const staticPaths = new Set(graph.pages.map(p => p.path).filter(p => !isDynamic(p)))
   const concrete = concreteFor(graph, pathname, staticPaths)
+  const shown = new Set(graph.pages.filter(p => p.hidden !== true && (!options.allow || options.allow(p))))
+  const fill = fillFor(concrete, new Set(graph.pages.filter(p => !shown.has(p)).map(p => p.path)))
   const patternOf = new Map<string, string>()
   const collected: Page[] = []
   for (const page of graph.pages) {
-    if (page.hidden === true || (options.allow && !options.allow(page))) continue
+    if (!shown.has(page)) continue
     const path = concrete(page.path)
     if (path === null || patternOf.has(path)) continue
     if (isDynamic(page.path) && staticPaths.has(path)) continue
     patternOf.set(path, page.path)
-    collected.push(concretePage(page, path, concrete))
+    collected.push(concretePage(page, path, fill))
   }
-  const surfaces = graph.surfaces.map(s => ({ ...s, elements: s.elements.map(e => fillTo(e, concrete)) }))
+  const surfaces = graph.surfaces.map(s => ({ ...s, elements: fill.elements(s.elements) }))
   return {
     graph: { ...graph, pages: withoutAbsentParents(collected), surfaces },
     patternOf,
     opened: openedSurfaces(graph),
-    current: currentOf(graph, pathname, concrete),
+    current: currentOf(graph, pathname, fill),
   }
 }
 

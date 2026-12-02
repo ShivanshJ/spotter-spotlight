@@ -165,7 +165,7 @@
     "expected": "Pages:\n  (none)\n\nActions:\n  - resend(id: string, note?: string): Resend an invoice (also: email) [asks first]"
   },
   {
-    "name": "an arrow is dropped when its target is hidden",
+    "name": "a control that links to a hidden page is left out; one that links to no page has no arrow",
     "graph": {
       "version": "1",
       "pages": [
@@ -177,6 +177,12 @@
               "label": "X",
               "role": "link",
               "to": "/hidden"
+            },
+            {
+              "id": "y",
+              "label": "Y",
+              "role": "link",
+              "to": "/elsewhere"
             }
           ]
         },
@@ -186,7 +192,7 @@
         }
       ]
     },
-    "expected": "Pages:\n  - /a: \"A\"\n      controls: x \"X\" (link)\n\nActions:\n  (none)"
+    "expected": "Pages:\n  - /a: \"A\"\n      controls: y \"Y\" (link)\n\nActions:\n  (none)"
   },
   {
     "name": "a parent is dropped when it is hidden",
@@ -661,5 +667,52 @@
       ]
     },
     "expected": "App: Acme\n\nPages:\n  - /a: \"Alpha\"\n\nActions:\n  (none)"
+  },
+  {
+    "name": "controls that link to a filtered page are left out of pages and shared controls",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/settings",
+          "title": "Settings",
+          "elements": [
+            {
+              "id": "billing_tab",
+              "label": "Billing",
+              "role": "tab",
+              "to": "/settings/billing"
+            }
+          ]
+        },
+        {
+          "path": "/settings/billing",
+          "title": "Billing",
+          "parent": "/settings"
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "account_menu",
+          "elements": [
+            {
+              "id": "billing_item",
+              "label": "Billing",
+              "role": "menuitem",
+              "to": "/settings/billing"
+            },
+            {
+              "id": "log_out",
+              "label": "Log out",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ]
+    },
+    "deny": [
+      "/settings/billing"
+    ],
+    "expected": "Pages:\n  - /settings: \"Settings\"\n\nShared controls:\n  account_menu (every page):\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  (none)"
   }
 ]

@@ -148,9 +148,10 @@ Each request is answered from a view of the graph built for that user and their 
 - **Which pages.** Hidden pages are left out. The host's `allow` filter, if set, receives each page as written in the file (with its pattern path, before filling) and can drop it.
 - **Filling params.** A page with params is filled from the current URL: on `/projects/42/settings`, `/projects/:projectId` becomes `/projects/42`. A page whose params can't all be filled is left out. A control's `to` that can't be filled loses its `to`. Surface controls are filled the same way.
 - **One page per path.** When two pages fill to the same path, the first in file order is kept, and a static page always wins over a filled dynamic one, even when the static page is hidden or filtered out (it is never replaced by a dynamic page the user may not be meant to reach).
+- **Links to pages the user can't see.** A control on a view page or a surface whose `to` (as written, before filling) is the path of a hidden or filtered-out page is left out, so an "Admin" sidebar link never reaches a non-admin's prompt. A `to` that matches no page is kept, and `opens` doesn't count. Navigation loses nothing: steps only lead to view pages.
 - **Parents.** A `parent` that isn't in the view is dropped, so breadcrumbs and `[in: …]` only name reachable pages.
 - **Opened surfaces.** Which surfaces some element `opens` is worked out on the full graph, so a surface whose opener sits on a page this user can't see is not mistaken for one present on every page.
-- **The current page.** The page the user is on is found in the full graph, even when it is hidden or filtered out, because navigation starts from it: its controls and surfaces count as the first step. With no matching page, it is a bare page at the URL's path; with no URL, the path is empty.
+- **The current page.** The page the user is on is found in the full graph, even when it is hidden or filtered out, because navigation starts from it: its controls and surfaces count as the first step. Its links to pages the user can't see are left out like any other page's. With no matching page, it is a bare page at the URL's path; with no URL, the path is empty.
 
 ## Browser actions (the hackable part)
 
