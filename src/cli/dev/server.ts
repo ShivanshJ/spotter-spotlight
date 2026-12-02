@@ -89,7 +89,11 @@ function answerWith(current: () => ReturnType<typeof createSpotterProxy>): Query
     try {
       body = JSON.parse(await readBody(req))
     } catch (err) {
-      if (err instanceof BodyTooLargeError) return sendJson(res, 413, { type: 'error', message: err.message })
+      if (err instanceof BodyTooLargeError) {
+        res.setHeader('connection', 'close')
+        res.once('finish', () => req.destroy())
+        return sendJson(res, 413, { type: 'error', message: err.message })
+      }
       return sendJson(res, 400, { type: 'error', message: NOT_JSON })
     }
     try {

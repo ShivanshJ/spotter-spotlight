@@ -10,6 +10,7 @@ export class BodyTooLargeError extends Error {
   }
 }
 
+/** Stops reading past MAX_BODY and rejects with BodyTooLargeError; the caller answers 413 and closes the connection. */
 export function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let size = 0
@@ -17,9 +18,8 @@ export function readBody(req: http.IncomingMessage): Promise<string> {
     const collect = (chunk: Buffer) => {
       size += chunk.length
       if (size <= MAX_BODY) return chunks.push(chunk)
-      // Drain the rest unread, so the client still receives the 413 instead of a reset socket.
       req.off('data', collect)
-      req.resume()
+      req.pause()
       reject(new BodyTooLargeError())
     }
     req.on('data', collect)

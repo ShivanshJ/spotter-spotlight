@@ -2,8 +2,7 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-from pydantic.alias_generators import to_camel
+from pydantic import BaseModel, ConfigDict, Field
 
 from .graph import Identifier, Param, StrictModel
 
@@ -29,19 +28,8 @@ class Turn(BaseModel):
     text: str
 
 
-class AgentQuery(BaseModel):
+class AgentQuery(StrictModel):
     """``history`` and ``actions`` stay raw: the endpoint drops a bad turn or entry instead of failing the query."""
-
-    model_config = ConfigDict(alias_generator=to_camel)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _reject_python_names(cls, raw: Any) -> Any:
-        if isinstance(raw, dict):
-            for name, info in cls.model_fields.items():
-                if info.alias and info.alias != name and name in raw:
-                    raise ValueError(f"{name}: use {info.alias}")
-        return raw
 
     query: str
     url: str
