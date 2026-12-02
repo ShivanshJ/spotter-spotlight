@@ -104,6 +104,7 @@ The product is unreleased. This is the code we hand to the open-source community
 - **Task 5 (done):** `src/agent/respond.ts` has `respond(decision, context)`, `OFF_TOPIC` and `MODEL_FAILED` (`checkArgs` is internal). Confirm text is `<description>?`, coercion is strict and pinned by `respond-cases.json`, and a confirm action picked inside a `choose` runs directly.
 - **Task 6 (done):** the endpoint, `dev` (which hot-reloads the config), `eval`, `report` and analytics all use `answerMessage` from `src/agent/answer.ts`. The old pipeline is deleted, and the wire types are `AgentQuery`/`AgentResponse`. Errors reach the browser only as `PROCESSING_FAILED`, the request body is bounded, and an empty query returns `EMPTY_QUERY`. `max-params` exemptions left: `page-inspect.ts`, `http-proxy.ts`, `llm/setup.ts`, `report/html.ts`.
 - **Task 7 (done):** the widget is a chat (`conversation.ts`, `actions.ts`, `ui.ts`, `spotter.ts`). Offers resolve locally and can't fire twice. History alternates, one request runs at a time, and the default mode is auto. `locate` matches exact names, and the runner follows hash routing.
+- **Task 8 (done):** extraction captures link `to` (only from router-style calls, never from template paths), reveal hints and the shell. `inspectApp` returns `{ pages, shell }` from one walk. Labelled links use `role=link[name]`; `a[href]` is the fallback when a link has no label.
 - **Fixtures:** `conformance/graph.json` (the canonical graph), `view-cases.json` (optionally with an inline graph and `expectedCurrent`), `manifest.json`, `graph-summary.txt`, `summary-cases.json`, `agent-prompt.txt` and `decide-cases.json`. `.gitattributes` keeps `conformance/*` at LF.
 - **Old code still in place:** `src/proxy/view.ts` is the old view, deleted in Task 6. It imports from `src/graph/paths.ts`. The old config schemas (`SpotterConfigSchema` and friends) are still in `src/types.ts` for the old runtime and analyzer, and are deleted in Task 9.
 
@@ -1590,7 +1591,7 @@ function mergePage(draft: PageDraft, prior: Page | undefined, derivedParent: str
   - Rename `hasReviewedRoutes` to `hasReviewedPages` (using `isGenerated`) and update its caller.
 
 - [ ] **Step 4: `analyze.ts`.**
-  - Call `inspectShell(routes, rootDir, { reader: this.reader, translations })` after `inspectPages`, and pass `shell` to `writeGraph`.
+  - `inspectApp(routes, rootDir, { reader: this.reader, translations })` returns `{ pages, shell }` from one walk; pass `shell` to `writeGraph`. Shell control keys are camelCase: turn them into ids with `elementId`/`claimId`, separate from page ids.
   - The summary prints:
     - `✓ <n> pages, <m> hidden` with the hidden list (`hiddenReason`);
     - `✓ <k> controls on pages, <s> shared (app shell)`;
@@ -1917,4 +1918,4 @@ git add -A && git commit -m "docs: graph format, chat agent and Spotter.action"
   - `PageContext`, `Located`, `surfacesOn`/`findElement`/`findControlTo`/`openerLocated`/`selectorOf`/`isClickable`/`titleOf`;
   - `View`, `buildView`, `pageContext`, `summarizeView`, `runnableActions`, `buildAgentPrompt`, `parseDecision`, `NOT_FOUND`, `askAgent`, `MAX_TURNS`;
   - `navigateReply`, `breadcrumb`, `StepTarget`, `respond`, `RespondContext`, `Responded`, `OFF_TOPIC`, `MODEL_FAILED`;
-  - `answerMessage`, `parseHistory`, `parseManifest`, `matchReply`, `createConversation`, `createActionRegistry`, `BrowserAction`, `toElements`, `labelSummary`, `inspectShell`, `ShellScan`, `writeGraph`, `claimId`.
+  - `answerMessage`, `parseHistory`, `parseManifest`, `matchReply`, `createConversation`, `createActionRegistry`, `BrowserAction`, `toElements`, `labelSummary`, `inspectApp`, `ShellScan`, `writeGraph`, `claimId`.
