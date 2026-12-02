@@ -385,5 +385,147 @@
     "expectedCurrentElements": [
       "to_a"
     ]
+  },
+  {
+    "name": "a control that opens a surface and links to a hidden page stays, without to",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "account",
+              "label": "Account",
+              "role": "button",
+              "to": "/hidden",
+              "opens": "account_menu"
+            }
+          ]
+        },
+        {
+          "path": "/hidden",
+          "hidden": true
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "account_menu",
+          "elements": [
+            {
+              "id": "log_out",
+              "label": "Log out",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ]
+    },
+    "url": "https://app.com/a",
+    "expectedPaths": [
+      "/a"
+    ],
+    "expectedElements": {
+      "/a": [
+        "account"
+      ],
+      "account_menu": [
+        "log_out"
+      ]
+    },
+    "expectedLinks": {
+      "/a": {
+        "account": null
+      }
+    }
+  },
+  {
+    "name": "a concrete to resolves to the most specific page: a hidden record page drops it, a visible static page keeps it",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "to_record",
+              "label": "Project 42",
+              "role": "link",
+              "to": "/projects/42"
+            },
+            {
+              "id": "to_new",
+              "label": "New project",
+              "role": "link",
+              "to": "/projects/new"
+            }
+          ]
+        },
+        {
+          "path": "/projects/new"
+        },
+        {
+          "path": "/projects/:projectId",
+          "hidden": true
+        }
+      ]
+    },
+    "url": "https://app.com/a",
+    "expectedPaths": [
+      "/a",
+      "/projects/new"
+    ],
+    "expectedElements": {
+      "/a": [
+        "to_new"
+      ]
+    },
+    "expectedLinks": {
+      "/a": {
+        "to_new": "/projects/new"
+      }
+    }
+  },
+  {
+    "name": "a hidden splat page drops links that match no other page",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "to_b",
+              "label": "B",
+              "role": "link",
+              "to": "/b"
+            },
+            {
+              "id": "to_elsewhere",
+              "label": "Elsewhere",
+              "role": "link",
+              "to": "/elsewhere"
+            }
+          ]
+        },
+        {
+          "path": "/b"
+        },
+        {
+          "path": "/*",
+          "hidden": true
+        }
+      ]
+    },
+    "url": "https://app.com/a",
+    "expectedPaths": [
+      "/a",
+      "/b"
+    ],
+    "expectedElements": {
+      "/a": [
+        "to_b"
+      ]
+    }
   }
 ]

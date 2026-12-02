@@ -179,7 +179,7 @@ Browsers send already-normalized URLs, so there is no percent-decoding and no do
 
 **One page per path.** When two pages fill to the same path, the first in file order is kept. A static page always wins over a filled dynamic one, even when the static page is hidden or filtered out, so `/projects/new` is never read as a project id.
 
-**Links to pages the user can't see.** A control on a view page or a surface whose `to`, as written before filling, is the path of a hidden or filtered-out page is left out, so an "Admin" sidebar link never reaches a non-admin's prompt. A `to` that matches no page is kept, and `opens` doesn't count.
+**Links to pages the user can't see.** A control on a view page or a surface whose `to`, as written before filling, resolves, by exact path or most specific match, to a page the user can't see (hidden or filtered out) is left out, so an "Admin" sidebar link never reaches a non-admin's prompt. `/projects/42` resolves to a hidden `/projects/:projectId`, but `/projects/new` resolves to its own static page. A control that also `opens` a surface stays, without `to`, so the surface keeps its opener. A `to` that matches no page is kept; a hidden splat page like `/*` matches everything, so it drops those links too.
 
 **Parents.** A `parent` that isn't in the view is dropped, so breadcrumbs and `[in: …]` only name reachable pages.
 
@@ -358,7 +358,7 @@ The `/conformance` directory holds fixtures every SDK must pass. The TypeScript 
 | Fixture | Pins |
 |---|---|
 | `graph.json` | The canonical graph |
-| `view-cases.json` | The per-request view for a `url` and denied pages, optionally with an inline graph, the expected current page and the controls left on pages and surfaces |
+| `view-cases.json` | The per-request view for a `url` and denied pages, optionally with an inline graph, the expected current page, and the controls (and their `to`) left on pages and surfaces |
 | `pathname-cases.json` | How a page URL becomes a path |
 | `manifest.json` | The browser action manifest used by the summary fixtures |
 | `graph-summary.txt` | The summary of `graph.json` the model reads |

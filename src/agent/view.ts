@@ -9,12 +9,11 @@ import type { Graph, GraphElement, Page } from '../graph/schema'
 // whose opener sits on a page this user can't see is not mistaken for one shown on every page.
 //
 // `current` is the full-graph page the user is on, even when it is hidden or filtered out, because
-// navigation starts from it. Its controls are cut like every other page's.
+// navigation starts from it. Its links to pages the user can't see are cut like every other page's.
 export type View = { graph: Graph; patternOf: Map<string, string>; opened: Set<string>; current: { page: Page; pattern: string } }
 export type ViewOptions = { url?: string; allow?: (page: Page) => boolean }
 
 type Concrete = (path: string) => string | null
-type Fill = { path: Concrete; elements: (elements: GraphElement[]) => GraphElement[] }
 
 function concreteFor(graph: Graph, pathname: string, staticPaths: Set<string>): Concrete {
   const paths = graph.pages.map(p => p.path)
@@ -26,32 +25,48 @@ function concreteFor(graph: Graph, pathname: string, staticPaths: Set<string>): 
   }
 }
 
+function withoutTo(element: GraphElement): GraphElement {
+  const copy = { ...element }
+  delete copy.to
+  return copy
+}
+
 function fillTo(element: GraphElement, concrete: Concrete): GraphElement {
   if (!element.to) return element
   const to = concrete(element.to)
-  if (to !== null) return { ...element, to }
-  const withoutTo = { ...element }
-  delete withoutTo.to
-  return withoutTo
+  return to !== null ? { ...element, to } : withoutTo(element)
 }
 
-// A control that links to a page this user can't see is left out, so the prompt never names that
-// page. `to` is matched as written, before filling, so a link to a hidden pattern goes too.
-function fillFor(concrete: Concrete, unseen: Set<string>): Fill {
+function linkTarget(paths: string[], to: string): string | undefined {
+  return paths.includes(to) ? to : bestMatch(paths, to)?.pattern
+}
+
+// A control whose `to` leads, by exact path or else the most specific match, to no page this user
+// can see is left out, so the prompt never names that page. One that also opens a surface stays
+// without `to`, so the surface keeps its opener.
+function withoutUnseenLinks(graph: Graph, seenPaths: Set<string>): Graph {
+  const paths = graph.pages.map(p => p.path)
+  const leadsUnseen = (element: GraphElement) => {
+    const target = element.to ? linkTarget(paths, element.to) : undefined
+    return target !== undefined && !seenPaths.has(target)
+  }
+  const trim = (elements: GraphElement[]) =>
+    elements.filter(e => e.opens || !leadsUnseen(e)).map(e => (leadsUnseen(e) ? withoutTo(e) : e))
   return {
-    path: concrete,
-    elements: elements => elements.filter(e => !e.to || !unseen.has(e.to)).map(e => fillTo(e, concrete)),
+    ...graph,
+    pages: graph.pages.map(p => (p.elements ? { ...p, elements: trim(p.elements) } : p)),
+    surfaces: graph.surfaces.map(s => ({ ...s, elements: trim(s.elements) })),
   }
 }
 
-function concretePage(page: Page, path: string, fill: Fill): Page {
+function concretePage(page: Page, path: string, concrete: Concrete): Page {
   const { parent: rawParent, ...rest } = page
-  const parent = rawParent ? fill.path(rawParent) : null
+  const parent = rawParent ? concrete(rawParent) : null
   return {
     ...rest,
     path,
     ...(parent ? { parent } : {}),
-    ...(page.elements ? { elements: fill.elements(page.elements) } : {}),
+    ...(page.elements ? { elements: page.elements.map(e => fillTo(e, concrete)) } : {}),
   }
 }
 
@@ -65,35 +80,35 @@ function withoutAbsentParents(pages: Page[]): Page[] {
   })
 }
 
-function currentOf(graph: Graph, pathname: string, fill: Fill): View['current'] {
+function currentOf(graph: Graph, pathname: string, concrete: Concrete): View['current'] {
   const match = pathname ? bestMatch(graph.pages.map(p => p.path), pathname) : null
   const page = match && graph.pages.find(p => p.path === match.pattern)
   if (!match || !page) return { page: { path: pathname }, pattern: pathname }
-  return { page: concretePage(page, pathname, fill), pattern: match.pattern }
+  return { page: concretePage(page, pathname, concrete), pattern: match.pattern }
 }
 
 export function buildView(graph: Graph, options: ViewOptions = {}): View {
   const pathname = currentPathname(options.url)
   const staticPaths = new Set(graph.pages.map(p => p.path).filter(p => !isDynamic(p)))
   const concrete = concreteFor(graph, pathname, staticPaths)
-  const shown = new Set(graph.pages.filter(p => p.hidden !== true && (!options.allow || options.allow(p))))
-  const fill = fillFor(concrete, new Set(graph.pages.filter(p => !shown.has(p)).map(p => p.path)))
+  const shown = graph.pages.map(p => p.hidden !== true && (!options.allow || options.allow(p)))
+  const trimmed = withoutUnseenLinks(graph, new Set(graph.pages.filter((_, i) => shown[i]).map(p => p.path)))
   const patternOf = new Map<string, string>()
   const collected: Page[] = []
-  for (const page of graph.pages) {
-    if (!shown.has(page)) continue
+  trimmed.pages.forEach((page, i) => {
+    if (!shown[i]) return
     const path = concrete(page.path)
-    if (path === null || patternOf.has(path)) continue
-    if (isDynamic(page.path) && staticPaths.has(path)) continue
+    if (path === null || patternOf.has(path)) return
+    if (isDynamic(page.path) && staticPaths.has(path)) return
     patternOf.set(path, page.path)
-    collected.push(concretePage(page, path, fill))
-  }
-  const surfaces = graph.surfaces.map(s => ({ ...s, elements: fill.elements(s.elements) }))
+    collected.push(concretePage(page, path, concrete))
+  })
+  const surfaces = trimmed.surfaces.map(s => ({ ...s, elements: s.elements.map(e => fillTo(e, concrete)) }))
   return {
     graph: { ...graph, pages: withoutAbsentParents(collected), surfaces },
     patternOf,
     opened: openedSurfaces(graph),
-    current: currentOf(graph, pathname, fill),
+    current: currentOf(trimmed, pathname, concrete),
   }
 }
 

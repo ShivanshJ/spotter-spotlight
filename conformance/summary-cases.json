@@ -714,5 +714,45 @@
       "/settings/billing"
     ],
     "expected": "Pages:\n  - /settings: \"Settings\"\n\nShared controls:\n  account_menu (every page):\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a control that opens a surface keeps it present when its to leads to a hidden page",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "account",
+              "label": "Account",
+              "role": "button",
+              "to": "/hidden",
+              "opens": "account_menu"
+            }
+          ]
+        },
+        {
+          "path": "/b"
+        },
+        {
+          "path": "/hidden",
+          "hidden": true
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "account_menu",
+          "elements": [
+            {
+              "id": "log_out",
+              "label": "Log out",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": "Pages:\n  - /a: \"A\"\n      controls: account \"Account\" (button, opens account_menu)\n  - /b: \"B\"\n\nShared controls:\n  account_menu:\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  (none)"
   }
 ]

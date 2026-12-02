@@ -10,7 +10,7 @@ import { navigateReply } from './steps'
 import { respond } from './respond'
 import { parseHistory, parseManifest } from './answer'
 import type { ActionManifest } from './types'
-import type { Graph } from '../graph/schema'
+import type { Graph, GraphElement } from '../graph/schema'
 
 type ViewCase = {
   name: string
@@ -23,6 +23,7 @@ type ViewCase = {
   expectedCurrent?: { path: string; pattern: string }
   expectedElements?: Record<string, string[]>
   expectedCurrentElements?: string[]
+  expectedLinks?: Record<string, Record<string, string | null>>
 }
 type StepsCase = { name: string; graph?: unknown; url?: string; page: string; element?: string; expected: Record<string, unknown> }
 type SummaryCase = { name: string; graph: unknown; url?: string; deny?: string[]; manifest?: ActionManifest[]; expected: string }
@@ -30,10 +31,10 @@ type SummaryCase = { name: string; graph: unknown; url?: string; deny?: string[]
 const denying = (deny: string[] | undefined) => (deny ? (p: { path: string }) => !deny.includes(p.path) : undefined)
 
 // `where` is a page path or a surface id.
-function elementIdsIn(graph: Graph, where: string): string[] {
+function elementsIn(graph: Graph, where: string): GraphElement[] {
   const holder = graph.pages.find(p => p.path === where) ?? graph.surfaces.find(s => s.id === where)
   if (!holder) throw new Error(`fixture ${where} is not in the view`)
-  return (holder.elements ?? []).map(e => e.id)
+  return holder.elements ?? []
 }
 
 describe('view conformance', () => {
@@ -45,7 +46,10 @@ describe('view conformance', () => {
       for (const [path, pattern] of Object.entries(c.expectedPatterns ?? {})) expect(view.patternOf.get(path)).toBe(pattern)
       for (const [path, parent] of Object.entries(c.expectedParents ?? {})) expect(view.graph.pages.find(p => p.path === path)?.parent ?? null).toBe(parent)
       if (c.expectedCurrent) expect({ path: view.current.page.path, pattern: view.current.pattern }).toEqual(c.expectedCurrent)
-      for (const [where, ids] of Object.entries(c.expectedElements ?? {})) expect(elementIdsIn(view.graph, where)).toEqual(ids)
+      for (const [where, ids] of Object.entries(c.expectedElements ?? {})) expect(elementsIn(view.graph, where).map(e => e.id)).toEqual(ids)
+      for (const [where, links] of Object.entries(c.expectedLinks ?? {})) {
+        for (const [id, to] of Object.entries(links)) expect(elementsIn(view.graph, where).find(e => e.id === id)?.to ?? null).toBe(to)
+      }
       if (c.expectedCurrentElements) expect((view.current.page.elements ?? []).map(e => e.id)).toEqual(c.expectedCurrentElements)
     })
   }

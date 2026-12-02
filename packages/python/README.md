@@ -131,7 +131,7 @@ def route_filter(page, request):
 handle = create_spotter_proxy(SpotterProxyOptions(config=..., llm=llm, route_filter=route_filter))
 ```
 
-`route_filter(page, request)` gets each `Page` as written in the config (`page.path` is `/projects/:projectId`) and the request. The FastAPI router passes its `Request`. It can be sync or async. Only a return value of exactly `True` allows a page. Rejected pages never reach the model, nor do controls that link to them. If the filter raises, the request returns an error. It isn't a security boundary: your app still guards its pages.
+`route_filter(page, request)` gets each `Page` as written in the config (`page.path` is `/projects/:projectId`) and the request. The FastAPI router passes its `Request`. It can be sync or async. Only a return value of exactly `True` allows a page. Rejected pages never reach the model, nor do controls whose link resolves, by exact path or most specific match, to them. If the filter raises, the request returns an error. It isn't a security boundary: your app still guards its pages.
 
 Pages with params are filled from the page the user is on. On `/projects/42`, "settings for this project" goes to `/projects/42/settings`.
 

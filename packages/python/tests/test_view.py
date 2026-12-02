@@ -13,10 +13,14 @@ def _view(case):
     return build_view(graph, case.get("url"), (lambda p: p.path not in deny) if deny else None)
 
 
-def _element_ids_in(graph, where):
+def _elements_in(graph, where):
     """``where`` is a page path or a surface id."""
-    holder = next((p for p in graph.pages if p.path == where), None) or next(s for s in graph.surfaces if s.id == where)
-    return [e.id for e in holder.elements or []]
+    holder = next((p for p in graph.pages if p.path == where), None) or next(
+        (s for s in graph.surfaces if s.id == where), None
+    )
+    if holder is None:
+        pytest.fail(f"fixture {where} is not in the view")
+    return holder.elements or []
 
 
 @pytest.mark.parametrize("case", read_conformance_json("view-cases.json"), ids=lambda c: c["name"])
@@ -31,7 +35,10 @@ def test_view_cases(case):
         expected = case["expectedCurrent"]
         assert (view.current.page.path, view.current.pattern) == (expected["path"], expected["pattern"])
     for where, ids in case.get("expectedElements", {}).items():
-        assert _element_ids_in(view.graph, where) == ids
+        assert [e.id for e in _elements_in(view.graph, where)] == ids
+    for where, links in case.get("expectedLinks", {}).items():
+        for element_id, to in links.items():
+            assert next(e for e in _elements_in(view.graph, where) if e.id == element_id).to == to
     if "expectedCurrentElements" in case:
         assert [e.id for e in view.current.page.elements or []] == case["expectedCurrentElements"]
 

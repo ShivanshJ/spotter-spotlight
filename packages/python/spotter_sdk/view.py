@@ -14,12 +14,6 @@ Concrete = Callable[[str], str | None]
 
 
 @dataclass
-class _Fill:
-    path: Concrete
-    elements: Callable[[list[GraphElement]], list[GraphElement]]
-
-
-@dataclass
 class Current:
     page: Page
     pattern: str
@@ -29,8 +23,8 @@ class Current:
 class GraphView:
     """``opened`` is worked out on the full graph, so a surface whose opener sits on a page this user
     can't see is not mistaken for one shown on every page. ``current`` is the full-graph page the user
-    is on, even when it is hidden or filtered out, because navigation starts from it. Its controls are
-    cut like every other page's."""
+    is on, even when it is hidden or filtered out, because navigation starts from it. Its links to
+    pages the user can't see are cut like every other page's."""
 
     graph: Graph
     pattern_of: dict[str, str]
@@ -58,23 +52,38 @@ def _fill_to(element: GraphElement, concrete: Concrete) -> GraphElement:
     return element.model_copy(update={"to": to}) if to is not None else without(element, "to")
 
 
-def _fill_for(concrete: Concrete, unseen: set[str]) -> _Fill:
-    """A control that links to a page this user can't see is left out, so the prompt never names that
-    page. ``to`` is matched as written, before filling, so a link to a hidden pattern goes too."""
-
-    def elements(raw: list[GraphElement]) -> list[GraphElement]:
-        return [_fill_to(e, concrete) for e in raw if not e.to or e.to not in unseen]
-
-    return _Fill(concrete, elements)
+def _link_target(paths: list[str], to: str) -> str | None:
+    if to in paths:
+        return to
+    match = best_match(paths, to)
+    return match.pattern if match else None
 
 
-def _concrete_page(page: Page, path: str, fill: _Fill) -> Page:
-    parent = fill.path(page.parent) if page.parent else None
+def _without_unseen_links(graph: Graph, seen_paths: set[str]) -> Graph:
+    """A control whose ``to`` leads, by exact path or else the most specific match, to no page this user
+    can see is left out, so the prompt never names that page. One that also opens a surface stays
+    without ``to``, so the surface keeps its opener."""
+    paths = [p.path for p in graph.pages]
+
+    def leads_unseen(element: GraphElement) -> bool:
+        target = _link_target(paths, element.to) if element.to else None
+        return target is not None and target not in seen_paths
+
+    def trim(elements: list[GraphElement]) -> list[GraphElement]:
+        return [without(e, "to") if leads_unseen(e) else e for e in elements if e.opens or not leads_unseen(e)]
+
+    pages = [p.model_copy(update={"elements": trim(p.elements)}) if p.elements is not None else p for p in graph.pages]
+    surfaces = [s.model_copy(update={"elements": trim(s.elements)}) for s in graph.surfaces]
+    return graph.model_copy(update={"pages": pages, "surfaces": surfaces})
+
+
+def _concrete_page(page: Page, path: str, concrete: Concrete) -> Page:
+    parent = concrete(page.parent) if page.parent else None
     update: dict[str, object] = {"path": path}
     if parent:
         update["parent"] = parent
     if page.elements is not None:
-        update["elements"] = fill.elements(page.elements)
+        update["elements"] = [_fill_to(e, concrete) for e in page.elements]
     filled = page.model_copy(update=update)
     return filled if parent or not page.parent else without(filled, "parent")
 
@@ -84,12 +93,12 @@ def _without_absent_parents(pages: list[Page]) -> list[Page]:
     return [p if not p.parent or p.parent in present else without(p, "parent") for p in pages]
 
 
-def _current_of(graph: Graph, pathname: str, fill: _Fill) -> Current:
+def _current_of(graph: Graph, pathname: str, concrete: Concrete) -> Current:
     match = best_match([p.path for p in graph.pages], pathname) if pathname else None
     page = next((p for p in graph.pages if p.path == match.pattern), None) if match else None
     if match is None or page is None:
         return Current(Page.model_construct(path=pathname), pathname)
-    return Current(_concrete_page(page, pathname, fill), match.pattern)
+    return Current(_concrete_page(page, pathname, concrete), match.pattern)
 
 
 def build_view(graph: Graph, url: str | None = None, allow: Callable[[Page], bool] | None = None) -> GraphView:
@@ -97,10 +106,10 @@ def build_view(graph: Graph, url: str | None = None, allow: Callable[[Page], boo
     static_paths = {p.path for p in graph.pages if not is_dynamic(p.path)}
     concrete = _concrete_for(graph, pathname, static_paths)
     shown = [page.hidden is not True and (allow is None or allow(page)) for page in graph.pages]
-    fill = _fill_for(concrete, {p.path for p, is_shown in zip(graph.pages, shown, strict=True) if not is_shown})
+    trimmed = _without_unseen_links(graph, {p.path for p, is_shown in zip(graph.pages, shown, strict=True) if is_shown})
     pattern_of: dict[str, str] = {}
     collected: list[Page] = []
-    for page, is_shown in zip(graph.pages, shown, strict=True):
+    for page, is_shown in zip(trimmed.pages, shown, strict=True):
         if not is_shown:
             continue
         path = concrete(page.path)
@@ -109,13 +118,15 @@ def build_view(graph: Graph, url: str | None = None, allow: Callable[[Page], boo
         if is_dynamic(page.path) and path in static_paths:
             continue
         pattern_of[path] = page.path
-        collected.append(_concrete_page(page, path, fill))
-    surfaces = [s.model_copy(update={"elements": fill.elements(s.elements)}) for s in graph.surfaces]
+        collected.append(_concrete_page(page, path, concrete))
+    surfaces = [
+        s.model_copy(update={"elements": [_fill_to(e, concrete) for e in s.elements]}) for s in trimmed.surfaces
+    ]
     return GraphView(
         graph=graph.model_copy(update={"pages": _without_absent_parents(collected), "surfaces": surfaces}),
         pattern_of=pattern_of,
         opened=opened_surfaces(graph),
-        current=_current_of(graph, pathname, fill),
+        current=_current_of(trimmed, pathname, concrete),
     )
 
 
