@@ -23,7 +23,7 @@ export interface SpotterProxyOptions<Req extends RequestLike = RequestLike> {
 type Body = { query?: unknown; url?: unknown; role?: unknown; history?: unknown; actions?: unknown }
 type ResolveGraph = () => Promise<Graph>
 
-export const PROCESSING_FAILED = 'Spotter could not process this request'
+export const PROCESSING_FAILED = 'Something went wrong. Please try again.'
 export const EMPTY_QUERY = 'Ask me where to go or what to do.'
 const MAX_FIELD_CHARS = 2000
 const MAX_ROLE_CHARS = 100

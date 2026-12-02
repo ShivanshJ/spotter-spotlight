@@ -111,7 +111,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       case 'offer': return offer(response.message, response.choices)
       case 'answer': return say(response.message)
       case 'unhandled': return unhandled(response.message, query)
-      case 'error': return say('Something went wrong. Please try again.')
+      case 'error': return say(response.message)
     }
   }
 

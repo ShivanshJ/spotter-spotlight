@@ -166,7 +166,7 @@ Good to know:
 - Controls are matched by their exact accessible name. A role selector `role=button[name="Change plan"]` never matches "Change plan and billing".
 - Hash-routed apps (`/#/settings`) work: the current page is read from the fragment, and direct navigation sets it.
 - The conversation lives in the page, so a full page load clears it. In auto mode a multi-step flow survives the load and finishes, but the chat starts fresh.
-- Errors reach the browser only as "Something went wrong. Please try again." The detail goes to your server log and the event log.
+- Errors reach the browser only as a fixed message: "I can't answer right now. Please try again in a moment." when the model call fails, and "Something went wrong. Please try again." for anything else. The widget shows the message the server sends. The detail goes to your server log and the event log.
 
 ## Let it act: `Spotter.action`
 
@@ -341,7 +341,7 @@ Each line is `{ type: 'query', query, responseType: 'navigate' | 'run' | 'offer'
 | A control is missing from `elements` | Its text is computed (`{label}`, `{isNew ? 'Create' : 'Save'}`), or its translation key wasn't found in your locale files (`analyze` prints which ones it read). Add a `data-testid` or `aria-label`. |
 | A page for one record (`/projects/:id`) is never offered | It's only offered when the current page says which record, e.g. from `/projects/42`. `eval` rows need a `url` for these. |
 | `dev`: no dev server found | Start your app first, or pass `--target http://localhost:<port>`. |
-| Every reply is "Something went wrong" | Usually a bad LLM key, wrong `baseURL`/`model`, or an invalid config. `spotter-sdk dev` prints the LLM error next to each question. Python logs the cause under the `spotter_sdk` logger; in Node, the analytics event carries `error`. |
+| Every reply is "I can't answer right now" or "Something went wrong" | Usually a bad LLM key, wrong `baseURL`/`model`, or an invalid config. `spotter-sdk dev` prints the LLM error next to each question. Python logs the cause under the `spotter_sdk` logger; in Node, the analytics event carries `error`. |
 | Config not found | The path resolves from the server's working directory. Use an absolute path, or `Path(__file__).parent / ...` in Python. |
 | Wrong page chosen | Edit that page's `description` or `keywords` in `spotter.config.json`. It's what the LLM matches against. Then re-run `eval` to check that nothing else broke. |
 | A control is found but not the right one | Matching is by exact accessible name. Set the element's `label` to the exact visible text, or give it a `data-testid` selector. |

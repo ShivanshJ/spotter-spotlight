@@ -56,7 +56,7 @@ export function renderReport(data: ReportData, meta: { source: string; generated
   </section>` : '',
     data.errors.length ? `<section>
     <h2>Errors</h2>
-    <p class="hint">Usually a bad key, model name or base URL. Each one reached the user as "Something went wrong" or "can't help".</p>
+    <p class="hint">Usually a bad key, model name or base URL. Each one reached the user as "I can't answer right now" or "Something went wrong".</p>
     ${bars(data.errors, 20, '')}
   </section>` : '',
     data.days.length > 1 ? `<section>

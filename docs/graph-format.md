@@ -240,7 +240,7 @@ What the endpoint sends the widget:
 | `offer` | `message`, `choices: [{ label, reply }]` (`reply` is a `navigate` or `run` response) | Shows the message and numbered choices, and remembers the offer |
 | `answer` | `message` | Shows the message |
 | `unhandled` | `query`, `message` | Calls `onUnhandled(query)` if set, otherwise shows the message |
-| `error` | `message` | Shows "Something went wrong. Please try again." |
+| `error` | `message` | Shows `message`: a fixed text that never carries error detail |
 
 - A `do` on an action with `confirm` becomes an `offer` with one choice, labeled "Yes", and the message `<description>?`. A confirm action picked inside a `choose` runs directly: choosing is the confirmation.
 - A `do` on an action that isn't runnable becomes a `navigate` to its `page` and `element` when those are set. Otherwise it is "I couldn't find that in this app."

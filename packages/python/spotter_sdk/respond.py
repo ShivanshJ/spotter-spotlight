@@ -15,7 +15,7 @@ from .steps import navigate_reply
 from .view import GraphView, page_context, path_of_pattern
 
 OFF_TOPIC = "I can help you find your way around this app and get things done in it."
-MODEL_FAILED = "I couldn't reach the model. Please try again in a moment."
+MODEL_FAILED = "I can't answer right now. Please try again in a moment."
 # Capped after unknown choices are dropped, so a made-up page can't push out a real one.
 _MAX_CHOICES = 4
 # Not \d: Python's matches every Unicode digit, and $ would allow a trailing newline.

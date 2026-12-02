@@ -20,7 +20,7 @@ ConfigSource = str | os.PathLike[str] | dict[str, Any] | Graph
 Handler = Callable[..., Awaitable[dict[str, Any]]]
 RouteFilter = Callable[[Page, Any], bool | Awaitable[bool]]
 
-PROCESSING_FAILED = "Spotter could not process this request"
+PROCESSING_FAILED = "Something went wrong. Please try again."
 EMPTY_QUERY = "Ask me where to go or what to do."
 _MAX_FIELD_CHARS = 2000
 _MAX_ROLE_CHARS = 100

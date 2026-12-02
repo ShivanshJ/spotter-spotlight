@@ -8,7 +8,7 @@ import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
 import { pageContext, pathOfPattern, type View } from './view'
 
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
-export const MODEL_FAILED = "I couldn't reach the model. Please try again in a moment."
+export const MODEL_FAILED = "I can't answer right now. Please try again in a moment."
 // Capped after unknown choices are dropped, so a made-up page can't push out a real one.
 const MAX_CHOICES = 4
 

@@ -219,6 +219,13 @@ describe('chat', () => {
     expect(body.actions?.map((a) => a.name)).toEqual(['set_theme', 'open_appearance'])
   })
 
+  it('shows the message of an error response', async () => {
+    spotter.init({ proxyUrl: '/p' })
+    vi.mocked(sendQuery).mockResolvedValueOnce({ type: 'error', message: 'Try later.' })
+    type('hello')
+    await vi.waitFor(() => expect(bubbles().at(-1)).toBe('Try later.'))
+  })
+
   it('lists an action registered before init in the manifest', async () => {
     spotter.action({ name: 'early', description: 'Early', execute: () => {} })
     spotter.init({ proxyUrl: '/p' })
