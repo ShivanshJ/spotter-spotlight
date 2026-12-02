@@ -38,7 +38,7 @@ export function renderReport(data: ReportData, meta: { source: string; generated
   const sections = [
     `<section>
     <h2>What Spotter couldn't help with</h2>
-    <p class="hint">Real questions with no matching page. Each is a missing page description, a missing page action, or out of scope. Add them to your eval file: <code>spotter-sdk eval ${esc(meta.source)}</code> writes a review file with these questions in it.</p>
+    <p class="hint">Real questions with no matching page. Each is a missing page description, a missing element or action, or out of scope. Add them to your eval file: <code>spotter-sdk eval ${esc(meta.source)}</code> writes a review file with these questions in it.</p>
     ${bars(data.unhandled, 50, 'Nothing. Every question was answered.')}
   </section>`,
     `<section>

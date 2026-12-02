@@ -36,7 +36,7 @@ export function formatReport(rows: EvalRow[], summary: EvalSummary, model: strin
     `Spotter eval: ${summary.questions} questions, ${model}`,
     '',
     line('Page', summary.page, 'went to the right page'),
-    line('Action', summary.action, 'picked the right page action'),
+    line('Action', summary.action, 'picked the right action or control'),
     line('Declined', summary.declined, 'said it can\'t help, as it should (expect: none)'),
     line('Overall', summary.overall, 'right on every labeled column'),
   ].filter((l): l is string => l !== null)

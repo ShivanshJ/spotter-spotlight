@@ -213,7 +213,7 @@ npx spotter-sdk eval questions.csv
 Spotter eval: 80 questions, gpt-4o-mini
 
   Page         61/70   87%   went to the right page
-  Action       18/24   75%   picked the right page action
+  Action       18/24   75%   picked the right action or control
   Declined      9/10   90%   said it can't help, as it should (expect: none)
   Overall      69/80   86%   right on every labeled column
 
