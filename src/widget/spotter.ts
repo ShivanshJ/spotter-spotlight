@@ -55,6 +55,10 @@ function buildRunner(options: SpotterInitOptions, navigator: NavigatorController
 
 type Reply = NavigateReply | RunReply
 
+function offerText(message: string, choices: Choice[]): string {
+  return [message, ...choices.map((choice, i) => `${i + 1}. ${choice.label}`)].join('\n')
+}
+
 function createChat(instance: Instance, options: SpotterInitOptions, registry: ActionRegistry) {
   const { ui, runner } = instance
   const conversation = createConversation()
@@ -92,8 +96,10 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     return perform(choice.reply)
   }
 
+  // The model sees what the user saw, so a later "the second one" can be read from history.
   function offer(message: string, choices: Choice[]): void {
-    say(message)
+    ui.showMessage(message)
+    conversation.record({ role: 'assistant', text: offerText(message, choices) })
     conversation.setOffer(choices)
     activeChoices = ui.showChoices(choices, i => pick(choices[i]))
   }

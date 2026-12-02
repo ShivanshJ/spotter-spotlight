@@ -215,7 +215,7 @@ describe('chat', () => {
     type('something else')
     await vi.waitFor(() => expect(sendQuery).toHaveBeenCalledTimes(2))
     const body = vi.mocked(sendQuery).mock.calls[1][1] as AgentQuery
-    expect(body.history).toEqual([{ role: 'user', text: 'theme' }, { role: 'assistant', text: 'Which one?' }])
+    expect(body.history).toEqual([{ role: 'user', text: 'theme' }, { role: 'assistant', text: 'Which one?\n1. set_theme\n2. open_appearance' }])
     expect(body.actions?.map((a) => a.name)).toEqual(['set_theme', 'open_appearance'])
   })
 
