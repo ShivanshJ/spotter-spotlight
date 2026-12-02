@@ -1,18 +1,25 @@
 // A control is something a user can click or change on a page, with a selector the widget can find.
 // Selectors are CSS (`[data-testid="x"]`, `[aria-label="x"]`, `#x`) or, for buttons whose only
 // handle is their visible text, `role=button[name="Upgrade plan"]`, which the widget resolves by
-// accessible role and name.
+// accessible role and name. `to` is the static path a control navigates to; `reveals` marks a control
+// that opens more UI (a dialog, menu or panel) instead of doing the job itself.
+import { PATH } from '../../../graph/ids'
+import { roleSelector } from '../../../graph/selector'
+
 export type Control = {
   key: string
   selector: string
   label: string
   role?: string
+  to?: string
+  reveals?: boolean
 }
 
 type JsxElement = {
   tag: string
   attrs: Map<string, string>
   text: string
+  source: string  // the raw text between the tag name and `>`, handlers included
   keys: Map<string, string>  // attribute (or "#text" for the children) -> translation key
 }
 
@@ -29,18 +36,49 @@ const MESSAGE_COMPONENT = /<(FormattedMessage|Trans)\b[^>]*?\b(?:id|i18nKey)=\s*
 const BUTTON_TAG = /^(button|[A-Z]\w*Button|Button)$/
 const MENU_ITEM_TAG = /^([A-Z]\w*)?MenuItem$/
 const TAB_TAG = /^(Tab|TabsTrigger)$/
+const LINK_TAG = /^(a|Link|NavLink|RouterLink|router-link)$/
+const TRIGGER_TAG = /(Dialog|Modal|Sheet|Popover|Drawer|Menu)Trigger$/
+const NAVIGATE_CALL = /\b(?:navigate|router\.push|push)\(\s*['"`](\/[^'"`]*)['"`]/
+const OPEN_SETTER = /\bset\w*(?:Open|Show|Visible|Expanded)\w*\(\s*(?:true|!)/
 const MAX_LABEL = 40
 
-function roleOf(tag: string, attrs: Map<string, string>): string | undefined {
-  const explicit = attrs.get('role')
+type Navigation = { to?: string; href?: string; reveals?: boolean }
+
+function staticPath(value: string | undefined): string | undefined {
+  if (!value || !value.startsWith('/')) return undefined
+  const path = value.split(/[?#]/)[0] || '/'
+  return PATH.test(path) ? path : undefined
+}
+
+function linkTarget(el: JsxElement): Navigation | undefined {
+  if (!LINK_TAG.test(el.tag)) return undefined
+  const href = el.attrs.get('to') ?? el.attrs.get('href')
+  const to = staticPath(href)
+  return to ? { to, href } : undefined
+}
+
+function navigationOf(el: JsxElement): Navigation {
+  const link = linkTarget(el)
+  if (link) return link
+  const called = staticPath(NAVIGATE_CALL.exec(el.source)?.[1])
+  if (called) return { to: called }
+  return TRIGGER_TAG.test(el.tag) || OPEN_SETTER.test(el.source) ? { reveals: true } : {}
+}
+
+function roleOf(el: JsxElement, nav: Navigation): string | undefined {
+  const explicit = el.attrs.get('role')
   if (explicit) return explicit
-  if (BUTTON_TAG.test(tag)) return 'button'
+  const tag = el.tag
+  if (nav.href) return 'link'
+  if (BUTTON_TAG.test(tag) || TRIGGER_TAG.test(tag)) return 'button'
   if (MENU_ITEM_TAG.test(tag)) return 'menuitem'
   if (TAB_TAG.test(tag)) return 'tab'
   return undefined
 }
 
-function readAttributes(src: string, start: number): { attrs: Map<string, string>; keys: Map<string, string>; end: number; selfClosing: boolean } {
+type Attributes = { attrs: Map<string, string>; keys: Map<string, string>; source: string; end: number; selfClosing: boolean }
+
+function readAttributes(src: string, start: number): Attributes {
   const attrs = new Map<string, string>()
   let i = start
   let depth = 0
@@ -75,7 +113,7 @@ function readAttributes(src: string, start: number): { attrs: Map<string, string
   for (const m of inner.matchAll(new RegExp(String.raw`([\w-]+)\s*=\s*\{\s*` + T_CALL + String.raw`\s*\}`, 'g'))) {
     if (!attrs.has(m[1])) keys.set(m[1], m[3])
   }
-  return { attrs, keys, end: i, selfClosing: src[i - 1] === '/' }
+  return { attrs, keys, source: inner, end: i, selfClosing: src[i - 1] === '/' }
 }
 
 function textKeyOf(inner: string): string | undefined {
@@ -95,14 +133,14 @@ function innerText(src: string, from: number, tag: string): { text: string; key?
 
 function jsxElements(src: string): JsxElement[] {
   const elements: JsxElement[] = []
-  const open = /<([A-Za-z][\w.]*)(?=[\s>/])/g
+  const open = /<([A-Za-z][\w.-]*)(?=[\s>/])/g
   let m: RegExpExecArray | null
   while ((m = open.exec(src))) {
     const tag = m[1]
-    const { attrs, keys, end, selfClosing } = readAttributes(src, m.index + m[0].length)
+    const { attrs, keys, source, end, selfClosing } = readAttributes(src, m.index + m[0].length)
     const { text, key } = selfClosing ? { text: '' } : innerText(src, end + 1, tag)
     if (key) keys.set(TEXT_KEY, key)
-    if (attrs.size > 0 || keys.size > 0 || text) elements.push({ tag, attrs, text, keys })
+    if (attrs.size > 0 || keys.size > 0 || text) elements.push({ tag, attrs, text, source, keys })
     open.lastIndex = Math.max(open.lastIndex, m.index + m[0].length)
   }
   return elements
@@ -126,7 +164,18 @@ function cssString(value: string): string {
 }
 
 function controlOf(el: JsxElement): Control | null {
-  const role = roleOf(el.tag, el.attrs)
+  const nav = navigationOf(el)
+  const handle = handleOf(el, nav)
+  if (!handle) return null
+  return {
+    ...handle,
+    ...(nav.to ? { to: nav.to } : {}),
+    ...(nav.reveals ? { reveals: true } : {}),
+  }
+}
+
+function handleOf(el: JsxElement, nav: Navigation): Control | null {
+  const role = roleOf(el, nav)
   const testId = el.attrs.get('data-testid') ?? el.attrs.get('data-test-id') ?? el.attrs.get('data-cy')
   const ariaLabel = el.attrs.get('aria-label')
   const id = el.attrs.get('id')
@@ -140,9 +189,8 @@ function controlOf(el: JsxElement): Control | null {
   }
   if (ariaLabel) return { key: toCamelCase(ariaLabel), selector: `[aria-label="${cssString(ariaLabel)}"]`, ...base }
   if (id && /^[A-Za-z][\w-]*$/.test(id) && (role || text)) return { key: toCamelCase(id), selector: `#${id}`, ...base }
-  if (role && text) {
-    return { key: toCamelCase(`${text} ${role}`), selector: `role=${role}[name="${cssString(text)}"]`, ...base }
-  }
+  if (nav.href && text) return { key: toCamelCase(`${text} link`), selector: `a[href="${cssString(nav.href)}"]`, ...base }
+  if (role && text) return { key: toCamelCase(`${text} ${role}`), selector: roleSelector(role, text), ...base }
   return null
 }
 

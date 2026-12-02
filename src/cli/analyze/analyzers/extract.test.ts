@@ -122,3 +122,46 @@ describe('extractControls with translations', () => {
     ])
   })
 })
+
+describe('links', () => {
+  it('turns router links and anchors with a static path into link controls with to', () => {
+    const controls = extractControls(`
+      <Link to="/settings/billing">Billing</Link>
+      <NavLink to={'/team'}>Team</NavLink>
+      <a href="/help?x=1">Help</a>
+      <router-link to="/projects">Projects</router-link>
+      <a href="https://x.com">External</a>
+      <a href="//x.com">Protocol relative</a>
+      <Link to={path}>Dynamic</Link>`)
+    expect(controls.map(c => [c.label, c.role, c.to, c.selector])).toEqual([
+      ['Billing', 'link', '/settings/billing', 'a[href="/settings/billing"]'],
+      ['Team', 'link', '/team', 'a[href="/team"]'],
+      ['Help', 'link', '/help', 'a[href="/help?x=1"]'],
+      ['Projects', 'link', '/projects', 'a[href="/projects"]'],
+    ])
+  })
+  it('keeps a test id selector and adds to', () => {
+    const [c] = extractControls('<Link to="/a" data-testid="go-a">A</Link>')
+    expect(c).toMatchObject({ selector: '[data-testid="go-a"]', to: '/a', role: 'link' })
+  })
+  it('reads navigate() and router.push() in onClick', () => {
+    const controls = extractControls(`
+      <button onClick={() => navigate('/billing')}>Upgrade</button>
+      <Button onClick={() => router.push("/team")}>Team</Button>`)
+    expect(controls.map(c => c.to)).toEqual(['/billing', '/team'])
+  })
+})
+
+describe('reveals', () => {
+  it('marks dialog and menu triggers and open-state setters', () => {
+    const controls = extractControls(`
+      <DialogTrigger>Invite</DialogTrigger>
+      <DropdownMenuTrigger aria-label="Account" />
+      <button onClick={() => setInviteOpen(true)}>Add member</button>
+      <button onClick={() => setShowFilters(!showFilters)}>Filters</button>
+      <button onClick={save}>Save</button>`)
+    expect(controls.map(c => [c.label, c.reveals ?? false])).toEqual([
+      ['Invite', true], ['Account', true], ['Add member', true], ['Filters', true], ['Save', false],
+    ])
+  })
+})

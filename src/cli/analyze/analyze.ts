@@ -48,7 +48,7 @@ class AnalyzeRun {
   async run(): Promise<InspectedRoute[]> {
     const { framework, routes } = this.excludeRoutes(await this.discover())
     const translations = this.readTranslations()
-    const pages = inspectPages(routes, this.options.rootDir, this.reader, translations)
+    const pages = inspectPages(routes, this.options.rootDir, { reader: this.reader, translations })
     if (this.options.dryRun) {
       this.printDryRun(framework, pages, translations)
       return pages
