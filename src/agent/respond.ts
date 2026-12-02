@@ -1,0 +1,139 @@
+// From decision to response. Spec: "Responses" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
+import { findElement, titleOf } from '../graph/lookup'
+import type { GraphAction, Page, Param } from '../graph/schema'
+import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
+import type { ModelFailure } from './model'
+import { navigateReply } from './steps'
+import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
+import { pageContext, pathOfPattern, type View } from './view'
+
+export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
+export const MODEL_FAILED = "I couldn't reach the model. Please try again in a moment."
+// Capped after unknown choices are dropped, so a made-up page can't push out a real one.
+const MAX_CHOICES = 4
+
+export type RespondContext = { view: View; query: string; actions: GraphAction[]; fileActions: GraphAction[] }
+export type Responded = { response: AgentResponse; routePath?: string; actionName?: string; element?: string; offered?: Offered[]; error?: string }
+
+type Resolved = { reply: NavigateReply | RunReply; label: string; routePath?: string; actionName?: string; element?: string }
+type Outcome = Resolved | { message: string } | null
+
+function coerceBoolean(value: unknown): boolean | undefined {
+  if (value === true || value === 'true') return true
+  return value === false || value === 'false' ? false : undefined
+}
+
+function coerceNumber(value: unknown): number | undefined {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : undefined
+}
+
+function coerce(param: Param, value: unknown): unknown {
+  if (value === undefined || value === null || value === '' || typeof value === 'object') return undefined
+  if (param.enum) return param.enum.find(option => String(option).toLowerCase() === String(value).toLowerCase())
+  if (param.type === 'number') return coerceNumber(value)
+  if (param.type === 'boolean') return coerceBoolean(value)
+  return String(value)
+}
+
+export function checkArgs(action: GraphAction, raw: Record<string, unknown>): { args: Record<string, unknown> } | { missing: string } {
+  const args: Record<string, unknown> = {}
+  for (const [name, param] of Object.entries(action.params ?? {})) {
+    const value = coerce(param, raw[name])
+    if (value !== undefined) args[name] = value
+  }
+  const missing = (action.required ?? []).find(name => args[name] === undefined)
+  return missing ? { missing } : { args }
+}
+
+function answer(message: string): Responded {
+  return { response: { type: 'answer', message } }
+}
+
+function goTo(context: RespondContext, page: Page, elementId?: string): Resolved {
+  const element = elementId && findElement(pageContext(context.view, page), elementId) ? elementId : undefined
+  return {
+    reply: navigateReply(context.view, { page, elementId: element }),
+    label: `Open ${titleOf(page)}`,
+    routePath: context.view.patternOf.get(page.path) ?? page.path,
+    ...(element ? { element } : {}),
+  }
+}
+
+function withLabel(resolved: Resolved, label: string | undefined): Resolved {
+  return label ? { ...resolved, label } : resolved
+}
+
+function resolveGo(decision: GoDecision, context: RespondContext): Outcome {
+  const page = context.view.graph.pages.find(p => p.path === decision.page)
+  return page ? withLabel(goTo(context, page, decision.element), decision.label) : null
+}
+
+// An action the app has not implemented is shown where the graph says it lives.
+function resolveWhereItLives(decision: DoDecision, context: RespondContext): Outcome {
+  const file = context.fileActions.find(a => a.name === decision.action)
+  const path = file?.page ? pathOfPattern(context.view, file.page) : undefined
+  const page = path ? context.view.graph.pages.find(p => p.path === path) : undefined
+  return page ? withLabel(goTo(context, page, file?.element), decision.label) : null
+}
+
+function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
+  const action = context.actions.find(a => a.name === decision.action)
+  if (!action) return resolveWhereItLives(decision, context)
+  const checked = checkArgs(action, decision.args)
+  if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
+  return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, actionName: action.name }
+}
+
+function resolve(decision: ChoiceDecision, context: RespondContext): Outcome {
+  return decision.type === 'go' ? resolveGo(decision, context) : resolveDo(decision, context)
+}
+
+function metaOf(resolved: Resolved): Omit<Responded, 'response'> {
+  const { routePath, actionName, element } = resolved
+  return Object.fromEntries(Object.entries({ routePath, actionName, element }).filter(([, v]) => v !== undefined))
+}
+
+function offeredOf(resolved: Resolved): Offered {
+  return { ...(resolved.routePath ? { routePath: resolved.routePath } : {}), ...(resolved.actionName ? { actionName: resolved.actionName } : {}) }
+}
+
+function confirmOffer(action: GraphAction, run: RunReply): Responded {
+  const args = Object.entries(run.args).map(([k, v]) => `${k}: ${String(v)}`).join(', ')
+  return {
+    response: { type: 'offer', message: `${action.description}${args ? ` (${args})` : ''}?`, choices: [{ label: 'Yes', reply: run }] },
+    offered: [{ actionName: action.name }],
+  }
+}
+
+function single(decision: ChoiceDecision, context: RespondContext): Responded {
+  const outcome = resolve(decision, context)
+  if (!outcome) return answer(NOT_FOUND)
+  if ('message' in outcome) return answer(outcome.message)
+  const action = outcome.reply.type === 'run' ? context.actions.find(a => a.name === outcome.actionName) : undefined
+  if (action?.confirm && outcome.reply.type === 'run') return confirmOffer(action, outcome.reply)
+  return { response: outcome.reply, ...metaOf(outcome) }
+}
+
+function choose(decision: Extract<Decision, { type: 'choose' }>, context: RespondContext): Responded {
+  const resolved = decision.choices
+    .map(choice => resolve(choice, context))
+    .filter((outcome): outcome is Resolved => outcome !== null && 'reply' in outcome)
+    .slice(0, MAX_CHOICES)
+  if (resolved.length === 0) return answer(NOT_FOUND)
+  return {
+    response: { type: 'offer', message: decision.message, choices: resolved.map(r => ({ label: r.label, reply: r.reply })) },
+    offered: resolved.map(offeredOf),
+  }
+}
+
+export function respond(decision: Decision | ModelFailure, context: RespondContext): Responded {
+  switch (decision.type) {
+    case 'go':
+    case 'do': return single(decision, context)
+    case 'choose': return choose(decision, context)
+    case 'say': return answer(decision.message)
+    case 'off_topic': return { response: { type: 'unhandled', query: context.query, message: OFF_TOPIC } }
+    case 'failed': return { response: { type: 'error', message: MODEL_FAILED }, error: decision.error }
+  }
+}

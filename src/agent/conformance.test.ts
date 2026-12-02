@@ -7,6 +7,7 @@ import { runnableActions } from './actions'
 import { parseDecision } from './decide'
 import { buildAgentPrompt } from './prompt'
 import { navigateReply } from './steps'
+import { respond } from './respond'
 import type { ActionManifest } from './types'
 
 type ViewCase = {
@@ -75,6 +76,19 @@ describe('steps conformance', () => {
       const page = view.graph.pages.find(p => p.path === c.page)
       if (!page) throw new Error(`fixture page ${c.page} is not in the view`)
       expect(navigateReply(view, { page, elementId: c.element })).toEqual({ type: 'navigate', ...c.expected })
+    })
+  }
+})
+
+type RespondCase = { name: string; url: string; query: string; manifest?: ActionManifest[]; decision: unknown; expected: Record<string, unknown> }
+
+describe('respond conformance', () => {
+  const graph = loadConformanceGraph()
+  for (const c of readConformanceJson<RespondCase[]>('respond-cases.json')) {
+    it(c.name, () => {
+      const view = buildView(graph, { url: c.url })
+      const context = { view, query: c.query, actions: runnableActions(graph, c.manifest ?? []), fileActions: graph.actions }
+      expect(respond(parseDecision(c.decision), context)).toEqual(c.expected)
     })
   }
 })

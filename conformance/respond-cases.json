@@ -1,0 +1,201 @@
+[
+  {
+    "name": "go",
+    "url": "https://app.com/projects", "query": "billing",
+    "decision": { "type": "go", "page": "/settings/billing" },
+    "expected": {
+      "routePath": "/settings/billing",
+      "response": {
+        "type": "navigate", "message": "Taking you to Settings → Billing.", "path": "/settings/billing", "breadcrumb": ["Settings", "Billing"],
+        "steps": [
+          { "selector": "role=button[name=\"Account\"]", "description": "Account", "interactionType": "click", "path": "/settings/billing" },
+          { "selector": "role=menuitem[name=\"Billing\"]", "description": "Billing", "interactionType": "click", "path": "/settings/billing" }
+        ]
+      }
+    }
+  },
+  {
+    "name": "go with an element reveals it",
+    "url": "https://app.com/projects", "query": "change my plan",
+    "decision": { "type": "go", "page": "/settings/billing", "element": "change_plan" },
+    "expected": {
+      "routePath": "/settings/billing", "element": "change_plan",
+      "response": {
+        "type": "navigate", "message": "Taking you to Settings → Billing.", "path": "/settings/billing", "breadcrumb": ["Settings", "Billing"],
+        "steps": [
+          { "selector": "role=button[name=\"Account\"]", "description": "Account", "interactionType": "click", "path": "/settings/billing" },
+          { "selector": "role=menuitem[name=\"Billing\"]", "description": "Billing", "interactionType": "click", "path": "/settings/billing" },
+          { "selector": "[data-testid=\"change-plan\"]", "description": "Upgrade or downgrade the subscription plan", "interactionType": "click" }
+        ]
+      }
+    }
+  },
+  {
+    "name": "go ignores an unknown element",
+    "url": "https://app.com/settings", "query": "billing",
+    "decision": { "type": "go", "page": "/settings/billing", "element": "nope" },
+    "expected": {
+      "routePath": "/settings/billing",
+      "response": {
+        "type": "navigate", "message": "Taking you to Settings → Billing.", "path": "/settings/billing", "breadcrumb": ["Settings", "Billing"],
+        "steps": [{ "selector": "role=tab[name=\"Billing\"]", "description": "Billing", "interactionType": "click", "path": "/settings/billing" }]
+      }
+    }
+  },
+  {
+    "name": "go to an unknown page",
+    "url": "https://app.com/projects", "query": "admin",
+    "decision": { "type": "go", "page": "/admin" },
+    "expected": { "response": { "type": "answer", "message": "I couldn't find that in this app." } }
+  },
+  {
+    "name": "go to a hidden page",
+    "url": "https://app.com/projects", "query": "paywall",
+    "decision": { "type": "go", "page": "/paywall" },
+    "expected": { "response": { "type": "answer", "message": "I couldn't find that in this app." } }
+  },
+  {
+    "name": "do runs a registered action with checked args",
+    "url": "https://app.com/projects", "query": "switch to dark mode",
+    "manifest": [{ "name": "change_theme", "description": "Switch theme", "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"] }],
+    "decision": { "type": "do", "action": "change_theme", "args": { "theme": "Dark", "extra": 1 } },
+    "expected": { "actionName": "change_theme", "response": { "type": "run", "action": "change_theme", "args": { "theme": "dark" } } }
+  },
+  {
+    "name": "do asks for a missing required arg",
+    "url": "https://app.com/projects", "query": "change theme",
+    "manifest": [{ "name": "change_theme", "description": "Switch theme", "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"] }],
+    "decision": { "type": "do", "action": "change_theme", "args": {} },
+    "expected": { "response": { "type": "answer", "message": "What theme should I use?" } }
+  },
+  {
+    "name": "do on an action with no implementation goes to where it lives",
+    "url": "https://app.com/projects", "query": "switch to dark mode",
+    "decision": { "type": "do", "action": "change_theme", "args": { "theme": "dark" } },
+    "expected": {
+      "routePath": "/settings/appearance", "element": "theme_toggle",
+      "response": {
+        "type": "navigate", "message": "Taking you to Settings → Appearance.", "path": "/settings/appearance", "breadcrumb": ["Settings", "Appearance"],
+        "steps": [
+          { "selector": "a[href=\"/settings\"]", "description": "Go to Settings", "interactionType": "click", "path": "/settings" },
+          { "selector": "a[href=\"/settings/appearance\"]", "description": "Go to Appearance", "interactionType": "click", "path": "/settings/appearance" },
+          { "selector": "[data-testid=\"theme-toggle\"]", "description": "Dark mode", "interactionType": "none" }
+        ]
+      }
+    }
+  },
+  {
+    "name": "do on a confirm action offers Yes",
+    "url": "https://app.com/projects", "query": "delete my account",
+    "manifest": [{ "name": "delete_account", "description": "Remove account" }],
+    "decision": { "type": "do", "action": "delete_account" },
+    "expected": {
+      "offered": [{ "actionName": "delete_account" }],
+      "response": { "type": "offer", "message": "Delete your account?", "choices": [{ "label": "Yes", "reply": { "type": "run", "action": "delete_account", "args": {} } }] }
+    }
+  },
+  {
+    "name": "do on an unknown action",
+    "url": "https://app.com/projects", "query": "launch",
+    "decision": { "type": "do", "action": "launch_rockets" },
+    "expected": { "response": { "type": "answer", "message": "I couldn't find that in this app." } }
+  },
+  {
+    "name": "choose between running and going",
+    "url": "https://app.com/projects", "query": "dark mode",
+    "manifest": [{ "name": "change_theme", "description": "Switch theme", "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"] }],
+    "decision": {
+      "type": "choose", "message": "What would you like to do?",
+      "choices": [
+        { "type": "do", "action": "change_theme", "args": { "theme": "dark" }, "label": "Change to dark mode" },
+        { "type": "go", "page": "/settings/appearance", "label": "Open Appearance settings" }
+      ]
+    },
+    "expected": {
+      "offered": [{ "actionName": "change_theme" }, { "routePath": "/settings/appearance" }],
+      "response": {
+        "type": "offer", "message": "What would you like to do?",
+        "choices": [
+          { "label": "Change to dark mode", "reply": { "type": "run", "action": "change_theme", "args": { "theme": "dark" } } },
+          {
+            "label": "Open Appearance settings",
+            "reply": {
+              "type": "navigate", "message": "Taking you to Settings → Appearance.", "path": "/settings/appearance", "breadcrumb": ["Settings", "Appearance"],
+              "steps": [
+                { "selector": "a[href=\"/settings\"]", "description": "Go to Settings", "interactionType": "click", "path": "/settings" },
+                { "selector": "a[href=\"/settings/appearance\"]", "description": "Go to Appearance", "interactionType": "click", "path": "/settings/appearance" }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "choose with only invalid choices",
+    "url": "https://app.com/projects", "query": "x",
+    "decision": { "type": "choose", "message": "Which?", "choices": [{ "type": "go", "page": "/nope", "label": "Nope" }] },
+    "expected": { "response": { "type": "answer", "message": "I couldn't find that in this app." } }
+  },
+  {
+    "name": "choose keeps the first 4 choices that resolve",
+    "url": "https://app.com/projects", "query": "theme",
+    "manifest": [{ "name": "change_theme", "description": "Switch theme", "params": { "theme": { "enum": ["light", "dark"] } }, "required": ["theme"] }],
+    "decision": { "type": "choose", "message": "Which theme?", "choices": [
+      { "type": "go", "page": "/nope", "label": "Nope" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "light" }, "label": "A" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "dark" }, "label": "B" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "light" }, "label": "C" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "dark" }, "label": "D" },
+      { "type": "do", "action": "change_theme", "args": { "theme": "light" }, "label": "E" }
+    ] },
+    "expected": {
+      "offered": [{ "actionName": "change_theme" }, { "actionName": "change_theme" }, { "actionName": "change_theme" }, { "actionName": "change_theme" }],
+      "response": { "type": "offer", "message": "Which theme?", "choices": [
+        { "label": "A", "reply": { "type": "run", "action": "change_theme", "args": { "theme": "light" } } },
+        { "label": "B", "reply": { "type": "run", "action": "change_theme", "args": { "theme": "dark" } } },
+        { "label": "C", "reply": { "type": "run", "action": "change_theme", "args": { "theme": "light" } } },
+        { "label": "D", "reply": { "type": "run", "action": "change_theme", "args": { "theme": "dark" } } }
+      ] }
+    }
+  },
+  {
+    "name": "choose one closest match with a default label",
+    "url": "https://app.com/projects", "query": "dark mode",
+    "decision": { "type": "choose", "message": "This app has no dark mode toggle here. The closest is:", "choices": [{ "type": "go", "page": "/settings/appearance" }] },
+    "expected": {
+      "offered": [{ "routePath": "/settings/appearance" }],
+      "response": {
+        "type": "offer", "message": "This app has no dark mode toggle here. The closest is:",
+        "choices": [{
+          "label": "Open Appearance",
+          "reply": {
+            "type": "navigate", "message": "Taking you to Settings → Appearance.", "path": "/settings/appearance", "breadcrumb": ["Settings", "Appearance"],
+            "steps": [
+              { "selector": "a[href=\"/settings\"]", "description": "Go to Settings", "interactionType": "click", "path": "/settings" },
+              { "selector": "a[href=\"/settings/appearance\"]", "description": "Go to Appearance", "interactionType": "click", "path": "/settings/appearance" }
+            ]
+          }
+        }]
+      }
+    }
+  },
+  {
+    "name": "say",
+    "url": "https://app.com/projects", "query": "export to csv",
+    "decision": { "type": "say", "message": "This app can't export to CSV." },
+    "expected": { "response": { "type": "answer", "message": "This app can't export to CSV." } }
+  },
+  {
+    "name": "off topic",
+    "url": "https://app.com/projects", "query": "what's the weather?",
+    "decision": { "type": "off_topic" },
+    "expected": { "response": { "type": "unhandled", "query": "what's the weather?", "message": "I can help you find your way around this app and get things done in it." } }
+  },
+  {
+    "name": "an unreadable decision",
+    "url": "https://app.com/projects", "query": "x",
+    "decision": { "type": "navigate", "routePath": "/settings" },
+    "expected": { "response": { "type": "answer", "message": "I couldn't find that in this app." } }
+  }
+]
