@@ -818,6 +818,7 @@ git add -A && git commit -m "feat(agent): turn decisions into navigate, run, off
 - Create: `src/agent/answer.ts`, test `src/agent/answer.test.ts`
 - Modify: `src/types.ts`, `src/proxy/index.ts`, `src/proxy/index.test.ts`, `src/proxy/analytics.ts`, `src/proxy.ts`, `src/cli/command.ts`, `src/cli/dev/server.ts`, `src/cli/dev/dev.test.ts`, `src/cli/eval/scoring.ts`, `src/cli/eval/scoring.test.ts`, `src/cli/eval/output.ts`, `src/cli/report/data.ts`, `src/cli/report/data.test.ts`, `src/cli/report/command.ts`, `src/widget/spotter.ts` (compile only), `src/widget/client.ts`, `src/widget/client.test.ts`, `src/widget/spotter.test.ts`
 - Tidy: `src/proxy/debug.ts` drops its casts now that `ChatClient` is typed (`const wrapped: ChatClient = { ... }`, read `response.choices[0]?.message.content` directly, no `as unknown as`).
+- Delete: `src/widget/flow-steps.ts`, its test, and the runner's `linkPathOf` fallback. Every navigating step carries `path` (Task 4), so reading a URL out of a selector is compatibility code.
 - Delete: `src/proxy/answer.ts`, `src/proxy/view.ts`, `src/proxy/view.test.ts`, `src/proxy/site-map.ts`, `src/proxy/site-map.test.ts`, `src/proxy/navigate-steps.ts`, `src/proxy/navigate-steps.test.ts`, `src/proxy/routing-prompt.conformance.test.ts`, `src/proxy/llm-client.ts` and `src/proxy/llm-client.test.ts` (after Task 3 they hold only the old pipeline; the client lives in `src/llm/client.ts`). Take every deleted or rewritten file off the `max-params` override list.
 
 - [ ] **Step 1: Write `src/agent/answer.ts`.**
@@ -1047,6 +1048,8 @@ git add -A && git commit -m "feat: endpoint, dev, eval and report answer through
 ---
 
 ### Task 7: Widget chat: conversation, offers, browser actions
+
+**From the Task 4 review:** auto mode clicks for the user, so `locate.ts` must match an exact accessible name for auto clicks (no `startsWith`/`includes`, so "Plan" never presses "Delete plan"). Hash routing: the widget compares and assigns `location.pathname`, while the server reads `#/` paths. Make the widget follow the same rule as `currentPathname` (hash path when the URL has `#/`), and test it.
 
 **Files:**
 - Create: `src/widget/conversation.ts`, `src/widget/actions.ts`, tests `src/widget/conversation.test.ts`, `src/widget/actions.test.ts`
@@ -1613,6 +1616,7 @@ git add -A && git commit -m "feat(analyze): write the graph with elements, links
 Port line by line from the TypeScript in `src/graph/*.ts` and `src/agent/{view,summary,actions}.ts`. The shared fixtures are the spec. Use snake_case function names and pydantic models with `alias_generator=to_camel` (as in `types.py`), so `hiddenReason` round-trips. Dump with `model_dump(by_alias=True, exclude_none=True)` when comparing to fixtures.
 
 **Python porting traps (from the Task 1 review):**
+- `PATH` is the exact ASCII regex in `src/graph/ids.ts`; the Python view re-checks filled paths with it. `parse_graph` rejects parent cycles with the same `Parent cycle: /a → /b → /a` message. `find_element` requires a selector; opener chains use `opener_located`, outermost first.
 - Use `re.fullmatch` where the TypeScript regex is anchored with `^...$`. Python's `$` also matches before a trailing newline.
 - Write replacement groups as `r'\1_\2'`.
 - Capitalize with `s[:1].upper() + s[1:]`, never `str.capitalize()`, which lowercases the rest.
