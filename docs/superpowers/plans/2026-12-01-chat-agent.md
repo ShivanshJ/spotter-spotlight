@@ -1050,6 +1050,8 @@ git add -A && git commit -m "feat: endpoint, dev, eval and report answer through
 
 ### Task 7: Widget chat: conversation, offers, browser actions
 
+**From the Task 5 review:** yes-words apply to any single-choice offer, including the one-choice closest match; that is intended. In eval and report, a single-choice confirm offer whose action matches the expected one counts as a direct hit.
+
 **From the Task 4 review:** auto mode clicks for the user, so `locate.ts` must match an exact accessible name for auto clicks (no `startsWith`/`includes`, so "Plan" never presses "Delete plan"). Hash routing: the widget compares and assigns `location.pathname`, while the server reads `#/` paths. Make the widget follow the same rule as `currentPathname` (hash path when the URL has `#/`), and test it.
 
 **Files:**
@@ -1770,7 +1772,7 @@ def test_prompt_matches_conformance():
 - Leave keys out; never set them to `None` (`element`, `label`). Build a fresh `{}` for missing `args` on every call.
 - Check types, not truthiness: `isinstance(raw, dict)` (a top-level list or string is not found), `isinstance(args, dict)` (so `[1]` gives `{}`), and `isinstance(choices, list)` (a string must not be iterated).
 - `json.loads` accepts `NaN` and `Infinity`, and JavaScript rejects them. Pass `parse_constant` that raises, so both SDKs fail the same way ("the model did not return JSON").
-- In `check_args`, `bool` is a subclass of `int`: test `isinstance(value, bool)` before number handling. `String(v)` in TypeScript vs `str(v)` in Python differ for booleans and floats (`true` vs `True`, `1` vs `1.0`). Format args for the confirm message the way JavaScript does.
+- In `check_args`, `bool` is a subclass of `int`: test `isinstance(value, bool)` before number handling. `String(v)` in TypeScript vs `str(v)` in Python differ for booleans and floats (`true` vs `True`, `1` vs `1.0`). The confirm message is only `<description>?`. Coerce numbers strictly with `^-?\d+(\.\d+)?$` and never use `float()` on raw text. Booleans are only `true`/`false` or `"true"`/`"false"`. Enum and string comparisons format whole floats as ints, the way JavaScript's `String` does.
 - `ask_agent` returns `{"type": "failed", "error": ...}` with the same messages as TypeScript for empty content and non-JSON. `choices[0]` on an empty list must not raise `IndexError`.
 - History is trimmed once, by the endpoint's history parser: last 6 valid turns, text cut to 2000 code points, leading assistant turns dropped. `ask_agent` sends what it is given.
 
@@ -1817,7 +1819,7 @@ def test_respond_cases(case):
     assert respond(parse_decision(case["decision"]), context) == case["expected"]
 ```
 
-Add the args-coercion and failed-model cases from `src/agent/respond.test.ts` to `test_respond.py`.
+Coercion is pinned by `respond-cases.json`. Add only the failed-model case from `src/agent/respond.test.ts` to `test_respond.py`.
 
 - [ ] **Step 3: Endpoint.** `proxy.py`:
   - `create_spotter_proxy(*, config, llm, on_analytics=None, route_filter=None)`. `config` may be a path, a dict or a `Graph`. `route_filter(page, request)` receives a `Page`.
