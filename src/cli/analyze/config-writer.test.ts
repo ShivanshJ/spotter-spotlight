@@ -122,16 +122,29 @@ describe('writeGraph', () => {
     expect(elements.map(e => e.reveals)).toEqual([undefined, true])
   })
 
-  it('keeps reveals set by hand on a page element over the scan', async () => {
-    await write([draft('/billing', { controls: [pay, menu], revealing: ['open_menu'] })])
+  it('keeps reveals: false set by hand on a page element over the scan', async () => {
+    await write([draft('/billing', { controls: [menu], revealing: ['open_menu'] })])
+    await editFile(raw => { (raw.pages[0].elements as Record<string, unknown>[])[0].reveals = false })
+    await write([draft('/billing', { controls: [menu], revealing: ['open_menu'] })])
+    expect(((await readFile()).pages[0].elements as Record<string, unknown>[])[0].reveals).toBe(false)
+  })
+
+  it('drops a reveals the model wrote once a re-scan of a page that is not reviewed no longer marks it', async () => {
+    const generated = { controls: [menu], description: 'Billing: Menu' }
+    await write([draft('/billing', { ...generated, revealing: ['open_menu'] })])
+    await write([draft('/billing', generated)])
+    expect(((await readFile()).pages[0].elements as Record<string, unknown>[])[0]).not.toHaveProperty('reveals')
+  })
+
+  it('keeps reveals: true on a reviewed page when the scan no longer marks it', async () => {
+    const generated = { controls: [menu], description: 'Billing: Menu' }
+    await write([draft('/billing', generated)])
     await editFile(raw => {
-      const [payElement, menuElement] = raw.pages[0].elements as Record<string, unknown>[]
-      payElement.reveals = true
-      menuElement.reveals = false
+      raw.pages[0].description = 'Handwritten'
+      ;(raw.pages[0].elements as Record<string, unknown>[])[0].reveals = true
     })
-    await write([draft('/billing', { controls: [pay, menu], revealing: ['open_menu'] })])
-    const elements = (await readFile()).pages[0].elements as Record<string, unknown>[]
-    expect(elements.map(e => e.reveals)).toEqual([true, false])
+    await write([draft('/billing', generated)])
+    expect(((await readFile()).pages[0].elements as Record<string, unknown>[])[0].reveals).toBe(true)
   })
 
   it('keeps reveals set by hand on an app_shell element over the scan', async () => {

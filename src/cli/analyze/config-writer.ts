@@ -16,6 +16,8 @@ export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellS
 
 export const SHELL_ID = 'app_shell'
 const SHELL_DESCRIPTION = 'Shared navigation and menus'
+// The shell keeps its prior description as written, so its elements' prior `reveals` are kept the same way.
+const SHELL_REVIEWED = true
 
 type MergeContext = { prior: Page | undefined; derivedParent: string | undefined; rootDir: string }
 
@@ -68,16 +70,22 @@ function reportUnscanned(drafts: PageDraft[], prior: Graph | null, shell: ShellS
   console.log(`! Kept ${plural(kept.length, 'element')} not found in the code: ${kept.slice(0, MAX_LISTED).join(', ')}${more}`)
 }
 
-// Scanned elements keep the unknown fields and `reveals` of the prior element with the same id, so a
-// hand-set `reveals` survives like `hidden`. Prior elements the scan didn't find were added by hand, so
-// they are kept as written, after the scanned ones.
-function mergeElements(scanned: GraphElement[], prior: GraphElement[] | undefined): GraphElement[] {
+// A prior `reveals: false` always wins: it is how a developer undoes a wrong mark. A prior `true` wins only
+// when reviewed, so a mark the model wrote can be dropped by a later scan, like `hidden`.
+function keptReveals(scanned: GraphElement, before: GraphElement | undefined, reviewed: boolean): boolean | undefined {
+  if (before?.reveals === false || (reviewed && before?.reveals === true)) return before.reveals
+  return scanned.reveals
+}
+
+// Scanned elements keep the unknown fields of the prior element with the same id. Prior elements the
+// scan didn't find were added by hand, so they are kept as written, after the scanned ones.
+function mergeElements(scanned: GraphElement[], prior: GraphElement[] | undefined, reviewed: boolean): GraphElement[] {
   const priorById = new Map((prior ?? []).map(e => [e.id, e]))
   const scannedIds = new Set(scanned.map(e => e.id))
   const handAdded = (prior ?? []).filter(e => !scannedIds.has(e.id))
   const merge = (e: GraphElement): GraphElement => {
     const before = priorById.get(e.id)
-    return clean({ ...unknownFields(before, ElementSchema), ...e, reveals: before?.reveals ?? e.reveals })
+    return clean({ ...unknownFields(before, ElementSchema), ...e, reveals: keptReveals(e, before, reviewed) })
   }
   return [...scanned.map(merge), ...handAdded]
 }
@@ -89,7 +97,7 @@ function mergePage(draft: PageDraft, context: MergeContext): Page {
   const hidden = keepHidden ? prior!.hidden : draft.hidden ? true : undefined
   const hiddenReason = hidden === true ? (keepHidden ? prior!.hiddenReason : draft.hiddenReason) : undefined
   const descriptions = { ...draft.controlDescriptions, ...describedById(prior?.elements) }
-  const elements = mergeElements(toElements(draft.controls, descriptions, draft.revealing), prior?.elements)
+  const elements = mergeElements(toElements(draft.controls, descriptions, draft.revealing), prior?.elements, reviewed)
   const title = reviewed ? prior!.title ?? draft.title : draft.title ?? prior?.title
   const keywords = reviewed ? prior!.keywords ?? draft.keywords : draft.keywords
   return clean({
@@ -114,7 +122,7 @@ function shellSurface(shell: ShellScan, prior: Surface | undefined, pagePaths: s
     id: SHELL_ID,
     description: prior?.description ?? SHELL_DESCRIPTION,
     on: everyPage ? undefined : shell.pages,
-    elements: mergeElements(elements, prior?.elements),
+    elements: mergeElements(elements, prior?.elements, SHELL_REVIEWED),
   })
 }
 

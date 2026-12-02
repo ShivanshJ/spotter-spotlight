@@ -14,7 +14,6 @@ export type PageInsight = {
   description: string
   keywords: string[]
   controlDescriptions: Record<string, string>
-  // Control ids the model says open more UI; added to what the extractor found, never removing it.
   revealing: string[]
 }
 
@@ -51,14 +50,14 @@ const SYSTEM_PROMPT = `You map a web app's pages for an in-app assistant. Users 
 
 You get one route: its path, the other routes in the app, the controls found in the page's code, and the code itself.
 
-Return JSON: {"navigable": true|false, "note": "...", "title": "...", "description": "...", "keywords": ["..."], "controls": [{"id": "<control id>", "description": "...", "reveals": true}]}
+Return JSON: {"navigable": true|false, "note": "...", "title": "...", "description": "...", "keywords": ["..."], "controls": [{"id": "<control id>", "description": "..."}]}
 
 - navigable: false when this is not a page a user would ask to be taken to: redirects, interstitials (loading screens, paywalls, upsell walls), auth callbacks, logout, error pages, internal test or debug pages, routes that render no UI. When false, "note" says why in a few words.
 - title: the page name a user would say, e.g. "Billing" or "Team members".
 - description: one sentence in the words a user would type, naming the main things they can see or do here. No implementation details, and don't just repeat the path.
 - keywords: up to ${MAX_KEYWORDS} words or short phrases users would type for this page that the description doesn't contain, e.g. "pay", "upgrade" for billing.
-- controls: up to ${MAX_CONTROL_NOTES} {"id": "<control id>", "description": "what the user can do with it"} for the controls that matter. Use only ids from the list. Skip generic controls (close, cancel, back).
-- reveals (on a control): true when clicking it opens a dialog, form, panel or menu instead of changing data. Leave it out otherwise.`
+- controls: up to ${MAX_CONTROL_NOTES} entries for the controls that matter: {"id": "<control id>", "description": "what the user can do with it"}. Use only ids from the list. Skip generic controls (close, cancel, back).
+- Add "reveals": true to a control entry only when clicking it does nothing but show more UI on this page (open a dialog, drawer, form, panel, dropdown or menu), e.g. its handler only sets open/visible state. Such an entry may leave out "description". The assistant clicks these for the user, so leave it out when the click saves, submits, creates, deletes, sends, invites, pays or toggles a setting, even if a confirmation or success dialog appears afterwards, and leave it out when the code doesn't make clear what the click does.`
 
 function sourceExcerpt(route: InspectedRoute, options: EnrichOptions): string {
   const budget = options.maxSourceChars ?? 12_000

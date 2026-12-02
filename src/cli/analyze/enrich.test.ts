@@ -60,6 +60,7 @@ describe('toInsight', () => {
       { key: 'addRule', selector: '#add', label: 'Add rule', role: 'button' },
       { key: 'filters', selector: '#filters', label: 'Filters', role: 'button' },
       { key: 'save', selector: '#save', label: 'Save', role: 'button' },
+      { key: 'more', selector: '#more', label: 'More', role: 'button' },
     ]
     const insight = toInsight({
       navigable: true,
@@ -68,10 +69,11 @@ describe('toInsight', () => {
         { id: 'add_rule', reveals: true },
         { id: 'filters', description: 'Filter the list', reveals: true },
         { id: 'save', description: 'Save changes', reveals: 'yes' },
+        { id: 'more', description: '', reveals: true },
       ],
     }, route('/rules', { controls }))
     expect(insight).toMatchObject({
-      revealing: ['add_rule', 'filters'],
+      revealing: ['add_rule', 'filters', 'more'],
       controlDescriptions: { filters: 'Filter the list', save: 'Save changes' },
     })
   })
@@ -89,6 +91,16 @@ describe('toInsight', () => {
       controls: controls.map(c => ({ id: c.key, description: 'x' })),
     }, route('/many', { controls }))
     expect(Object.keys(insight.controlDescriptions)).toHaveLength(8)
+  })
+
+  it('keeps at most 8 controls that reveal more UI', () => {
+    const controls = Array.from({ length: 9 }, (_, n) => ({ key: `c${n}`, selector: `#c${n}`, label: `C${n}` }))
+    const insight = toInsight({
+      navigable: true,
+      description: 'd',
+      controls: controls.map(c => ({ id: c.key, reveals: true })),
+    }, route('/many', { controls }))
+    expect(insight.revealing).toHaveLength(8)
   })
 
   it('drops malformed keywords and control entries but keeps the rest', () => {
