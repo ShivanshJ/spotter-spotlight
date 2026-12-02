@@ -78,7 +78,8 @@ async function chooseModel(io: PromptIO, provider: Provider, model?: string): Pr
   return (await io.ask(`  Model [${provider.model}] (Enter to accept): `)) || provider.model
 }
 
-async function askKnownProvider(io: PromptIO, key: string, provider: Provider, model?: string): Promise<LLMConfig> {
+async function askKnownProvider(io: PromptIO, key: string, choice: { provider: Provider; model?: string }): Promise<LLMConfig> {
+  const { provider, model } = choice
   io.log(`  Looks like an ${provider.name} key.`)
   return { apiKey: key, baseURL: provider.baseURL, model: await chooseModel(io, provider, model) }
 }
@@ -107,7 +108,7 @@ export async function ensureLLMSettings(options: SetupOptions): Promise<LLMSetti
   if (!key) return { config: null }
   const provider = providerFromKey(key)
   const config = provider
-    ? await askKnownProvider(io, key, provider, options.model)
+    ? await askKnownProvider(io, key, { provider, model: options.model })
     : await askCustomProvider(io, key, options.model)
   return config ? offerToSave(io, options.rootDir, config) : { config: null }
 }

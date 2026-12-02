@@ -23,15 +23,6 @@ export default tseslint.config(
     },
   },
   {
-    // Code the chat-agent plan replaces or rewrites; each task removes its files from this list.
-    files: [
-      'src/cli/dev/http-proxy.ts',
-      'src/cli/llm/setup.ts',
-      'src/cli/report/html.ts',
-    ],
-    rules: { 'max-params': 'off' },
-  },
-  {
     // The endpoint hides failure detail from the browser, so the server log is where it goes.
     files: ['src/proxy/index.ts'],
     rules: { 'no-console': ['error', { allow: ['error'] }] },

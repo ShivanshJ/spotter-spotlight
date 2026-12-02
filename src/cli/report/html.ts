@@ -18,7 +18,9 @@ function bars(rows: Counted[], limit: number, empty: string): string {
   return `<table>${body}\n    </table>${more}`
 }
 
-function tile(label: string, value: string, note: string, tone = ''): string {
+type Tile = { label: string; value: string; note: string; tone?: string }
+
+function tile({ label, value, note, tone = '' }: Tile): string {
   return `<div class="tile ${tone}"><div class="tile-label">${esc(label)}</div><div class="tile-value">${esc(value)}</div><div class="tile-note">${esc(note)}</div></div>`
 }
 
@@ -26,11 +28,11 @@ export function renderReport(data: ReportData, meta: { source: string; generated
   const { total, byType } = data
   const range = data.from ? `${data.from.slice(0, 10)} to ${data.to!.slice(0, 10)}` : 'no timestamps'
   const tiles = [
-    tile('Questions', String(total), range),
-    tile('Sent to a page', percent(byType.navigate, total), `${byType.navigate} questions`, 'good'),
-    tile('Couldn\'t help', percent(data.couldntHelp, total), `${data.couldntHelp} questions`, data.couldntHelp ? 'warn' : ''),
-    tile('Failed', String(data.failed), data.failed ? 'see Errors below' : 'none', data.failed ? 'bad' : ''),
-    ...(data.latency ? [tile('Latency', `${data.latency.p50} ms`, `p95 ${data.latency.p95} ms`)] : []),
+    tile({ label: 'Questions', value: String(total), note: range }),
+    tile({ label: 'Sent to a page', value: percent(byType.navigate, total), note: `${byType.navigate} questions`, tone: 'good' }),
+    tile({ label: 'Couldn\'t help', value: percent(data.couldntHelp, total), note: `${data.couldntHelp} questions`, tone: data.couldntHelp ? 'warn' : '' }),
+    tile({ label: 'Failed', value: String(data.failed), note: data.failed ? 'see Errors below' : 'none', tone: data.failed ? 'bad' : '' }),
+    ...(data.latency ? [tile({ label: 'Latency', value: `${data.latency.p50} ms`, note: `p95 ${data.latency.p95} ms` })] : []),
   ].join('\n      ')
 
   const sections = [

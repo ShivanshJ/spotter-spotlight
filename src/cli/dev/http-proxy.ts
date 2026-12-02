@@ -56,13 +56,14 @@ function forwardHeaders(headers: http.IncomingHttpHeaders, target: URL, proxyOri
   return out
 }
 
-export function proxyRequest(
-  req: http.IncomingMessage,
-  res: http.ServerResponse,
-  target: URL,
-  proxyOrigin: string,
+export interface ProxyTarget {
+  target: URL
+  proxyOrigin: string
   transformHtml: (html: string) => string
-): void {
+}
+
+export function proxyRequest(req: http.IncomingMessage, res: http.ServerResponse, upstreamTarget: ProxyTarget): void {
+  const { target, proxyOrigin, transformHtml } = upstreamTarget
   const headers = { ...req.headers }
   delete headers['accept-encoding']
   const upstream = http.request({
@@ -100,7 +101,8 @@ export function proxyRequest(
   req.pipe(upstream)
 }
 
-export function proxyUpgrade(req: http.IncomingMessage, socket: net.Socket, head: Buffer, target: URL): void {
+export function proxyUpgrade(req: http.IncomingMessage, client: { socket: net.Socket; head: Buffer }, target: URL): void {
+  const { socket, head } = client
   const upstream = net.connect(Number(target.port || 80), target.hostname, () => {
     const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`]
     for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`)

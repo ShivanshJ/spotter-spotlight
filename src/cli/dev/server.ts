@@ -145,10 +145,10 @@ export async function startDevServer(options: DevOptions): Promise<http.Server> 
     } else if (pathname === API_PATH) {
       await queries.handle(req, res)
     } else {
-      proxyRequest(req, res, target, `http://${req.headers.host ?? `localhost:${port}`}`, injectWidget)
+      proxyRequest(req, res, { target, proxyOrigin: `http://${req.headers.host ?? `localhost:${port}`}`, transformHtml: injectWidget })
     }
   })
-  server.on('upgrade', (req, socket, head) => proxyUpgrade(req, socket as net.Socket, head, target))
+  server.on('upgrade', (req, socket, head) => proxyUpgrade(req, { socket: socket as net.Socket, head }, target))
   server.on('close', queries.stop)
   await listen(server, port).catch(err => { queries.stop(); throw err })
 
