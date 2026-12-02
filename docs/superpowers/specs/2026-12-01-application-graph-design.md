@@ -77,7 +77,7 @@ The file is `spotter.config.json`, with `"version": "1"`. This is the first publ
 
 Readers ignore fields they don't know, and keep them when they read and write the file. `x-*` fields are reserved for extensions. An unsupported `version` fails with "Unsupported graph version <v>", where `<v>` is the value as compact JSON (`1`, `"2"`), or `(none)` when it is missing. A file with a top-level `routes` (written by a pre-release) fails with "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it."
 
-**Identifiers and paths.** Element and surface `id`, `opens`, action `name` and `element`, param names and `required` entries are identifiers: letters, digits and `_` (`[A-Za-z0-9_]+`). The analyzer writes them in snake_case. `role` is lowercase letters. Page `path` and `parent`, element `to`, action `page`, and `on` entries are paths: `/` alone, or `/` followed by anything but another `/`, with no spaces, tabs, line breaks or `"` (`^/([^/ \t\r\n"][^ \t\r\n"]*)?$`). So `//host` and `javascript:` are rejected. Everything else is free text.
+**Identifiers and paths.** Element and surface `id`, `opens`, action `name` and `element`, param names and `required` entries are identifiers: letters, digits and `_` (`[A-Za-z0-9_]+`). The analyzer writes them in snake_case. `role` is lowercase letters. Page `path` and `parent`, element `to`, action `page`, and `on` entries are paths: `/` alone, or `/` followed by anything but another `/`, with no backslash, `"`, space, control character or DEL (`^/([^/\\\x00-\x20"\x7f][^\\\x00-\x20"\x7f]*)?$`). So `//host`, `/\host` and `javascript:` are rejected, because a browser reads the first two as another site. Paths filled from the current URL are checked against the same rule, and a page or `to` whose filled path fails it is left out. A `parent` cycle fails with "Parent cycle: /a → /b → /a". Everything else is free text.
 
 ### Page
 
@@ -232,10 +232,10 @@ The endpoint validates every output against the view: unknown pages, controls an
 To reach page P from the current page C, optionally revealing element E:
 
 1. If C is P, there are no page steps.
-2. **Direct control.** Find an element with `to: P` on C or in a surface present on C. C counts even when it is a page the user can't be sent to, such as a hidden one. If it sits in a surface that some element present on C `opens`, click that opener first. Then click the element.
+2. **Direct control.** Find an element with `to: P` on C or in a surface present on C. C counts even when it is a page the user can't be sent to, such as a hidden one. If it sits in a surface, click that surface's opener first, and if the opener is itself in a surface, its opener before that, outermost first. Then click the element. When several controls reach P, the first in lookup order wins: C's own elements in file order, then the surfaces present on C in file order.
 3. **Parent chain.** Otherwise, the steps to reach P's `parent` (when it is a page in the view), then a link step to P. The chain stops after 3 parents.
-4. A link step is `a[href="<path>"]`. Every step that navigates (a link step, or a control with `to`) carries `path`. If its element isn't on the page, the widget changes the URL to `path` directly. A navigating step whose `path` is the current page is skipped.
-5. **Reveal E.** If E is in a surface that an element on P `opens`, click the opener first. E itself is clicked when it is clickable (see [Element](#element)), otherwise highlighted.
+4. A link step is `a[href="<path>"]`. Steps that lead to a page carry that page's `path`: link steps, controls with `to`, and the openers in front of such a control. If a step's element isn't on the page, the widget changes the URL to `path` directly, but only when `path` passes the path rule. A step whose `path` is the current page is skipped.
+5. **Reveal E.** If E is in a surface, click its opener chain first, outermost first, as in step 2. E itself is clicked when it is clickable (see [Element](#element)), otherwise highlighted. Reveal steps carry no `path`, even when E has `to`. An element with no selector and no role can't be located, so it is treated as unknown.
 
 The message is "Taking you to <breadcrumb>." The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
 
