@@ -60,7 +60,7 @@ function inPlace(view: View, located: Located): Target | null {
   if (!current || located.element.to) return null
   const context = currentContext(view)
   const here = findBySelector(context, selectorOf(located.element)!)
-  if (!here || findElement(context, here.element.id)?.element !== here.element) return null
+  if (!here || here.element.to || findElement(context, here.element.id)?.element !== here.element) return null
   return { page: current, element: here.element }
 }
 

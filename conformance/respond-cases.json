@@ -1967,5 +1967,70 @@
         }
       ]
     }
+  },
+  {
+    "name": "a copy on the user's page that leads to another page is not shown in place",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "x",
+              "label": "X",
+              "role": "button",
+              "to": "/c"
+            }
+          ]
+        },
+        {
+          "path": "/b",
+          "elements": [
+            {
+              "id": "x",
+              "label": "X",
+              "role": "button",
+              "reveals": true
+            }
+          ]
+        },
+        {
+          "path": "/c"
+        }
+      ]
+    },
+    "url": "https://app.com/a",
+    "query": "x",
+    "decision": {
+      "type": "go",
+      "page": "/b",
+      "element": "x"
+    },
+    "expected": {
+      "routePath": "/b",
+      "element": "x",
+      "response": {
+        "type": "navigate",
+        "message": "Taking you to B.",
+        "steps": [
+          {
+            "selector": "a[href=\"/b\"]",
+            "description": "Go to B",
+            "interactionType": "click",
+            "path": "/b"
+          },
+          {
+            "selector": "role=button[name=\"X\"]",
+            "description": "X",
+            "interactionType": "click"
+          }
+        ],
+        "path": "/b",
+        "breadcrumb": [
+          "B"
+        ]
+      }
+    }
   }
 ]

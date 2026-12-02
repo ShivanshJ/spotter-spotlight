@@ -157,7 +157,7 @@ def _in_place(view: GraphView, located: Located) -> _Target | None:
     context = current_context(view)
     here = find_by_selector(context, selector)
     again = find_element(context, here.element.id) if here else None
-    if here is None or again is None or again.element is not here.element:
+    if here is None or here.element.to or again is None or again.element is not here.element:
         return None
     return _Target(current, here.element)
 

@@ -27,10 +27,11 @@ def _json_text(value: Any) -> str:
 
 @pytest.mark.parametrize("case", read_conformance_json("respond-cases.json"), ids=lambda c: c["name"])
 def test_respond_cases(case):
-    view = build_view(GRAPH, case.get("url"))
+    graph = parse_graph(case["graph"]) if "graph" in case else GRAPH
+    view = build_view(graph, case.get("url"))
     manifest = [ActionManifest.model_validate(m) for m in case.get("manifest", [])]
-    actions = runnable_actions(GRAPH, manifest)
-    context = RespondContext(view=view, query=case["query"], actions=actions, file_actions=GRAPH.actions)
+    actions = runnable_actions(graph, manifest)
+    context = RespondContext(view=view, query=case["query"], actions=actions, file_actions=graph.actions)
     assert _json_text(respond(parse_decision(case["decision"]), context)) == _json_text(case["expected"])
 
 

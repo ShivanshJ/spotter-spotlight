@@ -97,12 +97,12 @@ describe('steps conformance', () => {
   }
 })
 
-type RespondCase = { name: string; url: string; query: string; manifest?: ActionManifest[]; decision: unknown; expected: Record<string, unknown> }
+type RespondCase = { name: string; graph?: unknown; url: string; query: string; manifest?: ActionManifest[]; decision: unknown; expected: Record<string, unknown> }
 
 describe('respond conformance', () => {
-  const graph = loadConformanceGraph()
   for (const c of readConformanceJson<RespondCase[]>('respond-cases.json')) {
     it(c.name, () => {
+      const graph = c.graph ? parseGraph(c.graph) : loadConformanceGraph()
       const view = buildView(graph, { url: c.url })
       const context = { view, query: c.query, actions: runnableActions(graph, c.manifest ?? []), fileActions: graph.actions }
       expect(respond(parseDecision(c.decision), context)).toEqual(c.expected)
