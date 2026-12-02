@@ -17,7 +17,7 @@ Spotter reads your code to build a graph of your app, so there's no config to wr
 ## Install
 
 ```bash
-npm install -D spotter-sdk               # the analyze and dev CLI, plus the widget and Node endpoint
+npm install spotter-sdk                  # the widget and Node endpoint your app ships, plus the analyze and dev CLI
 pip install "spotter-sdk[fastapi]"       # Python endpoint (only if your backend is Python)
 ```
 
@@ -439,7 +439,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/ruff check . && .venv/bin/pytest
 ```
 
-To try your local build in another project without publishing: `node /path/to/this/repo/dist/cli/cli.js analyze` (or `dev`), and `pip install -e "/path/to/this/repo/packages/python[fastapi]"`. In a pnpm project, use `pnpm add -D /path/to/this/repo`; npm can't install into a pnpm `node_modules`.
+To try your local build in another project without publishing: `node /path/to/this/repo/dist/cli/cli.js analyze` (or `dev`), and `pip install -e "/path/to/this/repo/packages/python[fastapi]"`. In a pnpm project, use `pnpm add /path/to/this/repo`; npm can't install into a pnpm `node_modules`.
 
 ## License
 
