@@ -3,4 +3,6 @@ export type { SpotterProxyOptions, RouteFilter, RequestLike } from './proxy/inde
 export { createNdjsonLogger } from './proxy/analytics'
 export type { LLMConfig } from './llm/client'
 export type { AnalyticsHandler, SpotterEvent } from './proxy/analytics'
-export type { SpotterConfig, Route, Action, SpotterQuery, SpotterResponse } from './types'
+export { parseGraph, loadGraph } from './graph/load'
+export type { Graph, Page, GraphElement, Surface, GraphAction } from './graph/schema'
+export type { AgentQuery, AgentResponse } from './agent/types'

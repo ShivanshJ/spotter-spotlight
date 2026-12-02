@@ -1,15 +1,18 @@
-import { answerQuery } from '../../proxy/answer'
+import { answerMessage } from '../../agent/answer'
 import { currentPathname } from '../../graph/paths'
 import { mapLimit } from '../util'
 import { isDecline, type Question } from './questions'
 import type { ChatClient } from '../../llm/client'
-import type { SpotterConfig } from '../../types'
+import type { Graph } from '../../graph/schema'
+import type { AgentResponse, Offered } from '../../agent/types'
 
 export type Got = {
-  type: 'navigate' | 'answer' | 'unhandled' | 'error'
+  type: AgentResponse['type']
   path?: string
   routePath?: string
   actionName?: string
+  element?: string
+  offered?: Offered[]
   error?: string
 }
 
@@ -32,19 +35,46 @@ export type EvalSummary = {
   unlabeled: number
   prefilled: number
   errors: number
+  viaOffer: number
 }
 
 function normalize(p: string): string {
   return currentPathname(p).replace(/\/:[^/]+/g, '/:')
 }
 
+function hitPath(expect: string): (p: string | undefined) => boolean {
+  return p => p !== undefined && normalize(p) === normalize(expect)
+}
+
+function reachedDirectly(got: Got, expect: string): boolean {
+  const hit = hitPath(expect)
+  return got.type === 'navigate' && (hit(got.path) || hit(got.routePath))
+}
+
+function offeredPage(got: Got, expect: string): boolean {
+  return (got.offered ?? []).some(o => hitPath(expect)(o.routePath))
+}
+
 function reachedExpectedPage(got: Got, expect: string): boolean {
-  if (isDecline(expect)) return got.type === 'unhandled'
-  return got.type === 'navigate' && [got.path, got.routePath].some(p => p !== undefined && normalize(p) === normalize(expect))
+  if (isDecline(expect)) return got.type === 'unhandled' || got.type === 'answer'
+  return reachedDirectly(got, expect) || offeredPage(got, expect)
+}
+
+function offeredAction(got: Got, action: string): boolean {
+  return (got.offered ?? []).some(o => o.actionName === action)
 }
 
 function pickedExpectedAction(got: Got, action: string): boolean {
-  return isDecline(action) ? !got.actionName : got.actionName === action
+  if (isDecline(action)) return !got.actionName && !got.element && (got.offered ?? []).every(o => !o.actionName)
+  return got.actionName === action || got.element === action || offeredAction(got, action)
+}
+
+// A hit that counted only because the right answer was one of an offer's choices.
+function onlyViaOffer(row: EvalRow): boolean {
+  const { got, expect, action } = row
+  const pageViaOffer = !!expect && !isDecline(expect) && row.pageOk === true && !reachedDirectly(got, expect)
+  const actionViaOffer = !!action && !isDecline(action) && row.actionOk === true && got.actionName !== action && got.element !== action
+  return pageViaOffer || actionViaOffer
 }
 
 export function score(question: Question, got: Got): Pick<EvalRow, 'pageOk' | 'actionOk'> {
@@ -60,17 +90,17 @@ export type RunEvalOptions = {
   concurrency?: number
 }
 
-async function ask(config: SpotterConfig, question: Question, options: RunEvalOptions): Promise<Got> {
-  const { response, path, routePath, actionName, error } =
-    await answerQuery(options.client, config, question.query, { url: question.url }, options.model)
-  return { type: error ? 'error' : response.type, path, routePath, actionName, error }
+async function ask(graph: Graph, question: Question, options: RunEvalOptions): Promise<Got> {
+  const { response, path, routePath, actionName, element, offered, error } =
+    await answerMessage(options.client, graph, { query: question.query, url: question.url, model: options.model })
+  return { type: error ? 'error' : response.type, path, routePath, actionName, element, offered, error }
 }
 
-export async function runEval(config: SpotterConfig, questions: Question[], options: RunEvalOptions): Promise<EvalRow[]> {
+export async function runEval(graph: Graph, questions: Question[], options: RunEvalOptions): Promise<EvalRow[]> {
   if (questions.length === 0) return []
-  const first = await ask(config, questions[0], options)
+  const first = await ask(graph, questions[0], options)
   if (first.error) throw new Error(`The model call failed: ${first.error}`)
-  const rest = await mapLimit(questions.slice(1), options.concurrency ?? 6, q => ask(config, q, options))
+  const rest = await mapLimit(questions.slice(1), options.concurrency ?? 6, q => ask(graph, q, options))
   return [first, ...rest].map((got, i) => {
     const q = questions[i]
     return { ...q, got, ...(q.prefilled ? {} : score(q, got)) }
@@ -95,5 +125,6 @@ export function summarize(rows: EvalRow[]): EvalSummary {
     unlabeled: rows.filter(r => !r.prefilled && !r.expect && !r.action).length,
     prefilled: rows.filter(r => r.prefilled).length,
     errors: rows.filter(r => r.got.type === 'error').length,
+    viaOffer: rows.filter(onlyViaOffer).length,
   }
 }

@@ -1,7 +1,6 @@
 import { PATH } from '../graph/ids'
 import type { NavigateStep } from '../agent/types'
 import type { FlowStore } from './flow-store'
-import { linkPathOf } from './flow-steps'
 
 export type FlowMode = 'guided' | 'auto'
 
@@ -102,8 +101,8 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
   }
 
   async function runStep(run: Run, step: NavigateStep): Promise<boolean> {
-    const path = step.path ?? linkPathOf(step)
-    if (path !== null && path === location.pathname) return true
+    const { path } = step
+    if (path === location.pathname) return true
     const element = await deps.waitForElement(step.selector)
     if (run.cancelled) return false
     if (element && step.interactionType === 'none') {
@@ -114,7 +113,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
       await interact(run, step, element)
       return true
     }
-    if (path === null || !PATH.test(path)) {
+    if (path === undefined || !PATH.test(path)) {
       fail(run, step)
       return false
     }

@@ -2,25 +2,23 @@ import { describe, it, expect, vi } from 'vitest'
 import { parseCsv, parseQuestions } from './questions'
 import { runEval, score, summarize } from './scoring'
 import { formatReport, reviewCsv, reviewPath } from './output'
-import type { SpotterConfig } from '../../types'
+import { parseGraph } from '../../graph/load'
 
-const config: SpotterConfig = {
+const graph = parseGraph({
   version: '1',
-  actions: [],
-  mcpServers: [],
-  routes: [
-    { path: '/settings/billing', description: 'Billing', selectors: {}, actions: [{ name: 'change_plan', description: 'Change plan', selector: '#plan' }] },
-    { path: '/projects', description: 'Projects', selectors: {} },
-    { path: '/projects/:projectId/settings', description: 'This project settings', selectors: {} },
+  pages: [
+    { path: '/settings/billing', description: 'Billing', elements: [{ id: 'change_plan', label: 'Change plan', role: 'button' }] },
+    { path: '/projects', description: 'Projects' },
+    { path: '/projects/:projectId/settings', description: 'This project settings' },
   ],
-}
+})
 
 function fakeClient(answers: Record<string, object>) {
   return {
     chat: {
       completions: {
         create: vi.fn(async (req: { messages: { content: string }[] }) => {
-          const answer = answers[req.messages[1].content] ?? { type: 'general' }
+          const answer = answers[req.messages[1].content] ?? { type: 'off_topic' }
           return { choices: [{ message: { content: JSON.stringify(answer) } }] }
         }),
       },
@@ -51,46 +49,64 @@ describe('parsing questions', () => {
 })
 
 describe('score', () => {
-  it('accepts the concrete path, the config pattern, or a pattern with other param names', () => {
+  it('accepts the concrete path, the graph pattern, or a pattern with other param names', () => {
     const got = { type: 'navigate' as const, path: '/projects/42/settings', routePath: '/projects/:projectId/settings' }
     expect(score({ query: 'q', expect: '/projects/42/settings' }, got).pageOk).toBe(true)
     expect(score({ query: 'q', expect: '/projects/:id/settings/' }, got).pageOk).toBe(true)
     expect(score({ query: 'q', expect: '/projects' }, got).pageOk).toBe(false)
   })
 
-  it('scores declines and actions', () => {
+  it('accepts an unhandled or an answer as a decline', () => {
     expect(score({ query: 'q', expect: 'none' }, { type: 'unhandled' }).pageOk).toBe(true)
+    expect(score({ query: 'q', expect: 'none' }, { type: 'answer' }).pageOk).toBe(true)
     expect(score({ query: 'q', expect: 'none' }, { type: 'navigate', path: '/x' }).pageOk).toBe(false)
-    expect(score({ query: 'q', action: 'change_plan' }, { type: 'navigate', path: '/settings/billing', actionName: 'change_plan' }).actionOk).toBe(true)
+  })
+
+  it('matches an action by the run, the revealed element or an offered choice', () => {
+    expect(score({ query: 'q', action: 'change_plan' }, { type: 'run', actionName: 'change_plan' }).actionOk).toBe(true)
+    expect(score({ query: 'q', action: 'change_plan' }, { type: 'navigate', path: '/settings/billing', element: 'change_plan' }).actionOk).toBe(true)
+    expect(score({ query: 'q', action: 'change_plan' }, { type: 'offer', offered: [{ actionName: 'change_plan' }] }).actionOk).toBe(true)
+  })
+
+  it('fails a declined action when anything was offered to run', () => {
+    expect(score({ query: 'q', action: 'none' }, { type: 'offer', offered: [{ actionName: 'x' }] }).actionOk).toBe(false)
+  })
+
+  it('accepts a page that was one of the offered choices', () => {
+    expect(score({ query: 'q', expect: '/projects' }, { type: 'offer', offered: [{ routePath: '/projects' }] }).pageOk).toBe(true)
   })
 })
 
 describe('runEval', () => {
   const client = fakeClient({
-    'change my plan': { type: 'navigate', routePath: '/settings/billing', actionName: 'change_plan' },
-    'project settings': { type: 'navigate', routePath: '/projects/7/settings' },
-    'wrong one': { type: 'navigate', routePath: '/projects' },
+    'change my plan': { type: 'go', page: '/settings/billing', element: 'change_plan' },
+    'project settings': { type: 'go', page: '/projects/7/settings' },
+    'wrong one': { type: 'go', page: '/projects' },
+    'plans': { type: 'choose', message: 'Which?', choices: [{ type: 'go', page: '/projects' }, { type: 'go', page: '/settings/billing' }] },
   })
 
   it('runs questions through the endpoint logic and summarizes', async () => {
-    const rows = await runEval(config, [
+    const rows = await runEval(graph, [
       { query: 'change my plan', expect: '/settings/billing', action: 'change_plan' },
       { query: 'project settings', expect: '/projects/:projectId/settings', url: 'https://a.com/projects/7' },
       { query: 'wrong one', expect: '/settings/billing' },
       { query: 'tell me a joke', expect: 'none' },
       { query: 'unlabeled question' },
       { query: 'change my plan', expect: '/settings/billing', prefilled: true },
+      { query: 'plans', expect: '/settings/billing' },
     ], { client })
     const summary = summarize(rows)
-    expect(summary.page).toEqual({ correct: 2, total: 3 })
+    expect(summary.page).toEqual({ correct: 3, total: 4 })
+    expect(summary.viaOffer).toBe(1)
     expect(summary.action).toEqual({ correct: 1, total: 1 })
     expect(summary.declined).toEqual({ correct: 1, total: 1 })
-    expect(summary.overall).toEqual({ correct: 3, total: 4 })
+    expect(summary.overall).toEqual({ correct: 4, total: 5 })
     expect(summary.unlabeled).toBe(1)
     expect(summary.prefilled).toBe(1)
 
     const report = formatReport(rows, summary, 'gpt-4o-mini')
     expect(report).toContain('Page')
+    expect(report).toContain('Offered as a choice: 1')
     expect(report).toMatch(/"wrong one"\s+expected \/settings\/billing\s+got \/projects/)
 
     const review = reviewCsv(rows)
@@ -100,7 +116,7 @@ describe('runEval', () => {
 
   it('stops at once when the model call fails', async () => {
     const failing = { chat: { completions: { create: vi.fn().mockRejectedValue(new Error('401 Incorrect API key')) } } }
-    await expect(runEval(config, [{ query: 'a' }, { query: 'b' }], { client: failing })).rejects.toThrow(/401/)
+    await expect(runEval(graph, [{ query: 'a' }, { query: 'b' }], { client: failing })).rejects.toThrow(/401/)
     expect(failing.chat.completions.create).toHaveBeenCalledTimes(1)
   })
 })

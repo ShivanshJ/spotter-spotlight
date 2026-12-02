@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { loadConfig } from '../../proxy/site-map'
+import { loadGraph } from '../../graph/load'
 import { CliError, CONFIG_FILE, configPathOf, displayPath, type Command } from '../command'
 import { percent, plural } from '../util'
 import { buildReport, readLog, type ReportData } from './data'
@@ -29,10 +29,10 @@ export const reportCommand: Command = {
     const { flags, positional } = context
     const configPath = configPathOf(context)
     if (flags.has('--config') && !fs.existsSync(configPath)) throw new CliError(`${displayPath(configPath)} not found`)
-    const config = fs.existsSync(configPath) ? await loadConfig(configPath) : undefined
+    const graph = fs.existsSync(configPath) ? await loadGraph(configPath) : undefined
 
     const { events, skipped } = readLog(path.resolve(positional!))
-    const data = buildReport(events, skipped, config)
+    const data = buildReport(events, skipped, graph)
     const out = path.resolve(flags.value('--out') ?? 'spotter-report.html')
     fs.writeFileSync(out, renderReport(data, { source: path.basename(positional!), generatedAt: new Date().toISOString() }))
 

@@ -47,9 +47,15 @@ async function findTarget(explicit?: string): Promise<URL> {
   )
 }
 
+function outcome(event: SpotterEvent): string {
+  if (event.responseType === 'navigate') return ` ${event.routePath ?? ''}${event.element ? ` · ${event.element}` : ''}`
+  if (event.responseType === 'run') return ` ${event.actionName ?? ''}`
+  if (event.responseType === 'offer') return ` ${(event.offered ?? []).map(o => o.routePath ?? o.actionName).join(' | ')}`
+  return ''
+}
+
 function logQuery(event: SpotterEvent): void {
-  const where = event.routePath ? ` ${event.routePath}${event.actionName ? ` · ${event.actionName}` : ''}` : ''
-  console.log(`  "${event.query}" → ${event.responseType}${where}${event.error ? ` (LLM error: ${event.error})` : ''}`)
+  console.log(`  "${event.query}" → ${event.responseType}${outcome(event)}${event.error ? ` (LLM error: ${event.error})` : ''}`)
 }
 
 function createQueryHandler(options: DevOptions): (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> {
@@ -88,7 +94,9 @@ function listen(server: http.Server, port: number): Promise<void> {
   })
 }
 
-function printBanner(options: DevOptions, server: http.Server, target: URL, pages: number): void {
+type Banner = { server: http.Server; target: URL; pages: number }
+
+function printBanner(options: DevOptions, { server, target, pages }: Banner): void {
   const { port } = server.address() as net.AddressInfo
   const { config, keySource } = options.llm
   console.log(`\nSpotter dev proxy\n` +
@@ -100,11 +108,11 @@ function printBanner(options: DevOptions, server: http.Server, target: URL, page
 }
 
 export async function startDevServer(options: DevOptions): Promise<http.Server> {
-  const config = await requireConfig(options.configPath)
+  const graph = await requireConfig(options.configPath)
   const widget = widgetScript(options.widgetFile)
   const target = await findTarget(options.target)
   const port = options.port ?? DEFAULT_PORT
-  const answerQuery = createQueryHandler(options)
+  const handleQuery = createQueryHandler(options)
 
   const server = http.createServer(async (req, res) => {
     const pathname = (req.url ?? '/').split('?')[0]
@@ -112,7 +120,7 @@ export async function startDevServer(options: DevOptions): Promise<http.Server> 
       res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store' })
       res.end(widget)
     } else if (pathname === API_PATH) {
-      await answerQuery(req, res)
+      await handleQuery(req, res)
     } else {
       proxyRequest(req, res, target, `http://${req.headers.host ?? `localhost:${port}`}`, injectWidget)
     }
@@ -120,6 +128,6 @@ export async function startDevServer(options: DevOptions): Promise<http.Server> 
   server.on('upgrade', (req, socket, head) => proxyUpgrade(req, socket as net.Socket, head, target))
   await listen(server, port)
 
-  if (!options.quiet) printBanner(options, server, target, config.routes.filter(r => r.navigable !== false).length)
+  if (!options.quiet) printBanner(options, { server, target, pages: graph.pages.filter(p => p.hidden !== true).length })
   return server
 }

@@ -5,7 +5,7 @@ import { createFlowStore } from './flow-store'
 import { waitForElement } from './element-waiter'
 import { createFlowRunner } from './flow-runner'
 import type { FlowEvent, FlowLocation, FlowMode, FlowRunner } from './flow-runner'
-import type { SpotterQuery } from '../types'
+import type { AgentQuery, AgentResponse } from '../agent/types'
 
 export interface SpotterInitOptions {
   proxyUrl: string
@@ -50,10 +50,33 @@ function buildRunner(options: SpotterInitOptions, navigator: NavigatorController
   })
 }
 
-function handleSubmit(instance: Instance, options: SpotterInitOptions): (queryText: string) => Promise<void> {
+function showResponse(instance: Instance, options: SpotterInitOptions, response: AgentResponse): void {
   const { ui, runner } = instance
+  switch (response.type) {
+    case 'navigate':
+      ui.showSteps(response.steps)
+      void runner.start(response.steps)
+      return
+    case 'answer':
+      ui.showMessage(response.message)
+      return
+    case 'unhandled':
+      if (options.onUnhandled) options.onUnhandled(response.query)
+      else ui.showMessage(response.message)
+      return
+    case 'run':
+    case 'offer':
+      ui.showMessage(response.type === 'offer' ? response.message : 'Done.')
+      return
+    case 'error':
+      ui.showMessage('Something went wrong. Please try again.')
+  }
+}
+
+function handleSubmit(instance: Instance, options: SpotterInitOptions): (queryText: string) => Promise<void> {
+  const { ui } = instance
   return async (queryText) => {
-    const body: SpotterQuery = {
+    const body: AgentQuery = {
       query: queryText,
       url: window.location.href,
       sessionToken: options.sessionToken?.(),
@@ -61,22 +84,7 @@ function handleSubmit(instance: Instance, options: SpotterInitOptions): (queryTe
     }
 
     try {
-      const response = await sendQuery(options.proxyUrl, body)
-
-      if (response.type === 'navigate') {
-        ui.showSteps(response.steps)
-        void runner.start(response.steps)
-      } else if (response.type === 'answer') {
-        ui.showMessage(response.content)
-      } else if (response.type === 'unhandled') {
-        if (options.onUnhandled) {
-          options.onUnhandled(queryText)
-        } else {
-          ui.showMessage("I can only help with navigating this app.")
-        }
-      } else if (response.type === 'error') {
-        ui.showMessage("Something went wrong. Please try again.")
-      }
+      showResponse(instance, options, await sendQuery(options.proxyUrl, body))
     } catch {
       ui.showMessage("Couldn't reach Spotter. Check your connection.")
     }

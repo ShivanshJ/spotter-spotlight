@@ -5,7 +5,9 @@ import { csvField, PREFILLED } from './questions'
 import type { EvalRow, EvalSummary, Got, Score } from './scoring'
 
 function describeGot(got: Got): string {
-  if (got.type === 'navigate') return `${got.path}${got.actionName ? ` · ${got.actionName}` : ''}`
+  if (got.type === 'navigate') return `${got.path}${got.element ? ` · ${got.element}` : ''}`
+  if (got.type === 'run') return `run ${got.actionName}`
+  if (got.type === 'offer') return `offer ${(got.offered ?? []).map(o => o.routePath ?? o.actionName).join(' | ')}`
   if (got.type === 'error') return `error: ${got.error}`
   return got.type
 }
@@ -38,6 +40,7 @@ export function formatReport(rows: EvalRow[], summary: EvalSummary, model: strin
     line('Declined', summary.declined, 'said it can\'t help, as it should (expect: none)'),
     line('Overall', summary.overall, 'right on every labeled column'),
   ].filter((l): l is string => l !== null)
+  if (summary.viaOffer) out.push(`  Offered as a choice: ${summary.viaOffer}`)
   if (summary.page.total) {
     out.push('', `  Unhandled  ${summary.unhandledInScope} of ${summary.page.total} questions that have a right page got "can't help"`)
   }

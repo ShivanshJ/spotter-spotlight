@@ -1,7 +1,7 @@
 import type { ChatClient } from '../llm/client'
 import { errorMessage } from '../errors'
 
-type Params = Parameters<ChatClient['chat']['completions']['create']>[0] & { messages?: { role: string; content?: unknown }[] }
+type Params = Parameters<ChatClient['chat']['completions']['create']>[0]
 
 export type SpotterDebug = {
   prompt?: string
@@ -22,13 +22,12 @@ function hostOf(client: ChatClient): string | undefined {
 }
 
 function systemPrompt(params: Params): string | undefined {
-  const system = params.messages?.find(m => m.role === 'system')?.content
-  return typeof system === 'string' ? system : undefined
+  return params.messages.find(m => m.role === 'system')?.content
 }
 
 export function recordLLM(client: ChatClient): DebugRecorder {
   const debug: SpotterDebug = { host: hostOf(client) }
-  const wrapped = {
+  const wrapped: ChatClient = {
     baseURL: client.baseURL,
     chat: {
       completions: {
@@ -37,7 +36,7 @@ export function recordLLM(client: ChatClient): DebugRecorder {
           debug.prompt = systemPrompt(params)
           try {
             const response = await client.chat.completions.create(params)
-            debug.response = (response as { choices?: { message?: { content?: string } }[] }).choices?.[0]?.message?.content ?? JSON.stringify(response)
+            debug.response = response.choices[0]?.message.content ?? JSON.stringify(response)
             return response
           } catch (err) {
             debug.error = errorMessage(err)
@@ -46,6 +45,6 @@ export function recordLLM(client: ChatClient): DebugRecorder {
         },
       },
     },
-  } as unknown as ChatClient
+  }
   return { client: wrapped, snapshot: () => ({ ...debug }) }
 }

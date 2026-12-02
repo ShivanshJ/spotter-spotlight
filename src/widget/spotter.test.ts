@@ -26,7 +26,7 @@ function clickTarget(id: string): void {
 }
 
 async function ask(steps: NavigateStep[]): Promise<void> {
-  vi.mocked(sendQuery).mockResolvedValue({ type: 'navigate', steps })
+  vi.mocked(sendQuery).mockResolvedValue({ type: 'navigate', message: 'Here you go', steps, path: '/there', breadcrumb: ['There'] })
   const input = document.querySelector<HTMLInputElement>('[data-spotter-input]')!
   input.value = 'take me there'
   document.querySelector<HTMLFormElement>('[data-spotter-form]')!.dispatchEvent(new Event('submit'))
@@ -108,9 +108,9 @@ describe('auto mode', () => {
   })
 })
 
-describe('missing link target', () => {
-  it('falls back to navigating with location.assign', async () => {
-    const steps = [step('a[href="/rewards"]', 'Rewards'), step('#two', 'Second')]
+describe('missing step target', () => {
+  it('navigates to the step path with location.assign', async () => {
+    const steps = [{ ...step('#rewards', 'Rewards'), path: '/rewards' }, step('#two', 'Second')]
     spotter.init({ proxyUrl: '/p' })
     await ask(steps)
     await vi.waitFor(() => expect(fakeLocation.assign).toHaveBeenCalledWith('/rewards'))

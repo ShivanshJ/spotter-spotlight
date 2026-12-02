@@ -1,206 +1,101 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import type { SpotterConfig } from '../types'
 
-vi.mock('../llm/client', () => ({ createLLMClient: vi.fn(() => ({})) }))
-vi.mock('./llm-client', () => ({ routeQuery: vi.fn() }))
+vi.mock('../llm/client', async importOriginal => ({ ...(await importOriginal<object>()), createLLMClient: vi.fn(() => ({ chat: { completions: { create: vi.fn() } } })) }))
+vi.mock('../agent/model', () => ({ askAgent: vi.fn() }))
 
-import { routeQuery } from './llm-client'
+import { askAgent } from '../agent/model'
+import { MODEL_FAILED } from '../agent/respond'
+import { loadConformanceGraph, readConformanceJson } from '../test-helpers/conformance'
 import { createSpotterProxy } from './index'
+import type { Page } from '../graph/schema'
 
-const mockConfig: SpotterConfig = {
-  version: '1',
-  mcpServers: [],
-  routes: [
-    {
-      path: '/settings/appearance',
-      description: 'Dark mode and theme settings',
-      selectors: { darkModeToggle: '[data-testid="dark-mode"]' },
-    },
-  ],
-  actions: [],
-}
+const graph = loadConformanceGraph()
+const manifest = readConformanceJson<object[]>('manifest.json')
+const llm = { apiKey: 'test' }
 
 function makeReqRes(body: object) {
-  const req = { body } as any
+  const req = { body }
   const jsonFn = vi.fn()
-  const res = { json: jsonFn, status: vi.fn().mockReturnThis() } as any
+  const res = { json: jsonFn, status: vi.fn().mockReturnThis() }
   return { req, res, jsonFn }
 }
+
+async function ask(body: object, options: Partial<Parameters<typeof createSpotterProxy>[0]> = {}) {
+  const onAnalytics = vi.fn()
+  const { req, res, jsonFn } = makeReqRes(body)
+  await createSpotterProxy({ config: graph, llm, onAnalytics, ...options })(req, res)
+  return { response: jsonFn.mock.calls[0][0], event: onAnalytics.mock.calls[0][0] }
+}
+
+const question = { query: 'billing', url: 'https://app.com/projects' }
 
 describe('createSpotterProxy', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('returns navigate steps when LLM routes to a known route', async () => {
-    vi.mocked(routeQuery).mockResolvedValue({ type: 'navigate', routePath: '/settings/appearance' })
-    const handler = createSpotterProxy({ config: mockConfig, llm: { apiKey: 'test' } })
-    const { req, res, jsonFn } = makeReqRes({ query: 'dark mode', url: 'https://app.com/home' })
-    await handler(req, res)
-    const response = jsonFn.mock.calls[0][0]
-    expect(response.type).toBe('navigate')
-    expect(response.steps).toBeInstanceOf(Array)
-    expect(response.steps[0]).toMatchObject({ description: expect.any(String), selector: expect.any(String) })
+  it('navigates on a go decision and logs the page', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'go', page: '/settings/billing' })
+    const { response, event } = await ask(question)
+    expect(response).toMatchObject({ type: 'navigate', path: '/settings/billing' })
+    expect(event).toMatchObject({ responseType: 'navigate', routePath: '/settings/billing', latencyMs: expect.any(Number) })
   })
 
-  it('reports the LLM call to onDebug without changing the response', async () => {
-    vi.mocked(routeQuery).mockResolvedValue({ type: 'general' })
+  it('runs an action the page implements and logs it', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'do', action: 'change_theme', args: { theme: 'dark' } })
+    const { response, event } = await ask({ ...question, actions: manifest })
+    expect(response).toEqual({ type: 'run', action: 'change_theme', args: { theme: 'dark' } })
+    expect(event).toMatchObject({ responseType: 'run', actionName: 'change_theme' })
+  })
+
+  it('offers choices and logs what was offered', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'choose', message: 'Which?', choices: [{ type: 'go', page: '/settings/billing' }, { type: 'go', page: '/projects' }] })
+    const { response, event } = await ask(question)
+    expect(response.type).toBe('offer')
+    expect(event.offered).toEqual([{ routePath: '/settings/billing' }, { routePath: '/projects' }])
+  })
+
+  it('passes each page and the request to routeFilter, and a rejected page cannot be reached', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'go', page: '/settings/billing' })
+    const seen: string[] = []
+    const routeFilter = (page: Page, req: { body: unknown }) => {
+      seen.push(page.path)
+      expect(req.body).toMatchObject(question)
+      return page.path !== '/settings/billing'
+    }
+    const { response } = await ask(question, { routeFilter })
+    expect(seen).toEqual(graph.pages.map(p => p.path))
+    expect(response.type).toBe('answer')
+  })
+
+  it('fails closed when the filter throws', async () => {
+    const { response, event } = await ask(question, { routeFilter: () => { throw new Error('session lookup failed') } })
+    expect(response).toEqual({ type: 'error', message: 'session lookup failed' })
+    expect(askAgent).not.toHaveBeenCalled()
+    expect(event).toMatchObject({ responseType: 'error', error: 'session lookup failed' })
+  })
+
+  it('tells the developer to re-run analyze for a pre-release config', async () => {
+    const { response } = await ask(question, { config: { version: '1', routes: [], actions: [] } })
+    expect(response.type).toBe('error')
+    expect(response.message).toContain('Re-run `spotter-sdk analyze`')
+  })
+
+  it('answers with MODEL_FAILED and logs the cause when the model call fails', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'failed', error: '401 bad key' })
+    const { response, event } = await ask(question)
+    expect(response).toEqual({ type: 'error', message: MODEL_FAILED })
+    expect(event).toMatchObject({ responseType: 'error', error: '401 bad key' })
+  })
+
+  it('returns an error for a config path that does not exist', async () => {
+    const { response } = await ask(question, { config: '/nonexistent/spotter.config.json' })
+    expect(response.type).toBe('error')
+  })
+
+  it('reports the model call to onDebug without changing the response', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
     const onDebug = vi.fn()
-    const { req, res, jsonFn } = makeReqRes({ query: 'x', url: 'https://app.com' })
-    await createSpotterProxy({ config: mockConfig, llm: { apiKey: 'test' }, onDebug })(req, res)
+    const { response } = await ask(question, { onDebug })
     expect(onDebug).toHaveBeenCalledTimes(1)
-    expect(jsonFn.mock.calls[0][0]).not.toHaveProperty('debug')
-  })
-
-  it('returns navigate steps with fallback when route has no selectors', async () => {
-    const configNoSelectors: SpotterConfig = {
-      ...mockConfig,
-      routes: [{ path: '/rewards', description: 'Points page', selectors: {} }],
-    }
-    vi.mocked(routeQuery).mockResolvedValue({ type: 'navigate', routePath: '/rewards' })
-    const handler = createSpotterProxy({ config: configNoSelectors, llm: { apiKey: 'test' } })
-    const { req, res, jsonFn } = makeReqRes({ query: 'show my points', url: 'https://app.com/home' })
-    await handler(req, res)
-    const response = jsonFn.mock.calls[0][0]
-    expect(response.type).toBe('navigate')
-    expect(response.steps[0].description).toContain('/rewards')
-  })
-
-  it('returns unhandled when LLM returns general', async () => {
-    vi.mocked(routeQuery).mockResolvedValue({ type: 'general' })
-    const handler = createSpotterProxy({ config: mockConfig, llm: { apiKey: 'test' } })
-    const { req, res, jsonFn } = makeReqRes({ query: 'what is your phone number?', url: 'https://app.com' })
-    await handler(req, res)
-    expect(jsonFn.mock.calls[0][0]).toMatchObject({ type: 'unhandled', query: 'what is your phone number?' })
-  })
-
-  it('returns error response on unexpected throw', async () => {
-    vi.mocked(routeQuery).mockRejectedValue(new Error('network failure'))
-    const handler = createSpotterProxy({ config: mockConfig, llm: { apiKey: 'test' } })
-    const { req, res, jsonFn } = makeReqRes({ query: 'test', url: 'https://app.com' })
-    await handler(req, res)
-    expect(jsonFn.mock.calls[0][0]).toMatchObject({ type: 'error' })
-  })
-
-  it('calls onAnalytics with correct event shape after each response', async () => {
-    vi.mocked(routeQuery).mockResolvedValue({ type: 'navigate', routePath: '/settings/appearance' })
-    const onAnalytics = vi.fn()
-    const handler = createSpotterProxy({ config: mockConfig, llm: { apiKey: 'test' }, onAnalytics })
-    const { req, res } = makeReqRes({ query: 'dark mode', url: 'https://app.com', role: 'admin' })
-    await handler(req, res)
-    expect(onAnalytics).toHaveBeenCalledWith({
-      type: 'query',
-      query: 'dark mode',
-      responseType: 'navigate',
-      url: 'https://app.com',
-      role: 'admin',
-      routePath: '/settings/appearance',
-      ts: expect.any(String),
-      latencyMs: expect.any(Number),
-    })
-  })
-
-  it('returns parent, route and page-action steps when the LLM picks a page action', async () => {
-    const config: SpotterConfig = {
-      ...mockConfig,
-      routes: [
-        { path: '/settings', description: 'Settings hub', selectors: {} },
-        {
-          path: '/settings/billing',
-          description: 'Billing',
-          selectors: {},
-          reachableFrom: ['/settings'],
-          actions: [{ name: 'change_plan', description: 'Change plan', selector: '[data-testid="change-plan"]' }],
-        },
-      ],
-    }
-    vi.mocked(routeQuery).mockResolvedValue({
-      type: 'navigate',
-      routePath: '/settings/billing',
-      actionName: 'change_plan',
-    })
-    const handler = createSpotterProxy({ config, llm: { apiKey: 'test' } })
-    const { req, res, jsonFn } = makeReqRes({ query: 'change my plan', url: 'https://app.com/home' })
-    await handler(req, res)
-    const response = jsonFn.mock.calls[0][0]
-    expect(response.steps.map((s: { selector: string }) => s.selector)).toEqual([
-      'a[href="/settings"]',
-      'a[href="/settings/billing"]',
-      '[data-testid="change-plan"]',
-    ])
-  })
-
-  it('does not throw when onAnalytics is not provided', async () => {
-    vi.mocked(routeQuery).mockResolvedValue({ type: 'general' })
-    const handler = createSpotterProxy({ config: mockConfig, llm: { apiKey: 'test' } })
-    const { req, res } = makeReqRes({ query: 'test', url: 'https://app.com' })
-    await expect(handler(req, res)).resolves.not.toThrow()
-  })
-
-  describe('page context and routeFilter', () => {
-    const config: SpotterConfig = {
-      version: '1',
-      mcpServers: [],
-      actions: [],
-      routes: [
-        { path: '/projects', description: 'All projects', selectors: {} },
-        { path: '/projects/:projectId', description: 'One project', selectors: {}, reachableFrom: ['/projects'] },
-        { path: '/projects/:projectId/settings', description: 'This project settings', selectors: {}, reachableFrom: ['/projects/:projectId'] },
-        { path: '/admin', description: 'Admin console', selectors: {} },
-      ],
-    }
-
-    it('fills :id routes from the page the user is on', async () => {
-      vi.mocked(routeQuery).mockResolvedValue({ type: 'navigate', routePath: '/projects/42/settings' })
-      const onAnalytics = vi.fn()
-      const handler = createSpotterProxy({ config, llm: { apiKey: 'test' }, onAnalytics })
-      const { req, res, jsonFn } = makeReqRes({ query: 'settings for this project', url: 'https://app.com/projects/42' })
-      await handler(req, res)
-      expect(vi.mocked(routeQuery).mock.calls[0][2]).toContain('/projects/42/settings')
-      expect(jsonFn.mock.calls[0][0].steps.map((s: { selector: string }) => s.selector)).toEqual([
-        'a[href="/projects/42"]',
-        'a[href="/projects/42/settings"]',
-      ])
-      expect(onAnalytics.mock.calls[0][0].routePath).toBe('/projects/:projectId/settings')
-    })
-
-    it('does not offer :id routes the current page cannot fill', async () => {
-      vi.mocked(routeQuery).mockResolvedValue({ type: 'navigate', routePath: '/projects/:projectId/settings' })
-      const handler = createSpotterProxy({ config, llm: { apiKey: 'test' } })
-      const { req, res, jsonFn } = makeReqRes({ query: 'project settings', url: 'https://app.com/projects' })
-      await handler(req, res)
-      expect(vi.mocked(routeQuery).mock.calls[0][2]).not.toContain(':projectId')
-      expect(jsonFn.mock.calls[0][0].type).toBe('unhandled')
-    })
-
-    it('hides routes the host filter rejects, using the request', async () => {
-      vi.mocked(routeQuery).mockResolvedValue({ type: 'navigate', routePath: '/admin' })
-      const handler = createSpotterProxy<{ body: any; user: { admin: boolean } }>({
-        config,
-        llm: { apiKey: 'test' },
-        routeFilter: (route, req) => route.path !== '/admin' || req.user.admin,
-      })
-      const member = { ...makeReqRes({ query: 'admin', url: 'https://app.com/' }), user: { admin: false } }
-      await handler({ body: member.req.body, user: member.user }, member.res)
-      expect(vi.mocked(routeQuery).mock.calls[0][2]).not.toContain('/admin')
-      expect(member.jsonFn.mock.calls[0][0].type).toBe('unhandled')
-
-      const admin = makeReqRes({ query: 'admin', url: 'https://app.com/' })
-      await handler({ body: admin.req.body, user: { admin: true } }, admin.res)
-      expect(admin.jsonFn.mock.calls[0][0].type).toBe('navigate')
-    })
-
-    it('fails closed when the filter throws', async () => {
-      const onAnalytics = vi.fn()
-      const handler = createSpotterProxy({
-        config,
-        llm: { apiKey: 'test' },
-        onAnalytics,
-        routeFilter: () => { throw new Error('session lookup failed') },
-      })
-      const { req, res, jsonFn } = makeReqRes({ query: 'x', url: 'https://app.com/' })
-      await handler(req, res)
-      expect(jsonFn.mock.calls[0][0]).toEqual({ type: 'error', message: 'session lookup failed' })
-      expect(routeQuery).not.toHaveBeenCalled()
-      expect(onAnalytics.mock.calls[0][0]).toMatchObject({ responseType: 'error', error: 'session lookup failed' })
-    })
+    expect(response).toEqual({ type: 'answer', message: 'hi' })
   })
 })

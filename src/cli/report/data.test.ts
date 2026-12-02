@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { buildReport, readEvents } from './data'
 import { renderReport } from './html'
-import type { SpotterConfig } from '../../types'
+import { parseGraph } from '../../graph/load'
 
 const line = (e: object) => JSON.stringify({ type: 'query', url: 'https://app.com/home', ...e })
 
@@ -16,14 +16,14 @@ const log = [
   '',
 ].join('\n')
 
-const config: SpotterConfig = {
-  version: '1', actions: [], mcpServers: [],
-  routes: [
-    { path: '/settings/billing', description: 'Billing', selectors: {} },
-    { path: '/reports', description: 'Reports', selectors: {} },
-    { path: '/paywall', description: 'Paywall', selectors: {}, navigable: false },
+const graph = parseGraph({
+  version: '1',
+  pages: [
+    { path: '/settings/billing', description: 'Billing' },
+    { path: '/reports', description: 'Reports' },
+    { path: '/paywall', description: 'Paywall', hidden: true },
   ],
-}
+})
 
 describe('report', () => {
   it('reads events and counts unreadable lines', () => {
@@ -34,7 +34,7 @@ describe('report', () => {
 
   it('groups unhandled questions and separates failures from misses', () => {
     const { events, skipped } = readEvents(log)
-    const data = buildReport(events, skipped, config)
+    const data = buildReport(events, skipped, graph)
     expect(data.total).toBe(5)
     expect(data.couldntHelp).toBe(2)
     expect(data.failed).toBe(1)
@@ -49,12 +49,22 @@ describe('report', () => {
 
   it('renders static, escaped HTML with no scripts', () => {
     const { events, skipped } = readEvents(log)
-    const html = renderReport(buildReport(events, skipped, config), { source: 'events.ndjson', generatedAt: '2026-11-26T09:00:00.000Z' })
+    const html = renderReport(buildReport(events, skipped, graph), { source: 'events.ndjson', generatedAt: '2026-11-26T09:00:00.000Z' })
     expect(html).toContain('<title>Spotter report</title>')
     expect(html).toContain('Export to &lt;b&gt;csv&lt;/b&gt;')
     expect(html).not.toContain('<b>csv</b>')
     expect(html).not.toMatch(/<script/i)
     expect(html).toContain('Pages nobody reached')
     expect(html).toContain('2 unreadable lines skipped')
+  })
+
+  it('counts run and offer events and credits a run to its action', () => {
+    const { events } = readEvents([
+      line({ query: 'dark mode', responseType: 'run', actionName: 'change_theme' }),
+      line({ query: 'plans', responseType: 'offer', offered: [{ routePath: '/settings/billing' }] }),
+    ].join('\n'))
+    const data = buildReport(events)
+    expect(data.byType).toMatchObject({ run: 1, offer: 1 })
+    expect(data.actions).toEqual([{ label: 'change_theme', count: 1 }])
   })
 })

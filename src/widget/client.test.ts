@@ -1,14 +1,17 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { sendQuery } from './client'
-import type { SpotterResponse } from '../types'
+import type { AgentResponse } from '../agent/types'
 
 afterEach(() => vi.restoreAllMocks())
 
 describe('sendQuery', () => {
   it('POSTs to proxyUrl and returns parsed response', async () => {
-    const mockResponse: SpotterResponse = {
+    const mockResponse: AgentResponse = {
       type: 'navigate',
-      steps: [{ selector: '#foo', description: 'Click foo', interactionType: 'click' }],
+      message: 'Taking you to Foo',
+      steps: [{ selector: '#foo', description: 'Click foo', interactionType: 'click', path: '/foo' }],
+      path: '/foo',
+      breadcrumb: ['Foo'],
     }
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({

@@ -25,8 +25,7 @@ beforeAll(async () => {
   await fsp.writeFile(path.join(dir, 'widget.js'), 'window.Spotter = { init() {}, destroy() {} }')
   await fsp.writeFile(path.join(dir, 'spotter.config.json'), JSON.stringify({
     version: '1',
-    routes: [{ path: '/billing', description: 'Change your plan', selectors: {} }],
-    actions: [],
+    pages: [{ path: '/billing', description: 'Change your plan' }],
   }))
 
   app = http.createServer((req, res) => {
@@ -52,7 +51,7 @@ beforeAll(async () => {
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({
       id: 'x', object: 'chat.completion', created: 0, model: 'm',
-      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '{"type":"navigate","routePath":"/billing"}' } }],
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '{"type":"go","page":"/billing"}' } }],
     }))
   })
   const llmPort = await listen(llm)
@@ -115,8 +114,7 @@ describe('spotter-sdk dev', () => {
       body: JSON.stringify({ query: 'change my plan', url: 'http://x/' }),
     })
     const body = await res.json()
-    expect(body.type).toBe('navigate')
-    expect(body.steps.at(-1).selector).toBe('a[href="/billing"]')
+    expect(body).toMatchObject({ type: 'navigate', message: expect.any(String), steps: expect.any(Array), path: '/billing', breadcrumb: expect.any(Array) })
     const logged = JSON.parse((await fsp.readFile(path.join(dir, 'logs', 'events.ndjson'), 'utf-8')).trim())
     expect(logged).toMatchObject({ query: 'change my plan', responseType: 'navigate', routePath: '/billing' })
   })

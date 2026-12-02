@@ -41,7 +41,7 @@ export const evalCommand: Command = {
     const min = flags.number('--min', { min: 0, max: 1 })
     const concurrency = flags.number('--concurrency', { integer: true, min: 1 })
     const json = flags.has('--json')
-    const config = await requireConfig(configPathOf(context))
+    const graph = await requireConfig(configPathOf(context))
     const { config: llm, keySource } = await requireLLMSettings({
       rootDir,
       model: flags.value('--model'),
@@ -52,7 +52,7 @@ export const evalCommand: Command = {
     const model = llm.model ?? DEFAULT_MODEL
 
     if (!json) console.log(`  Asking ${plural(questions.length, 'question')} with ${model}${keySource ? ` via ${keySource}` : ''}...\n`)
-    const rows = await runEval(config, questions, { client: createLLMClient(llm), model: llm.model, concurrency })
+    const rows = await runEval(graph, questions, { client: createLLMClient(llm), model: llm.model, concurrency })
     const summary = summarize(rows)
     const results = JSON.stringify({ model, summary, rows }, null, 2)
     const out = flags.value('--out')

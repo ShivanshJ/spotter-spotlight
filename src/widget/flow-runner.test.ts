@@ -3,7 +3,6 @@ import { createFlowRunner, type FlowEvent, type FlowRunnerDeps } from './flow-ru
 import { createFlowStore, type Flow } from './flow-store'
 import type { NavigateStep } from '../agent/types'
 
-const link = (path: string): NavigateStep => ({ selector: `a[href="${path}"]`, description: `go ${path}`, interactionType: 'click' })
 const button = (id: string): NavigateStep => ({ selector: `#${id}`, description: `click ${id}`, interactionType: 'click' })
 
 function memoryStorage() {
@@ -105,26 +104,18 @@ describe('guided mode', () => {
 })
 
 describe('skipping and fallback', () => {
-  it('skips a link step whose path is the current page', async () => {
+  it('persists the next index, then assigns the step path when its element is missing', async () => {
     const h = build()
-    h.location.pathname = '/a'
-    await begin(h, [link('/a'), button('b')])
-    expect(h.highlighter.highlightStep).toHaveBeenCalledTimes(1)
-    expect(h.highlighter.highlightStep).toHaveBeenCalledWith(button('b'))
-  })
-
-  it('persists next index then assigns location when a link is missing', async () => {
-    const h = build()
-    await begin(h, [link('/gone'), button('b')])
-    expect(h.location.assign).toHaveBeenCalledWith('/gone')
+    await begin(h, [{ selector: '#gone', description: 'Billing', interactionType: 'click', path: '/b' }, button('b')])
+    expect(h.location.assign).toHaveBeenCalledWith('/b')
     expect(h.store.load()?.index).toBe(1)
     expect(h.highlighter.highlightStep).not.toHaveBeenCalled()
   })
 
-  it('assigns the step path when its element is missing', async () => {
+  it('fails a step whose element is missing and that has no path', async () => {
     const h = build()
-    await begin(h, [{ selector: '#gone', description: 'Billing', interactionType: 'click', path: '/b' }])
-    expect(h.location.assign).toHaveBeenCalledWith('/b')
+    await begin(h, [{ selector: 'a[href="/gone"]', description: 'Gone', interactionType: 'click' }])
+    expect(h.location.assign).not.toHaveBeenCalled()
   })
 
   it('skips a step whose path is the current page', async () => {

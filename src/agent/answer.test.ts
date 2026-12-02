@@ -1,0 +1,78 @@
+import { describe, it, expect, vi } from 'vitest'
+import type { ChatClient } from '../llm/client'
+import { loadConformanceGraph, readConformanceJson } from '../test-helpers/conformance'
+import { answerMessage, parseHistory, parseManifest } from './answer'
+import { NOT_FOUND } from './decide'
+import type { ActionManifest } from './types'
+
+function fakeClient(reply: string) {
+  const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => ({ choices: [{ message: { content: reply } }] }))
+  const client: ChatClient = { chat: { completions: { create } } }
+  return { create, client }
+}
+
+const graph = loadConformanceGraph()
+const manifest = readConformanceJson<ActionManifest[]>('manifest.json')
+const goBilling = '{"type":"go","page":"/settings/billing"}'
+const input = { query: 'billing', url: 'https://app.com/projects' }
+
+function systemOf(create: ReturnType<typeof fakeClient>['create']): string {
+  return create.mock.calls[0][0].messages[0].content
+}
+
+describe('answerMessage', () => {
+  it('navigates to the page the model picked', async () => {
+    const answer = await answerMessage(fakeClient(goBilling).client, graph, input)
+    expect(answer.response.type).toBe('navigate')
+    expect(answer).toMatchObject({ path: '/settings/billing', routePath: '/settings/billing' })
+    expect(typeof answer.latencyMs).toBe('number')
+  })
+  it('lists the manifest actions in the prompt', async () => {
+    const { create, client } = fakeClient(goBilling)
+    await answerMessage(client, graph, { ...input, actions: manifest })
+    expect(systemOf(create)).toContain('change_theme(')
+  })
+  it('leaves unimplemented actions out of the prompt', async () => {
+    const { create, client } = fakeClient(goBilling)
+    await answerMessage(client, graph, input)
+    expect(systemOf(create)).not.toContain('change_theme(')
+  })
+  it('cannot reach a page the filter rejects', async () => {
+    const allow = (page: { path: string }) => page.path !== '/settings/billing'
+    const answer = await answerMessage(fakeClient(goBilling).client, graph, { ...input, allow })
+    expect(answer.response).toEqual({ type: 'answer', message: NOT_FOUND })
+  })
+})
+
+describe('parseHistory', () => {
+  it('drops malformed turns', () => {
+    expect(parseHistory([{ role: 'user', text: 'a' }, { role: 'bot', text: 'b' }, null, { role: 'user' }])).toEqual([{ role: 'user', text: 'a' }])
+  })
+  it('returns nothing for a non-array', () => {
+    expect(parseHistory('nope')).toEqual([])
+  })
+  it('cuts text to 2000 code points without splitting an emoji', () => {
+    const [turn] = parseHistory([{ role: 'user', text: 'a'.repeat(1999) + '😀😀' }])
+    expect(turn.text).toBe('a'.repeat(1999) + '😀')
+  })
+  it('keeps the last 6 turns', () => {
+    const turns = Array.from({ length: 8 }, (_, i) => ({ role: 'user' as const, text: String(i) }))
+    expect(parseHistory(turns).map(t => t.text)).toEqual(['2', '3', '4', '5', '6', '7'])
+  })
+  it('drops leading assistant turns', () => {
+    const turns = [{ role: 'assistant', text: 'x' }, { role: 'user', text: 'y' }]
+    expect(parseHistory(turns)).toEqual([{ role: 'user', text: 'y' }])
+  })
+})
+
+describe('parseManifest', () => {
+  it('drops items without a name or description', () => {
+    expect(parseManifest([{ description: 'd' }, { name: 'a' }, { name: 'ok', description: 'd' }])).toEqual([{ name: 'ok', description: 'd' }])
+  })
+  it('strips fields the prompt does not use', () => {
+    expect(parseManifest([{ name: 'ok', description: 'd', execute: 'x' }])).toEqual([{ name: 'ok', description: 'd' }])
+  })
+  it('rejects names that are not identifiers', () => {
+    expect(parseManifest([{ name: 'Bad Name', description: 'd' }])).toEqual([])
+  })
+})

@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
-import { loadConfig } from '../proxy/site-map'
+import { loadGraph } from '../graph/load'
 import type { FlagSpec, ParsedArgs } from './args'
-import type { SpotterConfig } from '../types'
+import type { Graph } from '../graph/schema'
 
 export const CONFIG_FILE = 'spotter.config.json'
 
@@ -31,7 +31,7 @@ export function displayPath(file: string): string {
   return path.relative(process.cwd(), file) || file
 }
 
-export async function requireConfig(file: string): Promise<SpotterConfig> {
+export async function requireConfig(file: string): Promise<Graph> {
   if (!fs.existsSync(file)) throw new CliError(`${displayPath(file)} not found. Run \`spotter-sdk analyze\` first.`)
-  return loadConfig(file)
+  return loadGraph(file)
 }

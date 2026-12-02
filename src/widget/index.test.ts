@@ -21,7 +21,7 @@ describe('Spotter.init', () => {
   })
 
   it('calls sendQuery with query + sessionToken + url on form submit', async () => {
-    vi.mocked(sendQuery).mockResolvedValue({ type: 'unhandled', query: 'test' })
+    vi.mocked(sendQuery).mockResolvedValue({ type: 'unhandled', query: 'test', message: 'I can only help with this app.' })
     Spotter.init({ proxyUrl: '/api/spotter', sessionToken: () => 'tok123' })
 
     const input = document.querySelector<HTMLInputElement>('[data-spotter-input]')!
@@ -37,7 +37,7 @@ describe('Spotter.init', () => {
   })
 
   it('calls onUnhandled callback for unhandled response', async () => {
-    vi.mocked(sendQuery).mockResolvedValue({ type: 'unhandled', query: 'refund policy' })
+    vi.mocked(sendQuery).mockResolvedValue({ type: 'unhandled', query: 'refund policy', message: 'I can only help with this app.' })
     const onUnhandled = vi.fn()
     Spotter.init({ proxyUrl: '/api/spotter', onUnhandled })
 
@@ -48,7 +48,7 @@ describe('Spotter.init', () => {
   })
 
   it('shows fallback message when no onUnhandled is provided', async () => {
-    vi.mocked(sendQuery).mockResolvedValue({ type: 'unhandled', query: 'anything' })
+    vi.mocked(sendQuery).mockResolvedValue({ type: 'unhandled', query: 'anything', message: 'I can only help with this app.' })
     Spotter.init({ proxyUrl: '/api/spotter' })
 
     const input = document.querySelector<HTMLInputElement>('[data-spotter-input]')!

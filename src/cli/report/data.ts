@@ -2,7 +2,7 @@ import fs from 'fs'
 import { currentPathname } from '../../graph/paths'
 import { listWithMore } from '../util'
 import type { SpotterEvent } from '../../proxy/analytics'
-import type { SpotterConfig } from '../../types'
+import type { Graph } from '../../graph/schema'
 
 export type Counted = { label: string; count: number; detail?: string }
 
@@ -43,12 +43,13 @@ function normalizeQuery(q: string): string {
   return q.toLowerCase().replace(/\s+/g, ' ').replace(/[?.!]+$/, '').trim()
 }
 
-function countBy<T>(
-  items: T[],
-  keyOf: (item: T) => string | undefined,
-  labelOf: (key: string, group: T[]) => string = key => key,
-  detailOf: (group: T[]) => string | undefined = () => undefined
-): Counted[] {
+type Grouping<T> = {
+  keyOf: (item: T) => string | undefined
+  labelOf?: (key: string, group: T[]) => string
+  detailOf?: (group: T[]) => string | undefined
+}
+
+function countBy<T>(items: T[], { keyOf, labelOf = key => key, detailOf = () => undefined }: Grouping<T>): Counted[] {
   const groups = new Map<string, T[]>()
   for (const item of items) {
     const key = keyOf(item)
@@ -72,7 +73,7 @@ function pagesAskedOn(events: SpotterEvent[]): string | undefined {
 }
 
 function unansweredQuestions(events: SpotterEvent[]): Counted[] {
-  return countBy(events, e => normalizeQuery(e.query), (_, group) => group[group.length - 1].query, pagesAskedOn)
+  return countBy(events, { keyOf: e => normalizeQuery(e.query), labelOf: (_, group) => group[group.length - 1].query, detailOf: pagesAskedOn })
 }
 
 function latencyOf(events: SpotterEvent[]): ReportData['latency'] {
@@ -80,8 +81,14 @@ function latencyOf(events: SpotterEvent[]): ReportData['latency'] {
   return sorted.length ? { p50: percentile(sorted, 50), p95: percentile(sorted, 95), samples: sorted.length } : undefined
 }
 
-export function buildReport(events: SpotterEvent[], skippedLines = 0, config?: SpotterConfig): ReportData {
-  const byType = { navigate: 0, answer: 0, unhandled: 0, error: 0 }
+// A run reaches its action wherever it ran; a page action counts on the page it was shown.
+function actionReached(e: SpotterEvent): string | undefined {
+  if (e.responseType === 'run') return e.actionName
+  return e.routePath && e.actionName ? `${e.actionName} on ${e.routePath}` : undefined
+}
+
+export function buildReport(events: SpotterEvent[], skippedLines = 0, graph?: Graph): ReportData {
+  const byType = { navigate: 0, run: 0, offer: 0, answer: 0, unhandled: 0, error: 0 }
   for (const e of events) if (e.responseType in byType) byType[e.responseType]++
   const times = events.map(e => e.ts).filter((t): t is string => !!t).sort()
   const unanswered = events.filter(e => e.responseType === 'unhandled' && !e.error)
@@ -95,12 +102,12 @@ export function buildReport(events: SpotterEvent[], skippedLines = 0, config?: S
     couldntHelp: unanswered.length,
     failed: events.filter(e => e.responseType === 'error' || !!e.error).length,
     unhandled: unansweredQuestions(unanswered),
-    destinations: countBy(events, e => e.routePath),
-    actions: countBy(events, e => (e.routePath && e.actionName ? `${e.actionName} on ${e.routePath}` : undefined)),
-    errors: countBy(events, e => e.error),
-    days: countBy(events, e => e.ts?.slice(0, 10)).sort((a, b) => a.label.localeCompare(b.label)),
+    destinations: countBy(events, { keyOf: e => e.routePath }),
+    actions: countBy(events, { keyOf: actionReached }),
+    errors: countBy(events, { keyOf: e => e.error }),
+    days: countBy(events, { keyOf: e => e.ts?.slice(0, 10) }).sort((a, b) => a.label.localeCompare(b.label)),
     latency: latencyOf(events),
-    unreached: config?.routes.filter(r => r.navigable !== false && !reached.has(r.path)).map(r => r.path),
+    unreached: graph?.pages.filter(p => p.hidden !== true && !reached.has(p.path)).map(p => p.path),
   }
 }
 

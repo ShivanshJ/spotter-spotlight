@@ -5,13 +5,15 @@ import path from 'path'
 export type SpotterEvent = {
   type: 'query'
   query: string
-  responseType: 'navigate' | 'answer' | 'unhandled' | 'error'
+  responseType: 'navigate' | 'run' | 'offer' | 'answer' | 'unhandled' | 'error'
   url: string
   role?: string
   ts?: string          // ISO time the answer was sent
   latencyMs?: number   // time spent choosing the answer, mostly the LLM call
-  routePath?: string   // route chosen, as written in the config (e.g. /projects/:projectId)
-  actionName?: string  // page action chosen on that route
+  routePath?: string   // page chosen, as written in the graph (e.g. /projects/:projectId)
+  actionName?: string  // action chosen
+  element?: string     // control a navigate reveals
+  offered?: { routePath?: string; actionName?: string }[]  // choices of an offer
   error?: string       // set when the LLM call or the request failed, e.g. a bad key or model name
 }
 

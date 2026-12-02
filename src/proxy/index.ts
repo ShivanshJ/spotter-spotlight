@@ -1,40 +1,39 @@
-import { createLLMClient } from '../llm/client'
-import type { LLMConfig } from '../llm/client'
-import { emitEvent, noopAnalytics } from './analytics'
-import type { AnalyticsHandler } from './analytics'
-import { answerQuery } from './answer'
+import { createLLMClient, type LLMConfig } from '../llm/client'
+import { emitEvent, noopAnalytics, type AnalyticsHandler } from './analytics'
 import { recordLLM, type SpotterDebug } from './debug'
-import { loadConfig } from './site-map'
+import { answerMessage, parseHistory, parseManifest } from '../agent/answer'
+import { loadGraph, parseGraph } from '../graph/load'
 import { errorMessage } from '../errors'
-import { SpotterConfigSchema } from '../types'
-import type { Route, SpotterConfig, SpotterQuery } from '../types'
+import type { Graph, Page } from '../graph/schema'
 
-export type RequestLike = { body: SpotterQuery }
+export type RequestLike = { body: unknown }
 type ResponseLike = { json: (data: unknown) => void; status: (code: number) => ResponseLike }
 
-export type RouteFilter<Req extends RequestLike = RequestLike> = (route: Route, req: Req) => boolean | Promise<boolean>
+export type RouteFilter<Req extends RequestLike = RequestLike> = (page: Page, req: Req) => boolean | Promise<boolean>
 
 export interface SpotterProxyOptions<Req extends RequestLike = RequestLike> {
-  config: string | SpotterConfig
+  config: string | Graph | Record<string, unknown>
   llm: LLMConfig
   onAnalytics?: AnalyticsHandler
   routeFilter?: RouteFilter<Req>
   onDebug?: (debug: SpotterDebug) => void
 }
 
+type Body = { query?: unknown; url?: unknown; role?: unknown; history?: unknown; actions?: unknown }
+
 function now(): string {
   return new Date().toISOString()
 }
 
-async function allowedRoutes<Req extends RequestLike>(
-  config: SpotterConfig,
+async function allowedPages<Req extends RequestLike>(
+  graph: Graph,
   filter: RouteFilter<Req> | undefined,
   req: Req
-): Promise<((route: Route) => boolean) | undefined> {
+): Promise<((page: Page) => boolean) | undefined> {
   if (!filter) return undefined
-  const verdicts = await Promise.all(config.routes.map(route => filter(route, req)))
-  const allowed = new Set(config.routes.filter((_, i) => verdicts[i] === true))
-  return route => allowed.has(route)
+  const verdicts = await Promise.all(graph.pages.map(page => filter(page, req)))
+  const allowed = new Set(graph.pages.filter((_, i) => verdicts[i] === true).map(page => page.path))
+  return page => allowed.has(page.path)
 }
 
 export function createSpotterProxy<Req extends RequestLike = RequestLike>(
@@ -42,21 +41,28 @@ export function createSpotterProxy<Req extends RequestLike = RequestLike>(
 ): (req: Req, res: ResponseLike) => Promise<void> {
   const llmClient = createLLMClient(options.llm)
   const analytics = options.onAnalytics ?? noopAnalytics
-
-  async function resolveConfig(): Promise<SpotterConfig> {
-    return typeof options.config === 'string' ? loadConfig(options.config) : SpotterConfigSchema.parse(options.config)
-  }
+  const resolveGraph = (): Promise<Graph> =>
+    typeof options.config === 'string' ? loadGraph(options.config) : Promise.resolve(parseGraph(options.config))
 
   return async (req: Req, res: ResponseLike) => {
-    const { query, url, role } = req.body ?? ({} as Partial<SpotterQuery>)
-    const base = { type: 'query' as const, query: String(query ?? ''), url: String(url ?? ''), ...(role ? { role } : {}) }
+    const body = (req.body ?? {}) as Body
+    const query = String(body.query ?? '')
+    const url = String(body.url ?? '')
+    const base = { type: 'query' as const, query, url, ...(typeof body.role === 'string' ? { role: body.role } : {}) }
     try {
-      const config = await resolveConfig()
-      const allow = await allowedRoutes(config, options.routeFilter, req)
+      const graph = await resolveGraph()
+      const allow = await allowedPages(graph, options.routeFilter, req)
       const recorder = options.onDebug ? recordLLM(llmClient) : undefined
-      const { response, latencyMs, routePath, actionName, error } =
-        await answerQuery(recorder?.client ?? llmClient, config, query, { url, allow }, options.llm.model)
-      await emitEvent(analytics, { ...base, responseType: response.type, ts: now(), latencyMs, routePath, actionName, error })
+      const answer = await answerMessage(recorder?.client ?? llmClient, graph, {
+        query,
+        url,
+        history: parseHistory(body.history),
+        actions: parseManifest(body.actions),
+        allow,
+        model: options.llm.model,
+      })
+      const { response, latencyMs, routePath, actionName, element, offered, error } = answer
+      await emitEvent(analytics, { ...base, responseType: response.type, ts: now(), latencyMs, routePath, actionName, element, offered, error })
       if (recorder) options.onDebug?.(recorder.snapshot())
       res.json(response)
     } catch (err) {

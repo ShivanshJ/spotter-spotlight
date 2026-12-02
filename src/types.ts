@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import type { NavigateStep } from './agent/types'
 
 export const PageActionSchema = z.object({
   name: z.string(),
@@ -44,16 +43,3 @@ export type PageAction = z.infer<typeof PageActionSchema>
 export type Action = z.infer<typeof ActionSchema>
 export type MCPServer = z.infer<typeof MCPServerSchema>
 export type SpotterConfig = z.infer<typeof SpotterConfigSchema>
-
-export type SpotterQuery = {
-  query: string
-  url: string
-  sessionToken?: string
-  role?: string
-}
-
-export type SpotterResponse =
-  | { type: 'navigate'; steps: NavigateStep[] }
-  | { type: 'answer'; content: string }
-  | { type: 'unhandled'; query: string }
-  | { type: 'error'; message: string }
