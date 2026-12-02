@@ -14,7 +14,7 @@ export type PageDraft = InspectedRoute & PageInsight
 
 export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellScan | null }
 
-const SHELL_ID = 'app_shell'
+export const SHELL_ID = 'app_shell'
 const SHELL_DESCRIPTION = 'Shared navigation and menus'
 
 type MergeContext = { prior: Page | undefined; derivedParent: string | undefined; rootDir: string }
@@ -48,10 +48,13 @@ function describedById(elements: GraphElement[] | undefined): Record<string, str
   return Object.fromEntries((elements ?? []).flatMap(e => (e.description ? [[e.id, e.description]] : [])))
 }
 
-// New elements keep the unknown fields of the prior element with the same id.
-function withPriorExtras(elements: GraphElement[], prior: GraphElement[] | undefined): GraphElement[] {
+// Scanned elements keep the unknown fields of the prior element with the same id. Prior elements the
+// scan didn't find were added by hand, so they are kept as written, after the scanned ones.
+function mergeElements(scanned: GraphElement[], prior: GraphElement[] | undefined): GraphElement[] {
   const priorById = new Map((prior ?? []).map(e => [e.id, e]))
-  return elements.map(e => ({ ...unknownFields(priorById.get(e.id), ElementSchema), ...e }))
+  const scannedIds = new Set(scanned.map(e => e.id))
+  const handAdded = (prior ?? []).filter(e => !scannedIds.has(e.id))
+  return [...scanned.map(e => ({ ...unknownFields(priorById.get(e.id), ElementSchema), ...e })), ...handAdded]
 }
 
 function mergePage(draft: PageDraft, context: MergeContext): Page {
@@ -60,8 +63,8 @@ function mergePage(draft: PageDraft, context: MergeContext): Page {
   const keepHidden = prior?.hidden === false || (reviewed && prior?.hidden === true)
   const hidden = keepHidden ? prior!.hidden : draft.hidden ? true : undefined
   const hiddenReason = hidden === true ? (keepHidden ? prior!.hiddenReason : draft.hiddenReason) : undefined
-  const descriptions = { ...draft.controlDescriptions, ...(reviewed ? describedById(prior!.elements) : {}) }
-  const elements = withPriorExtras(toElements(draft.controls, descriptions), prior?.elements)
+  const descriptions = { ...draft.controlDescriptions, ...describedById(prior?.elements) }
+  const elements = mergeElements(toElements(draft.controls, descriptions), prior?.elements)
   const title = reviewed ? prior!.title ?? draft.title : draft.title ?? prior?.title
   const keywords = reviewed ? prior!.keywords ?? draft.keywords : draft.keywords
   return clean({
@@ -86,7 +89,7 @@ function shellSurface(shell: ShellScan, prior: Surface | undefined, pagePaths: s
     id: SHELL_ID,
     description: prior?.description ?? SHELL_DESCRIPTION,
     on: everyPage ? undefined : shell.pages,
-    elements: withPriorExtras(elements, prior?.elements),
+    elements: mergeElements(elements, prior?.elements),
   })
 }
 
@@ -105,6 +108,7 @@ export async function hasReviewedPages(outputPath: string): Promise<boolean> {
 }
 
 // The graph goes through `parseGraph` before it is saved: a file it rejects is an analyzer bug, never something to write.
+// The saved keys follow the schema's order, with unknown fields after the known ones.
 export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Promise<Graph> {
   const prior = await readPrior(options.outputPath)
   const priorByPath = new Map(prior?.pages.map(p => [p.path, p]) ?? [])

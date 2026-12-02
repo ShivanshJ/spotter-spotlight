@@ -36,10 +36,13 @@ const InsightSchema = z.object({
   navigable: z.boolean(),
   note: z.string().optional().nullable(),
   title: z.string().optional().nullable(),
-  description: z.string().min(1),
-  keywords: z.array(z.string()).optional().nullable(),
-  controls: z.array(z.object({ id: z.string(), description: z.string() })).optional().nullable(),
+  description: z.string().refine(text => inline(text) !== '', 'description is empty'),
+  keywords: z.array(z.unknown()).optional().nullable(),
+  controls: z.array(z.unknown()).optional().nullable(),
 })
+
+// Each keyword and control entry is checked on its own, so one bad entry doesn't cost the page its insight.
+const ControlSchema = z.object({ id: z.string(), description: z.string() })
 
 const SYSTEM_PROMPT = `You map a web app's pages for an in-app assistant. Users type requests like "change my plan" or "invite a teammate"; the assistant takes them to the right page and highlights the right control.
 
@@ -84,14 +87,18 @@ export function buildPagePrompt(route: InspectedRoute, allPaths: string[], optio
   return `Path: ${route.path}${recordNote(route.path)}\nOther routes: ${others || '(none)'}\n\nControls:\n${controls}\n\nCode:\n${sourceExcerpt(route, options)}`
 }
 
-function uniqueTexts(texts: string[], max: number): string[] {
-  return [...new Set(texts.map(inline).filter(Boolean))].slice(0, max)
+function keywordsOf(entries: unknown[]): string[] {
+  const texts = entries.flatMap(entry => (typeof entry === 'string' ? [inline(entry)] : []))
+  return [...new Set(texts.filter(Boolean))].slice(0, MAX_KEYWORDS)
 }
 
-function controlDescriptions(controls: { id: string; description: string }[], route: InspectedRoute): Record<string, string> {
+function controlDescriptions(entries: unknown[], route: InspectedRoute): Record<string, string> {
   const known = new Set(toElements(route.controls).map(e => e.id))
   const described: Record<string, string> = {}
-  for (const c of controls) {
+  for (const entry of entries) {
+    const parsed = ControlSchema.safeParse(entry)
+    if (!parsed.success) continue
+    const c = parsed.data
     const description = inline(c.description)
     if (!known.has(c.id) || !description || c.id in described) continue
     if (Object.keys(described).length >= MAX_CONTROL_DESCRIPTIONS) break
@@ -109,7 +116,7 @@ export function toInsight(raw: unknown, route: InspectedRoute): PageInsight {
     ...(!parsed.navigable && note ? { hiddenReason: note } : {}),
     ...(title ? { title } : {}),
     description: inline(parsed.description),
-    keywords: uniqueTexts(parsed.keywords ?? [], MAX_KEYWORDS),
+    keywords: keywordsOf(parsed.keywords ?? []),
     controlDescriptions: controlDescriptions(parsed.controls ?? [], route),
   }
 }
@@ -118,7 +125,8 @@ function offlineInsight(route: InspectedRoute): PageInsight {
   const verdict = ruleVerdict(route) ?? nameVerdict(route.path)
   return {
     hidden: !!verdict,
-    ...(verdict ? { hiddenReason: verdict.note } : {}),
+    ...(verdict ? { hiddenReason: verdict.hiddenReason } : {}),
+    ...(route.pageTitle ? { title: route.pageTitle } : {}),
     description: labelSummary({ path: route.path, title: route.pageTitle }, route.controls.map(c => c.label)),
     keywords: [],
     controlDescriptions: {},

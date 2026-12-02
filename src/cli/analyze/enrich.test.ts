@@ -69,6 +69,31 @@ describe('toInsight', () => {
     expect(Object.keys(insight.controlDescriptions)).toHaveLength(8)
   })
 
+  it('drops malformed keywords and control entries but keeps the rest', () => {
+    const insight = toInsight({
+      navigable: true,
+      description: 'd',
+      keywords: ['pay', 3, null, { word: 'x' }, '  '],
+      controls: [
+        { id: 'upgrade_plan_button', description: 'Upgrade' },
+        { id: 'upgrade_plan_button' },
+        { description: 'no id' },
+        'junk',
+        { id: 7, description: 'bad id' },
+      ],
+    }, route('/billing'))
+    expect(insight).toMatchObject({ keywords: ['pay'], controlDescriptions: { upgrade_plan_button: 'Upgrade' } })
+  })
+
+  it('rejects a description that is empty after collapsing whitespace', () => {
+    expect(() => toInsight({ navigable: true, description: ' \n\t ' }, route('/billing'))).toThrow()
+  })
+
+  it('writes the page title from the code when there is no model', async () => {
+    const { insights } = await enrichRoutes([route('/billing', { pageTitle: 'Payments' })], null, options)
+    expect(insights.get('/billing')).toMatchObject({ title: 'Payments', description: 'Payments: Upgrade plan' })
+  })
+
   it('hides the page with the model\'s reason', () => {
     const insight = toInsight({ navigable: false, note: 'Paywall interstitial', description: 'Upgrade prompt' }, route('/paywall'))
     expect(insight).toMatchObject({ hidden: true, hiddenReason: 'Paywall interstitial' })

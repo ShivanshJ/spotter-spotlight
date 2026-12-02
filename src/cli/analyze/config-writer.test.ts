@@ -101,6 +101,30 @@ describe('writeGraph', () => {
     })
   })
 
+  it('refreshes an offline description built from the page title when a control is added', async () => {
+    const offline = (controls: Control[]) =>
+      draft('/billing', { pageTitle: 'Payments', title: 'Payments', controls, description: `Payments: ${controls.map(c => c.label).join(', ')}` })
+    await write([offline([pay])])
+    await write([offline([pay, menu])])
+    expect((await readFile()).pages[0]).toMatchObject({ title: 'Payments', description: 'Payments: Pay, Menu' })
+  })
+
+  it('keeps prior element descriptions on a page that is not reviewed', async () => {
+    await write([draft('/billing', { controls: [pay], controlDescriptions: { pay_button: 'First' } })])
+    await write([draft('/billing', { controls: [pay], controlDescriptions: { pay_button: 'Second' } })])
+    expect((await readFile()).pages[0].elements).toMatchObject([{ id: 'pay_button', description: 'First' }])
+  })
+
+  it('keeps hand-added elements after the scanned ones', async () => {
+    await write([draft('/billing', { controls: [pay] })])
+    const handAdded = { id: 'export_csv', label: 'Export', selector: '#export', 'x-note': 'hand' }
+    await editFile(raw => { (raw.pages[0].elements as unknown[]).push(handAdded) })
+    await write([draft('/billing', { controls: [pay, menu] })])
+    const ids = ((await readFile()).pages[0].elements as Record<string, unknown>[])
+    expect(ids.map(e => e.id)).toEqual(['pay_button', 'open_menu', 'export_csv'])
+    expect(ids[2]).toEqual(handAdded)
+  })
+
   it('keeps hidden: false set by the developer', async () => {
     await write([draft('/paywall', { hidden: true, hiddenReason: 'Interstitial' })])
     await editFile(raw => {

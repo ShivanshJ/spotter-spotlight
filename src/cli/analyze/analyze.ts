@@ -5,7 +5,7 @@ import { enrichRoutes, type EnrichOptions } from './enrich'
 import { inspectApp, SourceReader, type InspectedRoute, type ShellScan } from './page-inspect'
 import { loadTranslations, type Translations } from './i18n'
 import { nameVerdict, ruleVerdict } from './navigable'
-import { writeGraph, type PageDraft } from './config-writer'
+import { SHELL_ID, writeGraph, type PageDraft } from './config-writer'
 import { isGenerated } from './elements'
 import { listWithMore, plural, relativeTo } from '../util'
 import { displayPath } from '../command'
@@ -38,14 +38,14 @@ function isExcluded(routePath: string, exclude: string[]): boolean {
 }
 
 // The shell surface already offers its controls on every page it covers, so a page's copy is dropped.
-function withoutShellControls(pages: InspectedRoute[], shell: ShellScan | null): InspectedRoute[] {
+export function withoutShellControls(pages: InspectedRoute[], shell: ShellScan | null): InspectedRoute[] {
   if (!shell) return pages
   const shared = new Set(shell.controls.map(c => c.selector))
   return pages.map(p => ({ ...p, controls: p.controls.filter(c => !shared.has(c.selector)) }))
 }
 
 function hiddenReason(route: InspectedRoute): string | undefined {
-  return (ruleVerdict(route) ?? nameVerdict(route.path))?.note
+  return (ruleVerdict(route) ?? nameVerdict(route.path))?.hiddenReason
 }
 
 class AnalyzeRun {
@@ -157,7 +157,7 @@ class AnalyzeRun {
       for (const p of hidden) this.log(`    ${p.path.padEnd(width)}  ${p.hiddenReason ?? ''}`)
     }
     const onPages = graph.pages.reduce((n, p) => n + (p.elements?.length ?? 0), 0)
-    const shared = graph.surfaces.find(s => s.id === 'app_shell')?.elements.length ?? 0
+    const shared = graph.surfaces.find(s => s.id === SHELL_ID)?.elements.length ?? 0
     this.log(`✓ ${plural(onPages, 'control')} on pages, ${shared} shared (app shell)`)
     if (hidden.length) this.log('  Hidden pages stay in the config with "hidden": true. Set it to false to show one.')
     const rulesOnly = !this.options.llmConfig

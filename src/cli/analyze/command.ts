@@ -16,7 +16,7 @@ async function llmSettings(rootDir: string, outputPath: string, model?: string):
   const settings = await ensureLLMSettings({
     rootDir,
     model,
-    purpose: "analyze sends each page's source code to the model, once, to write descriptions and actions.",
+    purpose: "analyze sends each page's source code to the model, once, to write descriptions and keywords.",
   })
   if (!settings.config && !terminalIO().interactive && !(await hasReviewedPages(outputPath))) {
     throw new CliError('No LLM key. Set OPENAI_API_KEY or ANTHROPIC_API_KEY, or pass --no-llm for rules only.')
@@ -39,7 +39,7 @@ export const analyzeCommand: Command = {
   --dry-run                 Print what was found; write nothing
   --json                    Dry run with JSON output (for scripts and coding agents)
   --no-llm                  Don't call an LLM, even if a key is set
-  --model <name>            Model for page descriptions and actions (default: ${DEFAULT_MODEL})
+  --model <name>            Model for page descriptions and keywords (default: ${DEFAULT_MODEL})
   --locale <code>           Translation files to read button labels from (default: en; "none" to skip)`,
 
   async run({ flags, rootDir }) {
