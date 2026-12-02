@@ -38,7 +38,7 @@ export class SourceReader {
   }
 }
 
-type FileWalk = { rootDir: string; reader: SourceReader }
+type FileWalk = { rootDir: string; reader: SourceReader; skip?: Set<string> }
 
 function localImports(file: string, walk: FileWalk): string[] {
   const { rootDir, reader } = walk
@@ -52,6 +52,7 @@ function localImports(file: string, walk: FileWalk): string[] {
 }
 
 function pageFiles(entry: string, walk: FileWalk): string[] {
+  const skip = walk.skip ?? new Set<string>()
   const files = [entry]
   let frontier = [entry]
   for (let depth = 0; depth < MAX_DEPTH && frontier.length; depth++) {
@@ -59,7 +60,7 @@ function pageFiles(entry: string, walk: FileWalk): string[] {
     for (const file of frontier) {
       for (const imported of localImports(file, walk)) {
         if (files.length >= MAX_FILES_PER_PAGE) return files
-        if (files.includes(imported)) continue
+        if (files.includes(imported) || skip.has(imported)) continue
         files.push(imported)
         next.push(imported)
       }
@@ -97,14 +98,14 @@ function controlsIn(files: Iterable<string>, reader: SourceReader, translations:
   return [...byKey.values()]
 }
 
-// Walks each page's files once, then splits them into page controls and the app shell.
+// The first walk finds the shell; the second leaves it out so shell files don't use up a page's file cap.
 export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: InspectOptions = {}): AppScan {
   const reader = options.reader ?? new SourceReader()
   const translations = options.translations ?? null
   const walks = routes.map(r => pageFiles(r.componentFile, { rootDir, reader }))
   const shared = sharedComponents(walks)
-  const pages = routes.map((r, n) => {
-    const files = walks[n].filter(f => !shared.has(f))
+  const pages = routes.map(r => {
+    const files = pageFiles(r.componentFile, { rootDir, reader, skip: shared })
     const controls = controlsIn(files, reader, translations)
     return {
       ...r,

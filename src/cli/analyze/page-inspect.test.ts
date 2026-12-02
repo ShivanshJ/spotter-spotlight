@@ -100,4 +100,17 @@ describe('inspectApp shell', () => {
     }
     expect([await shellAt(4), await shellAt(5)]).toEqual([0, 5])
   })
+
+  it("doesn't let shell files crowd out a page's own components", async () => {
+    const subs = Array.from({ length: 10 }, (_, n) => `Sub${n}`)
+    for (const sub of subs) await write(`app/components/${sub}.tsx`, `export const ${sub} = () => <i>${sub}</i>`)
+    await write('app/components/Shell.tsx', subs.map(sub => `import { ${sub} } from './${sub}'`).join('\n') + '\nexport const Shell = () => <nav />')
+    for (const n of names) {
+      await write(`app/routes/${n}.tsx`, `import { Shell } from '../components/Shell'\nimport { Panel } from '../components/panel-${n}'\nexport default () => <><Shell /><Panel /></>`)
+      await write(`app/components/panel-${n}.tsx`, `import { Inner } from './inner-${n}'\nexport const Panel = () => <Inner />`)
+      await write(`app/components/inner-${n}.tsx`, `export const Inner = () => <Button>Deep ${n}</Button>`)
+    }
+    const [a] = inspectApp(routes(), dir).pages
+    expect(a.controls.map(c => c.label)).toEqual(['Deep a'])
+  })
 })
