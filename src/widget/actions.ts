@@ -13,7 +13,7 @@ export function createActionRegistry() {
       }
       const bad = [action.name, ...Object.keys(action.params ?? {})].find(key => !IDENTIFIER.test(key))
       if (bad !== undefined) throw new TypeError(`Spotter.action: "${bad}" must use only letters, digits and _`)
-      const unknown = (action.required ?? []).find(key => !(key in (action.params ?? {})))
+      const unknown = (action.required ?? []).find(key => !Object.hasOwn(action.params ?? {}, key))
       if (unknown !== undefined) throw new TypeError(`Spotter.action: required "${unknown}" is not in params`)
       actions.set(action.name, action)
     },
