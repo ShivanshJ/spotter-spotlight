@@ -48,8 +48,6 @@ function describedById(elements: GraphElement[] | undefined): Record<string, str
   return Object.fromEntries((elements ?? []).flatMap(e => (e.description ? [[e.id, e.description]] : [])))
 }
 
-// Scanned elements keep the unknown fields of the prior element with the same id. Prior elements the
-// scan didn't find were added by hand, so they are kept as written, after the scanned ones.
 const MAX_LISTED = 10
 
 function unscannedIds(controls: ShellScan['controls'], prior: GraphElement[] | undefined): string[] {
@@ -70,11 +68,18 @@ function reportUnscanned(drafts: PageDraft[], prior: Graph | null, shell: ShellS
   console.log(`! Kept ${plural(kept.length, 'element')} not found in the code: ${kept.slice(0, MAX_LISTED).join(', ')}${more}`)
 }
 
+// Scanned elements keep the unknown fields and `reveals` of the prior element with the same id, so a
+// hand-set `reveals` survives like `hidden`. Prior elements the scan didn't find were added by hand, so
+// they are kept as written, after the scanned ones.
 function mergeElements(scanned: GraphElement[], prior: GraphElement[] | undefined): GraphElement[] {
   const priorById = new Map((prior ?? []).map(e => [e.id, e]))
   const scannedIds = new Set(scanned.map(e => e.id))
   const handAdded = (prior ?? []).filter(e => !scannedIds.has(e.id))
-  return [...scanned.map(e => ({ ...unknownFields(priorById.get(e.id), ElementSchema), ...e })), ...handAdded]
+  const merge = (e: GraphElement): GraphElement => {
+    const before = priorById.get(e.id)
+    return clean({ ...unknownFields(before, ElementSchema), ...e, reveals: before?.reveals ?? e.reveals })
+  }
+  return [...scanned.map(merge), ...handAdded]
 }
 
 function mergePage(draft: PageDraft, context: MergeContext): Page {
@@ -84,7 +89,7 @@ function mergePage(draft: PageDraft, context: MergeContext): Page {
   const hidden = keepHidden ? prior!.hidden : draft.hidden ? true : undefined
   const hiddenReason = hidden === true ? (keepHidden ? prior!.hiddenReason : draft.hiddenReason) : undefined
   const descriptions = { ...draft.controlDescriptions, ...describedById(prior?.elements) }
-  const elements = mergeElements(toElements(draft.controls, descriptions), prior?.elements)
+  const elements = mergeElements(toElements(draft.controls, descriptions, draft.revealing), prior?.elements)
   const title = reviewed ? prior!.title ?? draft.title : draft.title ?? prior?.title
   const keywords = reviewed ? prior!.keywords ?? draft.keywords : draft.keywords
   return clean({

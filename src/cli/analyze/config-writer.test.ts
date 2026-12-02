@@ -21,6 +21,7 @@ function draft(routePath: string, extra: Partial<PageDraft> = {}): PageDraft {
     description: `${routePath} generated`,
     keywords: [],
     controlDescriptions: {},
+    revealing: [],
     ...extra,
   }
 }
@@ -113,6 +114,33 @@ describe('writeGraph', () => {
     await write([draft('/billing', { controls: [pay], controlDescriptions: { pay_button: 'First' } })])
     await write([draft('/billing', { controls: [pay], controlDescriptions: { pay_button: 'Second' } })])
     expect((await readFile()).pages[0].elements).toMatchObject([{ id: 'pay_button', description: 'First' }])
+  })
+
+  it('marks the controls the model says reveal more UI', async () => {
+    await write([draft('/billing', { controls: [pay, menu], revealing: ['open_menu'] })])
+    const elements = (await readFile()).pages[0].elements as Record<string, unknown>[]
+    expect(elements.map(e => e.reveals)).toEqual([undefined, true])
+  })
+
+  it('keeps reveals set by hand on a page element over the scan', async () => {
+    await write([draft('/billing', { controls: [pay, menu], revealing: ['open_menu'] })])
+    await editFile(raw => {
+      const [payElement, menuElement] = raw.pages[0].elements as Record<string, unknown>[]
+      payElement.reveals = true
+      menuElement.reveals = false
+    })
+    await write([draft('/billing', { controls: [pay, menu], revealing: ['open_menu'] })])
+    const elements = (await readFile()).pages[0].elements as Record<string, unknown>[]
+    expect(elements.map(e => e.reveals)).toEqual([true, false])
+  })
+
+  it('keeps reveals set by hand on an app_shell element over the scan', async () => {
+    const revealingMenu = { ...menu, reveals: true }
+    await write([draft('/')], { controls: [revealingMenu], pages: ['/'] })
+    await editFile(raw => { ((raw.surfaces as { elements: Record<string, unknown>[] }[])[0].elements[0]).reveals = false })
+    await write([draft('/')], { controls: [revealingMenu], pages: ['/'] })
+    const [shell] = (await readFile()).surfaces as { elements: Record<string, unknown>[] }[]
+    expect(shell.elements[0].reveals).toBe(false)
   })
 
   it('keeps hand-added elements after the scanned ones', async () => {

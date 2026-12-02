@@ -294,7 +294,7 @@ Python: `LLMConfig(api_key=..., base_url=..., model=...)`. For the CLI, set `SPO
 - To hide a page, set `"hidden": true`. To show one that `analyze` hid, set `"hidden": false`.
 - `description` and `keywords` are what the model matches against. Write them in your users' words.
 - Shared UI (sidebar, user menu) lives under `surfaces`. The analyzer writes the `app_shell` surface; add menus and drawers with `opens`.
-- Re-runs keep reviewed descriptions, titles, `hidden` and element descriptions, and rebuild elements from the scan. Elements the scan no longer finds are kept and listed so you can delete them.
+- Re-runs keep reviewed descriptions, titles, `hidden`, element descriptions and `reveals`, and rebuild elements from the scan. Elements the scan no longer finds are kept and listed so you can delete them.
 
 Full format: [docs/graph-format.md](docs/graph-format.md).
 

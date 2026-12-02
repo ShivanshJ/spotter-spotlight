@@ -51,6 +51,28 @@ describe('toInsight', () => {
       description: 'Change your plan.',
       keywords: [],
       controlDescriptions: { upgrade_plan_button: 'Upgrade or downgrade' },
+      revealing: [],
+    })
+  })
+
+  it('marks controls the model says reveal more UI, with or without a description', () => {
+    const controls = [
+      { key: 'addRule', selector: '#add', label: 'Add rule', role: 'button' },
+      { key: 'filters', selector: '#filters', label: 'Filters', role: 'button' },
+      { key: 'save', selector: '#save', label: 'Save', role: 'button' },
+    ]
+    const insight = toInsight({
+      navigable: true,
+      description: 'd',
+      controls: [
+        { id: 'add_rule', reveals: true },
+        { id: 'filters', description: 'Filter the list', reveals: true },
+        { id: 'save', description: 'Save changes', reveals: 'yes' },
+      ],
+    }, route('/rules', { controls }))
+    expect(insight).toMatchObject({
+      revealing: ['add_rule', 'filters'],
+      controlDescriptions: { filters: 'Filter the list', save: 'Save changes' },
     })
   })
 
@@ -107,7 +129,7 @@ describe('enrichRoutes', () => {
       null,
       options
     )
-    expect(insights.get('/billing')).toEqual({ hidden: false, description: 'Billing: Upgrade plan', keywords: [], controlDescriptions: {} })
+    expect(insights.get('/billing')).toEqual({ hidden: false, description: 'Billing: Upgrade plan', keywords: [], controlDescriptions: {}, revealing: [] })
     expect(insights.get('/paywall')?.hidden).toBe(true)
     expect(insights.get('/api/x')?.hiddenReason).toBe('API endpoint')
     expect(insights.get('/rules/:id')).toMatchObject({ hidden: false, description: 'Rules: Upgrade plan' })

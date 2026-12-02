@@ -14,7 +14,8 @@ export function placeholderDescription(routePath: string): string {
   return words.join(' ') + (segments.some(s => s.startsWith(':')) ? ' detail page' : ' page')
 }
 
-export function toElements(controls: Control[], descriptions: Record<string, string> = {}): GraphElement[] {
+// `revealing` adds `reveals` to controls the extractor didn't mark; it never removes one.
+export function toElements(controls: Control[], descriptions: Record<string, string> = {}, revealing: string[] = []): GraphElement[] {
   const taken = new Set<string>()
   return controls.map(c => {
     const id = claimId(elementId(c.key), taken)
@@ -25,7 +26,7 @@ export function toElements(controls: Control[], descriptions: Record<string, str
       selector: c.selector,
       ...(descriptions[id] ? { description: descriptions[id] } : {}),
       ...(c.to ? { to: c.to } : {}),
-      ...(c.reveals ? { reveals: true } : {}),
+      ...(c.reveals || revealing.includes(id) ? { reveals: true } : {}),
     }
   })
 }

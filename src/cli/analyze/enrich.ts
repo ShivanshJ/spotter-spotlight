@@ -14,6 +14,8 @@ export type PageInsight = {
   description: string
   keywords: string[]
   controlDescriptions: Record<string, string>
+  // Control ids the model says open more UI; added to what the extractor found, never removing it.
+  revealing: string[]
 }
 
 export type EnrichResult = {
@@ -30,7 +32,7 @@ export type EnrichOptions = {
 }
 
 const MAX_KEYWORDS = 6
-const MAX_CONTROL_DESCRIPTIONS = 8
+const MAX_CONTROL_NOTES = 8
 
 const InsightSchema = z.object({
   navigable: z.boolean(),
@@ -42,19 +44,21 @@ const InsightSchema = z.object({
 })
 
 // Each keyword and control entry is checked on its own, so one bad entry doesn't cost the page its insight.
-const ControlSchema = z.object({ id: z.string(), description: z.string() })
+// `reveals` counts only as `true`, so a model's "yes" or `false` never marks a control.
+const ControlSchema = z.object({ id: z.string(), description: z.string().optional().nullable(), reveals: z.unknown() })
 
 const SYSTEM_PROMPT = `You map a web app's pages for an in-app assistant. Users type requests like "change my plan" or "invite a teammate"; the assistant takes them to the right page and highlights the right control.
 
 You get one route: its path, the other routes in the app, the controls found in the page's code, and the code itself.
 
-Return JSON: {"navigable": true|false, "note": "...", "title": "...", "description": "...", "keywords": ["..."], "controls": [{"id": "<control id>", "description": "..."}]}
+Return JSON: {"navigable": true|false, "note": "...", "title": "...", "description": "...", "keywords": ["..."], "controls": [{"id": "<control id>", "description": "...", "reveals": true}]}
 
 - navigable: false when this is not a page a user would ask to be taken to: redirects, interstitials (loading screens, paywalls, upsell walls), auth callbacks, logout, error pages, internal test or debug pages, routes that render no UI. When false, "note" says why in a few words.
 - title: the page name a user would say, e.g. "Billing" or "Team members".
 - description: one sentence in the words a user would type, naming the main things they can see or do here. No implementation details, and don't just repeat the path.
 - keywords: up to ${MAX_KEYWORDS} words or short phrases users would type for this page that the description doesn't contain, e.g. "pay", "upgrade" for billing.
-- controls: up to ${MAX_CONTROL_DESCRIPTIONS} {"id": "<control id>", "description": "what the user can do with it"} for the controls that matter. Use only ids from the list. Skip generic controls (close, cancel, back).`
+- controls: up to ${MAX_CONTROL_NOTES} {"id": "<control id>", "description": "what the user can do with it"} for the controls that matter. Use only ids from the list. Skip generic controls (close, cancel, back).
+- reveals (on a control): true when clicking it opens a dialog, form, panel or menu instead of changing data. Leave it out otherwise.`
 
 function sourceExcerpt(route: InspectedRoute, options: EnrichOptions): string {
   const budget = options.maxSourceChars ?? 12_000
@@ -92,19 +96,25 @@ function keywordsOf(entries: unknown[]): string[] {
   return [...new Set(texts.filter(Boolean))].slice(0, MAX_KEYWORDS)
 }
 
-function controlDescriptions(entries: unknown[], route: InspectedRoute): Record<string, string> {
+type ControlNotes = Pick<PageInsight, 'controlDescriptions' | 'revealing'>
+
+function controlNotes(entries: unknown[], route: InspectedRoute): ControlNotes {
   const known = new Set(toElements(route.controls).map(e => e.id))
-  const described: Record<string, string> = {}
+  const noted = new Set<string>()
+  const notes: ControlNotes = { controlDescriptions: {}, revealing: [] }
   for (const entry of entries) {
     const parsed = ControlSchema.safeParse(entry)
     if (!parsed.success) continue
-    const c = parsed.data
-    const description = inline(c.description)
-    if (!known.has(c.id) || !description || c.id in described) continue
-    if (Object.keys(described).length >= MAX_CONTROL_DESCRIPTIONS) break
-    described[c.id] = description
+    const { id } = parsed.data
+    const description = inline(parsed.data.description ?? '')
+    const reveals = parsed.data.reveals === true
+    if (!known.has(id) || noted.has(id) || (!description && !reveals)) continue
+    if (noted.size >= MAX_CONTROL_NOTES) break
+    noted.add(id)
+    if (description) notes.controlDescriptions[id] = description
+    if (reveals) notes.revealing.push(id)
   }
-  return described
+  return notes
 }
 
 export function toInsight(raw: unknown, route: InspectedRoute): PageInsight {
@@ -117,7 +127,7 @@ export function toInsight(raw: unknown, route: InspectedRoute): PageInsight {
     ...(title ? { title } : {}),
     description: inline(parsed.description),
     keywords: keywordsOf(parsed.keywords ?? []),
-    controlDescriptions: controlDescriptions(parsed.controls ?? [], route),
+    ...controlNotes(parsed.controls ?? [], route),
   }
 }
 
@@ -130,6 +140,7 @@ function offlineInsight(route: InspectedRoute): PageInsight {
     description: labelSummary({ path: route.path, title: route.pageTitle }, route.controls.map(c => c.label)),
     keywords: [],
     controlDescriptions: {},
+    revealing: [],
   }
 }
 
