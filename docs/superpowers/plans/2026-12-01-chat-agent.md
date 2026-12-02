@@ -1051,7 +1051,7 @@ git add -A && git commit -m "feat: endpoint, dev, eval and report answer through
 
 ### Task 7: Widget chat: conversation, offers, browser actions
 
-**From the Task 5 review:** yes-words apply to any single-choice offer, including the one-choice closest match; that is intended. In eval and report, a single-choice confirm offer whose action matches the expected one counts as a direct hit.
+**From the Task 5 review:** yes-words apply to any single-choice offer, including the one-choice closest match; that is intended. (Eval and report already count a single-choice confirm offer as a direct hit, as of Task 6.)
 
 **From the Task 4 review:** auto mode clicks for the user, so `locate.ts` must match an exact accessible name for auto clicks (no `startsWith`/`includes`, so "Plan" never presses "Delete plan"). Hash routing: the widget compares and assigns `location.pathname`, while the server reads `#/` paths. Make the widget follow the same rule as `currentPathname` (hash path when the URL has `#/`), and test it.
 
@@ -1766,6 +1766,8 @@ def test_prompt_matches_conformance():
 ```
 
 `tests/test_decide.py` runs every case in `conformance/decide-cases.json` through `parse_decision` and compares with `==`.
+
+**From the Task 6 review:** the endpoint never returns raw error text; it answers `Spotter could not process this request`, with the detail in the event's `error`. `query` and `url` must be strings, cut to 2000 code points. An empty query answers `Ask me where to go or what to do.` without calling the model. `role` is logged only when it is a string, cut to 100. `route_filter` allows a page only on a literal `True`, and fails closed on an exception. Event keys are left out when absent.
 
 **Porting traps (from the Task 3 review):**
 - Trim with `trim_text` (`text.strip(" \t\r\n")`), never bare `strip()`: Python strips U+0085 and U+001C–U+001F, JavaScript strips U+FEFF. `inline` collapses `[ \t\r\n]+` and then calls `trim_text`.
