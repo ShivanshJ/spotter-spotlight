@@ -919,5 +919,45 @@
       "/notifications"
     ],
     "expected": "User is on: /home \"Home\"\n\nPages:\n  - /home: \"Home\"\n\nShared controls:\n  shell (every page):\n      controls: account \"Account\" (button, opens menu)\n  menu:\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  - log_out: Log out of your account"
+  },
+  {
+    "name": "a surface click action whose id a page's own control shadows is left out",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "log_out",
+              "label": "Log out of this page",
+              "role": "button"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "menu",
+          "elements": [
+            {
+              "id": "log_out",
+              "label": "Log out",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "log_out",
+          "description": "Log out of your account",
+          "element": "log_out",
+          "run": "click"
+        }
+      ]
+    },
+    "url": "https://app.com/a",
+    "expected": "User is on: /a \"A\"\n\nPages:\n  - /a: \"A\"\n      controls: log_out \"Log out of this page\" (button)\n\nShared controls:\n  menu (every page):\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  (none)"
   }
 ]

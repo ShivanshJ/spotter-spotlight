@@ -1,8 +1,8 @@
-import { findElement } from '../graph/lookup'
+import { findElement, type Located } from '../graph/lookup'
 import type { GraphAction } from '../graph/schema'
 import type { PressTarget } from './steps'
 import type { ActionManifest } from './types'
-import { currentContext, pageContext, pathOfPattern, type View } from './view'
+import { currentContext, pageContext, pageOfPattern, type View } from './view'
 
 function merge(manifest: ActionManifest, file: GraphAction | undefined): GraphAction {
   const params = manifest.params ?? file?.params
@@ -19,16 +19,27 @@ function merge(manifest: ActionManifest, file: GraphAction | undefined): GraphAc
   }
 }
 
-// Where a click action's control can be pressed for this request: from the user's page (its own
-// controls or the surfaces present there), else on its `page` when that page is in the view.
+// Compared by where they sit, not by object: the view copies elements when it fills or trims them.
+// Lookup by id finds the first match, so the same surface (or the same page) and id is the same control.
+function sameSurface(here: Located, intended: Located): boolean {
+  return here.surface?.id === intended.surface?.id
+}
+
+// Where a click action's control can be pressed for this request. With no `page` the control is in a
+// surface, pressed from the user's page when present there. With a `page` it is that page's control:
+// pressed in place when the user's page finds the same control, else after going to the page.
+// An id that finds another control (a page's own control shadowing a surface's, or a different
+// page's control with the same id) is never pressed.
 export function clickTarget(view: View, action: GraphAction): PressTarget | null {
   if (action.run !== 'click' || !action.element) return null
   const here = findElement(currentContext(view), action.element)
-  if (here) return { located: here }
-  const path = action.page ? pathOfPattern(view, action.page) : undefined
-  const page = path ? view.graph.pages.find(p => p.path === path) : undefined
-  const located = page ? findElement(pageContext(view, page), action.element) : null
-  return page && located ? { located, page } : null
+  if (!action.page) return here?.surface ? { located: here } : null
+  const page = pageOfPattern(view, action.page)
+  const intended = page ? findElement(pageContext(view, page), action.element) : null
+  if (!page || !intended) return null
+  const onItsPage = view.current.pattern === action.page
+  const same = here !== null && sameSurface(here, intended) && (here.surface !== undefined || onItsPage)
+  return same ? { located: here } : { located: intended, page }
 }
 
 // Only the manifest's declared fields are read, so nothing else a page registers can leak through.

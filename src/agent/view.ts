@@ -128,3 +128,8 @@ export function currentPage(view: View): Page | undefined {
 export function pathOfPattern(view: View, pattern: string): string | undefined {
   return [...view.patternOf].find(([, candidate]) => candidate === pattern)?.[0]
 }
+
+export function pageOfPattern(view: View, pattern: string): Page | undefined {
+  const path = pathOfPattern(view, pattern)
+  return path === undefined ? undefined : view.graph.pages.find(p => p.path === path)
+}

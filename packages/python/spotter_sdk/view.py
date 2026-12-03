@@ -145,3 +145,8 @@ def current_page(view: GraphView) -> Page | None:
 
 def path_of_pattern(view: GraphView, pattern: str) -> str | None:
     return next((path for path, candidate in view.pattern_of.items() if candidate == pattern), None)
+
+
+def page_of_pattern(view: GraphView, pattern: str) -> Page | None:
+    path = path_of_pattern(view, pattern)
+    return None if path is None else next((p for p in view.graph.pages if p.path == path), None)

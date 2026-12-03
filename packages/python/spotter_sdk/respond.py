@@ -12,8 +12,8 @@ from .decide import NOT_FOUND, Decision
 from .graph import GraphAction, GraphElement, Page, Param
 from .js_json import js_number, js_stringify
 from .lookup import Located, find_by_selector, find_element, selector_of, title_of
-from .steps import navigate_reply, press_reply
-from .view import GraphView, current_context, current_page, page_context, path_of_pattern
+from .steps import PressTarget, navigate_reply, press_reply
+from .view import GraphView, current_context, current_page, page_context, page_of_pattern
 
 OFF_TOPIC = "I can help you find your way around this app and get things done in it."
 MODEL_FAILED = "I can't answer right now. Please try again in a moment."
@@ -194,15 +194,21 @@ def _resolve_go(decision: Decision, context: RespondContext) -> _Outcome:
 def _resolve_where_it_lives(decision: Decision, context: RespondContext) -> _Outcome:
     """An action the app has not implemented is shown where the graph says it lives."""
     file = next((a for a in context.file_actions if a.name == decision["action"]), None)
-    path = path_of_pattern(context.view, file.page) if file and file.page else None
-    page = _find_page(context, path) if path else None
+    page = page_of_pattern(context.view, file.page) if file and file.page else None
     if page is None or file is None:
         return None
     return _with_label(_go_to(context, page, file.element), decision.get("label"))
 
 
 def _sentence(text: str) -> str:
-    return text if text.endswith(".") else f"{text}."
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def _press_route(view: GraphView, target: PressTarget) -> str | None:
+    """The page the press ends on, as written in the graph. None in place on a page outside the view."""
+    if target.page is not None:
+        return view.pattern_of.get(target.page.path, target.page.path)
+    return view.current.pattern if current_page(view) is not None else None
 
 
 def _resolve_click(action: GraphAction, label: str | None, context: RespondContext) -> _Outcome:
@@ -214,7 +220,7 @@ def _resolve_click(action: GraphAction, label: str | None, context: RespondConte
     return _Resolved(
         reply=press_reply(view, target, _sentence(action.description)),
         label=label or action.description,
-        route_path=view.pattern_of.get(target.page.path, target.page.path) if target.page else view.current.pattern,
+        route_path=_press_route(view, target),
         action=action,
         element=target.located.element.id,
     )

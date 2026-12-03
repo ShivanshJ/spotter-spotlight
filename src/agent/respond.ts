@@ -4,9 +4,9 @@ import type { GraphAction, GraphElement, Page, Param } from '../graph/schema'
 import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
 import type { ModelFailure } from './model'
 import { clickTarget } from './actions'
-import { navigateReply, pressReply } from './steps'
+import { navigateReply, pressReply, type PressTarget } from './steps'
 import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
-import { currentContext, currentPage, pageContext, pathOfPattern, type View } from './view'
+import { currentContext, currentPage, pageContext, pageOfPattern, type View } from './view'
 
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
 export const MODEL_FAILED = "I can't answer right now. Please try again in a moment."
@@ -94,13 +94,20 @@ function resolveGo(decision: GoDecision, context: RespondContext): Outcome {
 // An action the app has not implemented is shown where the graph says it lives.
 function resolveWhereItLives(decision: DoDecision, context: RespondContext): Outcome {
   const file = context.fileActions.find(a => a.name === decision.action)
-  const path = file?.page ? pathOfPattern(context.view, file.page) : undefined
-  const page = path ? context.view.graph.pages.find(p => p.path === path) : undefined
+  const page = file?.page ? pageOfPattern(context.view, file.page) : undefined
   return page ? withLabel(goTo(context, page, file?.element), decision.label) : null
 }
 
+const ENDS_SENTENCE = /[.!?]$/
+
 function sentence(text: string): string {
-  return text.endsWith('.') ? text : `${text}.`
+  return ENDS_SENTENCE.test(text) ? text : `${text}.`
+}
+
+// The page the press ends on, as written in the graph. None in place on a page outside the view.
+function pressRoute(view: View, target: PressTarget): string | undefined {
+  if (target.page) return view.patternOf.get(target.page.path) ?? target.page.path
+  return currentPage(view) ? view.current.pattern : undefined
 }
 
 // A click action takes no args: pressing the control is the whole action.
@@ -108,10 +115,11 @@ function resolveClick(action: GraphAction, label: string | undefined, context: R
   const { view } = context
   const target = clickTarget(view, action)
   if (!target) return null
+  const routePath = pressRoute(view, target)
   return {
     reply: pressReply(view, target, sentence(action.description)),
     label: label ?? action.description,
-    routePath: target.page ? view.patternOf.get(target.page.path) ?? target.page.path : view.current.pattern,
+    ...(routePath ? { routePath } : {}),
     action,
     element: target.located.element.id,
   }

@@ -28,13 +28,13 @@ A graph action gets `"run": "click"`: it is done by pressing its `element`.
 
 ## Runtime (TypeScript and Python, same behaviour, conformance cases)
 
-1. **Runnable.** `runnableActions(graph, manifest)` gets the view as well (or a sibling function does) and adds click actions that can be reached for this request: the element is found from the user's current page (its elements, or surfaces present there), or `page` resolves to a view page whose context has the element. Unreachable click actions (page hidden or filtered, element gone) are left out, so they are never in the prompt. Manifest actions keep their current behaviour and order first; click actions follow in file order; a name in both is the manifest's.
-2. **Prompt.** Click actions are listed under `Actions:` like others (no params). Rule change in `AGENT_PROMPT`: `- When the user clearly asks for a listed action ("log out", "mark everything read"), use do. Use choose only when the message could mean different things.`
+1. **Runnable.** `runnableActions(graph, manifest)` gets the view as well (or a sibling function does) and adds click actions that can be reached for this request. With no `page`, the element must be found from the user's current page in a surface present there (a page's own control with the same id shadows it: not runnable). With `page`, the element must be found on that page in the view; it is pressed in place only when the current page finds the same control (same surface, or the user is on that page), compared by where it sits since the view copies elements, otherwise after going to the page. Unreachable click actions (page hidden or filtered, element gone) are left out, so they are never in the prompt. Manifest actions keep their current behaviour and order first; click actions follow in file order; a name in both is the manifest's.
+2. **Prompt.** Click actions are listed under `Actions:` like others (no params). Rule change in `AGENT_PROMPT`: the do rule becomes `- Use do when the user asks for the change itself and the action is listed ("log out", "mark everything read"), even when its control is on their page. A question about where something is means go. A bare setting name ("dark mode") is ambiguous: use choose with the action and the page where it lives in the UI.` and the in-place go rule starts `- When the user wants to find a control on the page they are on`.
 3. **Respond.** A `do` on a click action becomes a navigate reply:
-   - In place when the element is found from the current page: the steps are the opener chain, then the element.
+   - In place when the current page finds the same control: the steps are the opener chain, then the element. `routePath` is left out when the current page is not in the view.
    - Otherwise navigate to `page` (the existing steps), then the opener chain and the element.
    - The element's step has `interactionType: "press"`: the widget clicks it in every mode, because the user asked for the action. Opener steps keep their existing type.
-   - Message: the action description followed by a full stop, e.g. "Log out of your account."
+   - Message: the action description followed by a full stop unless it ends with `.`, `!` or `?`, e.g. "Log out of your account."
    - Analytics meta: `actionName` set, `routePath` set when it navigates.
    - `confirm: true` → an offer with a Yes choice carrying that navigate reply (same as run actions today).
    - In `choose`, a click action choice resolves the same way; dedupe still works.
