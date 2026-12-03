@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fsp from 'fs/promises'
 import path from 'path'
 import os from 'os'
-import { hasReviewedPages, writeGraph, type PageDraft, type ShellDraft } from './config-writer'
+import { hasReviewedPages, writeGraph, type PageDraft, type SharedDraft, type ShellDraft } from './config-writer'
 import { parseGraph } from '../../graph/load'
 import type { Control } from './analyzers/extract'
 
@@ -42,8 +42,8 @@ afterEach(async () => {
 
 type ShellInput = Pick<ShellDraft, 'controls' | 'pages'> & Partial<ShellDraft>
 
-const write = (drafts: PageDraft[], shell: ShellInput | null = null) =>
-  writeGraph(drafts, { outputPath, rootDir: '/app', shell: shell && { files: [], controlDescriptions: {}, revealing: [], doing: {}, ...shell } })
+const write = (drafts: PageDraft[], shell: ShellInput | null = null, shared: SharedDraft[] = []) =>
+  writeGraph(drafts, { outputPath, rootDir: '/app', shell: shell && { files: [], controlDescriptions: {}, revealing: [], doing: {}, ...shell }, shared })
 
 async function readFile(): Promise<Record<string, unknown> & { pages: Record<string, unknown>[] }> {
   return JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
@@ -330,6 +330,132 @@ describe('writeGraph click actions', () => {
     })
     await write([inbox], shell)
     expect((await actions()).map(a => a.name)).toEqual(['mark_all_read'])
+  })
+})
+
+describe('writeGraph shared surfaces', () => {
+  const addRule: Control = { key: 'addRule', selector: 'role=button[name="Add Rule"]', label: 'Add Rule', role: 'button', reveals: true }
+  const archive: Control = { key: 'archiveAll', selector: '#archive', label: 'Archive all', role: 'button' }
+  const leftNav = (extra: Partial<SharedDraft> = {}): SharedDraft => ({
+    controls: [addRule, archive],
+    pages: ['/metrics', '/ultrawatch'],
+    files: ['/app/src/LeftNav.tsx'],
+    main: '/app/src/LeftNav.tsx',
+    controlDescriptions: {},
+    doing: {},
+    ...extra,
+  })
+  const pages = () => [draft('/metrics'), draft('/ultrawatch'), draft('/billing')]
+  type RawSurface = Record<string, unknown> & { id: string; elements: Record<string, unknown>[] }
+  const surfaces = async () => (await readFile()).surfaces as RawSurface[]
+  const actions = async () => (await readFile()).actions as Record<string, unknown>[]
+
+  it('writes one surface named by its main file, on the pages that share it, with its source', async () => {
+    await write(pages(), null, [leftNav({ controlDescriptions: { add_rule: 'Create an alert rule' } })])
+    expect(await surfaces()).toEqual([{
+      id: 'left_nav',
+      description: 'Shared controls',
+      on: ['/metrics', '/ultrawatch'],
+      source: { file: 'src/LeftNav.tsx' },
+      elements: [
+        { id: 'add_rule', label: 'Add Rule', role: 'button', selector: 'role=button[name="Add Rule"]', description: 'Create an alert rule', reveals: true },
+        { id: 'archive_all', label: 'Archive all', role: 'button', selector: '#archive' },
+      ],
+    }])
+  })
+
+  it("describes a surface with the model's description, keeping a prior one", async () => {
+    await write(pages(), null, [leftNav({ description: 'Left navigation for alerts' })])
+    await write(pages(), null, [leftNav({ description: 'Changed' })])
+    expect((await surfaces())[0].description).toBe('Left navigation for alerts')
+  })
+
+  it("describes app_shell with the model's description, falling back to the default", async () => {
+    await write(pages(), { controls: [menu], pages: ['/metrics'], description: 'Top bar and user menu' })
+    expect((await surfaces())[0].description).toBe('Top bar and user menu')
+  })
+
+  it('names a surface from an index file after its folder', async () => {
+    await write(pages(), null, [leftNav({ main: '/app/src/SideBar/index.tsx' })])
+    expect((await surfaces())[0].id).toBe('side_bar')
+  })
+
+  it('makes the id unique against app_shell, hand-written surfaces and other shared surfaces', async () => {
+    await write(pages())
+    await editFile(raw => { raw.surfaces = [{ id: 'left_nav', elements: [] }] })
+    const other = leftNav({ main: '/app/other/LeftNav.tsx', pages: ['/billing', '/metrics'] })
+    await write(pages(), { controls: [menu], pages: ['/metrics'] }, [leftNav(), other, leftNav({ main: '/app/src/app_shell.tsx', pages: ['/billing', '/ultrawatch'] })])
+    expect((await surfaces()).map(s => s.id)).toEqual(['app_shell', 'left_nav_2', 'left_nav_3', 'app_shell_2', 'left_nav'])
+  })
+
+  it('writes click actions for its controls with no page', async () => {
+    await write(pages(), null, [leftNav({ doing: { archive_all: 'Archive every alert' } })])
+    expect(await actions()).toEqual([{ name: 'archive_all', description: 'Archive every alert', element: 'archive_all', run: 'click' }])
+  })
+
+  it('skips a click action whose element id another surface uses', async () => {
+    const shell = { controls: [archive], pages: ['/billing'] }
+    await write(pages(), shell, [leftNav({ doing: { archive_all: 'Archive every alert' } })])
+    expect(await actions()).toEqual([])
+  })
+
+  it('keeps a reviewed description, hand-set fields and reveals: false, and takes on and elements from the scan', async () => {
+    await write(pages(), null, [leftNav()])
+    await editFile(raw => {
+      const [nav] = raw.surfaces as RawSurface[]
+      Object.assign(nav, { description: 'Alerting side nav', 'x-owner': 'ops', on: ['/metrics'] })
+      nav.elements[0].reveals = false
+      nav.elements[1].description = 'Reviewed'
+    })
+    await write(pages(), null, [leftNav({ pages: ['/metrics', '/ultrawatch', '/billing'], controlDescriptions: { archive_all: 'Model' } })])
+    const [nav] = await surfaces()
+    expect(nav).toMatchObject({ description: 'Alerting side nav', 'x-owner': 'ops', on: ['/metrics', '/ultrawatch', '/billing'] })
+    expect(nav.elements.map(e => [e.reveals, e.description])).toEqual([[false, undefined], [undefined, 'Reviewed']])
+  })
+
+  it('finds its prior surface by source file even when the id was changed by hand', async () => {
+    await write(pages(), null, [leftNav()])
+    await editFile(raw => { (raw.surfaces as RawSurface[])[0].id = 'alerts_nav' })
+    await write(pages(), null, [leftNav()])
+    expect((await surfaces()).map(s => s.id)).toEqual(['alerts_nav'])
+  })
+
+  it('finds its prior surface by id when the main file changed', async () => {
+    await write(pages(), null, [leftNav()])
+    await editFile(raw => { (raw.surfaces as RawSurface[])[0].description = 'Kept' })
+    await write(pages(), null, [leftNav({ main: '/app/components/LeftNav.tsx' })])
+    expect(await surfaces()).toMatchObject([{ id: 'left_nav', description: 'Kept', source: { file: 'components/LeftNav.tsx' } }])
+  })
+
+  it('drops a shared surface whose components no longer form a group, and keeps hand-written ones as written', async () => {
+    await write(pages(), null, [leftNav()])
+    const handWritten = { id: 'help_menu', on: ['/billing'], elements: [{ id: 'docs', label: 'Docs' }], 'x-note': 'hand' }
+    await editFile(raw => { (raw.surfaces as unknown[]).push(handWritten) })
+    await write(pages())
+    expect(await surfaces()).toEqual([handWritten])
+  })
+
+  it('moves controls copied onto pages by an earlier run into the surface, without blocking its action', async () => {
+    const copied = (routePath: string) => draft(routePath, { controls: [addRule, archive], doing: { archive_all: 'Archive every alert' } })
+    await write([copied('/metrics'), copied('/ultrawatch')])
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await write([draft('/metrics'), draft('/ultrawatch')], null, [leftNav({ doing: { archive_all: 'Archive every alert' } })])
+    const raw = await readFile()
+    expect(raw.pages.map(p => p.elements)).toEqual([undefined, undefined])
+    expect((await actions()).map(a => [a.name, a.page])).toEqual([
+      ['archive_all', '/metrics'], ['archive_all_ultrawatch', '/ultrawatch'], ['archive_all_2', undefined],
+    ])
+    expect(log.mock.calls.map(c => c[0])).toEqual([
+      "! 2 click actions name a page for a control in a surface: archive_all (/metrics), archive_all_ultrawatch (/ultrawatch). They still work; delete them if the surface's own action repeats them.",
+    ])
+  })
+
+  it('changes nothing on a second run over the same code', async () => {
+    const run = () => write(pages(), null, [leftNav({ doing: { archive_all: 'Archive every alert' } })])
+    await run()
+    const first = await fsp.readFile(outputPath, 'utf-8')
+    expect((await run()).newActions).toBe(0)
+    expect(await fsp.readFile(outputPath, 'utf-8')).toBe(first)
   })
 })
 

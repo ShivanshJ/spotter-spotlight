@@ -41,11 +41,11 @@ Plan: `2026-12-02-act-by-click.md`. Task 1 (format and runtime) is done.
   - Their controls are left out of those pages.
   - The writer manages analyzer surfaces (those with `source.file`) the way it manages `app_shell`: it keeps reviewed descriptions and hand-set fields, and keeps hand-written surfaces as written.
   - The simulation's left nav must become one surface.
-- **Task 6, no repeated step.** A `go` to a page whose element is the very control that leads there (or any consecutive repeat of a selector) clicks it twice. Drop a step that repeats the previous step's selector, keeping the one with `path`. TS + Python + conformance; existing expected outputs change.
+- **Task 6, no repeated step.** A `go` to a page whose element is the very control that leads there (or any consecutive repeat of a selector) clicks it twice. When the goal has the selector of the last page step, drop the goal's own steps (openers and control) and keep that page step with its `path`, as a press when the goal is one. TS + Python + conformance; existing expected outputs change.
 - **Task 7, controls cut from the prompt.**
   - Raise `MAX_CONTROLS` to 40.
   - Never cut a control that a runnable action references.
-  - Order: kept controls first, then the rest in file order, then "+N more".
+  - Order, when a list is cut: kept controls first, then the rest in file order, then "+N more". A list that fits keeps file order.
   - TS + Python + conformance.
 
 ## Phase 3: Fill and submit forms

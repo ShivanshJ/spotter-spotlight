@@ -1,14 +1,16 @@
 """The text the agent reads: what the user can reach. Mirrors ``src/agent/summary.ts``."""
 
 import re
+from dataclasses import dataclass
 
+from .actions import click_target
 from .graph import GraphAction, GraphElement, Page, Param, Surface
 from .js_json import js_stringify
 from .lookup import surfaces_on, title_of
 from .text import inline
 from .view import GraphView, current_page, page_context, path_of_pattern
 
-_MAX_CONTROLS = 20
+_MAX_CONTROLS = 40
 _MAX_LISTED_PAGES = 5
 _ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
 _MAX_ARRAY_INDEX = 2**32 - 2
@@ -36,11 +38,46 @@ def _control_text(element: GraphElement, page_paths: set[str]) -> str:
     return f"{element.id} {_quoted(element.label)} ({element.role or 'element'}{target}{opens}){tail}"
 
 
-def _controls_line(elements: list[GraphElement], page_paths: set[str]) -> list[str]:
+@dataclass
+class _Listing:
+    """What the control lists need: the pages in the view (an arrow only points at one), and the ids of
+    the controls click actions press, by the page path or surface id that holds them."""
+
+    page_paths: set[str]
+    pressed: dict[str, set[str]]
+
+
+def _pressed_controls(view: GraphView, actions: list[GraphAction]) -> dict[str, set[str]]:
+    """Where each runnable click action's control is pressed for this request: in a surface, on the page
+    it goes to first, or on the user's page."""
+    pressed: dict[str, set[str]] = {}
+    for action in actions:
+        target = click_target(view, action)
+        if target is None:
+            continue
+        surface = target.located.surface
+        holder = surface.id if surface is not None else (target.page or view.current.page).path
+        pressed.setdefault(holder, set()).add(target.located.element.id)
+    return pressed
+
+
+def _listed_controls(elements: list[GraphElement], pressed: set[str]) -> list[GraphElement]:
+    """A cut list keeps every control a click action presses, first, so the agent can still find the
+    control the action works through. The rest follow in file order."""
+    if len(elements) <= _MAX_CONTROLS:
+        return elements
+    kept = [e for e in elements if e.id in pressed]
+    rest = [e for e in elements if e.id not in pressed]
+    return [*kept, *rest[: max(0, _MAX_CONTROLS - len(kept))]]
+
+
+def _controls_line(elements: list[GraphElement], holder: str, listing: _Listing) -> list[str]:
+    """``holder`` is the page path or surface id the elements belong to."""
     if not elements:
         return []
-    shown = [_control_text(e, page_paths) for e in elements[:_MAX_CONTROLS]]
-    more = [f"+{len(elements) - _MAX_CONTROLS} more"] if len(elements) > _MAX_CONTROLS else []
+    listed = _listed_controls(elements, listing.pressed.get(holder, set()))
+    shown = [_control_text(e, listing.page_paths) for e in listed]
+    more = [f"+{len(elements) - len(listed)} more"] if len(elements) > len(listed) else []
     return [f"      controls: {'; '.join([*shown, *more])}"]
 
 
@@ -49,11 +86,11 @@ def _keywords_note(keywords: list[str] | None) -> str:
     return f" (also: {', '.join(cleaned)})" if cleaned else ""
 
 
-def _page_lines(page: Page, page_paths: set[str]) -> list[str]:
+def _page_lines(page: Page, listing: _Listing) -> list[str]:
     text = " ".join(t for t in [_quoted(title_of(page)), inline(page.description or "")] if t)
     parent = f" [in: {page.parent}]" if page.parent else ""
     head = f"  - {page.path}: {text}{_keywords_note(page.keywords)}{parent}"
-    return [head, *_controls_line(page.elements or [], page_paths)]
+    return [head, *_controls_line(page.elements or [], page.path, listing)]
 
 
 def _presence(surface: Surface, view: GraphView, present_on: list[str]) -> str:
@@ -66,13 +103,13 @@ def _presence(surface: Surface, view: GraphView, present_on: list[str]) -> str:
     return f" (on {', '.join(present_on)})"
 
 
-def _surface_lines(surface: Surface, note: str, page_paths: set[str]) -> list[str]:
+def _surface_lines(surface: Surface, note: str, listing: _Listing) -> list[str]:
     description = inline(surface.description or "")
     head = f"  {surface.id}{note}:{f' {description}' if description else ''}"
-    return [head, *_controls_line(surface.elements, page_paths)]
+    return [head, *_controls_line(surface.elements, surface.id, listing)]
 
 
-def _shared_lines(view: GraphView, page_paths: set[str]) -> list[str]:
+def _shared_lines(view: GraphView, listing: _Listing) -> list[str]:
     present_in: dict[str, list[str]] = {}
     for page in view.graph.pages:
         for surface in surfaces_on(page_context(view, page)):
@@ -81,7 +118,7 @@ def _shared_lines(view: GraphView, page_paths: set[str]) -> list[str]:
     for surface in view.graph.surfaces:
         if surface.elements and surface.id in present_in:
             note = _presence(surface, view, present_in[surface.id])
-            lines.extend(_surface_lines(surface, note, page_paths))
+            lines.extend(_surface_lines(surface, note, listing))
     return lines
 
 
@@ -120,9 +157,9 @@ def _user_line(view: GraphView) -> str:
 
 
 def summarize_view(view: GraphView, actions: list[GraphAction]) -> str:
-    page_paths = {p.path for p in view.graph.pages}
-    page_text = "\n".join(line for p in view.graph.pages for line in _page_lines(p, page_paths)) or "  (none)"
-    surface_text = _shared_lines(view, page_paths)
+    listing = _Listing({p.path for p in view.graph.pages}, _pressed_controls(view, actions))
+    page_text = "\n".join(line for p in view.graph.pages for line in _page_lines(p, listing)) or "  (none)"
+    surface_text = _shared_lines(view, listing)
     shared = f"Shared controls:\n{chr(10).join(surface_text)}\n\n" if surface_text else ""
     action_text = "\n".join(_action_line(a, view) for a in actions) or "  (none)"
     return f"{_app_line(view)}{_user_line(view)}Pages:\n{page_text}\n\n{shared}Actions:\n{action_text}"

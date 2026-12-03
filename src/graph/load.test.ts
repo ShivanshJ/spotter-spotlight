@@ -6,6 +6,12 @@ describe('parseGraph', () => {
     expect(parseGraph({ version: '1', pages: [{ path: '/' }] })).toEqual({ version: '1', pages: [{ path: '/' }], surfaces: [], actions: [] })
   })
 
+  it('parses a surface source file and rejects a source that is not an object', () => {
+    const surface = (source: unknown) => ({ version: '1', pages: [], surfaces: [{ id: 'left_nav', source, elements: [] }] })
+    expect(parseGraph(surface({ file: 'src/LeftNav.tsx' })).surfaces[0].source).toEqual({ file: 'src/LeftNav.tsx' })
+    expect(() => parseGraph(surface('src/LeftNav.tsx'))).toThrow()
+  })
+
   it('keeps fields it does not know', () => {
     const graph = parseGraph({ version: '1', 'x-team': 'a', pages: [{ path: '/', 'x-owner': 'b', elements: [{ id: 'e', label: 'E', 'x-k': 1 }] }] }) as unknown as Record<string, unknown> & { pages: Record<string, unknown>[] }
     expect(graph['x-team']).toBe('a')

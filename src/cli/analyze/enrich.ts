@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { completeJson, createLLMClient, DEFAULT_MODEL, type ChatClient, type LLMConfig } from '../../llm/client'
 import { errorMessage } from '../../errors'
 import { inline } from '../../agent/text'
-import type { InspectedRoute, ShellScan, SourceReader } from './page-inspect'
+import type { InspectedRoute, SurfaceScan, SourceReader } from './page-inspect'
 import type { Control } from './analyzers/extract'
 import type { GraphElement } from '../../graph/schema'
 import { nameVerdict, ruleVerdict } from './navigable'
@@ -24,12 +24,13 @@ export type PageInsight = ControlNotes & {
   keywords: string[]
 }
 
-// The shell's `reveals` marks aren't written (its prior marks always win), so its notes leave them out.
-export type ShellNotes = Pick<ControlNotes, 'controlDescriptions' | 'doing'>
+// A surface's `reveals` marks aren't written (its prior marks always win), so its notes leave them out.
+// `description` says what the shared area is, when the model gave one.
+export type SurfaceNotes = Pick<ControlNotes, 'controlDescriptions' | 'doing'> & { description?: string }
 
-export type ShellEnrichResult = { notes: ShellNotes; error?: string }
+export type SurfaceEnrichResult = { notes: SurfaceNotes; error?: string }
 
-// `accessDenied`: the model refused the key, so no further call (the shell's) is worth making.
+// `accessDenied`: the model refused the key, so no further call (the surfaces') is worth making.
 export type EnrichResult = {
   insights: Map<string, PageInsight>
   failures: { path: string; error: string }[]
@@ -46,6 +47,7 @@ export type EnrichOptions = {
 
 const MAX_KEYWORDS = 6
 const MAX_CONTROL_NOTES = 8
+const MAX_LISTED_ROUTES = 80
 
 const InsightSchema = z.object({
   navigable: z.boolean(),
@@ -56,7 +58,7 @@ const InsightSchema = z.object({
   controls: z.array(z.unknown()).optional().nullable(),
 })
 
-const ShellInsightSchema = z.object({ controls: z.array(z.unknown()).optional().nullable() })
+const SurfaceInsightSchema = z.object({ description: z.unknown(), controls: z.array(z.unknown()).optional().nullable() })
 
 // Each keyword and control entry is checked on its own, so one bad entry doesn't cost the page its insight.
 // `reveals` counts only as `true`, so a model's "yes" or `false` never marks a control; `does` only as text.
@@ -81,12 +83,13 @@ Return JSON: {"navigable": true|false, "note": "...", "title": "...", "descripti
 - keywords: up to ${MAX_KEYWORDS} words or short phrases users would type for this page that the description doesn't contain, e.g. "pay", "upgrade" for billing.
 ${CONTROL_RULES}`
 
-const SHELL_PROMPT = `You map a web app's shared navigation and menus (the app shell shown on most pages) for an in-app assistant. ${ASSISTANT}
+const SURFACE_PROMPT = `You map UI that several pages of a web app share (the app shell, a section's side navigation, a menu) for an in-app assistant. ${ASSISTANT}
 
-You get the controls found in the shell's code, and the code itself.
+You get the pages that show it, the controls found in its code, and the code itself.
 
-Return JSON: {"controls": [{"id": "<control id>", "description": "..."}]}
+Return JSON: {"description": "...", "controls": [{"id": "<control id>", "description": "..."}]}
 
+- description: a few words on what this shared area is, e.g. "Left navigation for metrics and alert rules".
 ${CONTROL_RULES}`
 
 function sourceExcerpt(files: string[], options: EnrichOptions): string {
@@ -118,12 +121,13 @@ function controlList(controls: Control[]): string {
 }
 
 export function buildPagePrompt(route: InspectedRoute, allPaths: string[], options: EnrichOptions): string {
-  const others = allPaths.filter(p => p !== route.path).slice(0, 80).join(', ')
+  const others = allPaths.filter(p => p !== route.path).slice(0, MAX_LISTED_ROUTES).join(', ')
   return `Path: ${route.path}${recordNote(route.path)}\nOther routes: ${others || '(none)'}\n\nControls:\n${controlList(route.controls)}\n\nCode:\n${sourceExcerpt(route.files, options)}`
 }
 
-export function buildShellPrompt(shell: ShellScan, options: EnrichOptions): string {
-  return `Controls:\n${controlList(shell.controls)}\n\nCode:\n${sourceExcerpt(shell.files, options)}`
+export function buildSurfacePrompt(surface: SurfaceScan, options: EnrichOptions): string {
+  const pages = surface.pages.slice(0, MAX_LISTED_ROUTES).join(', ')
+  return `Shown on: ${pages || '(none)'}\n\nControls:\n${controlList(surface.controls)}\n\nCode:\n${sourceExcerpt(surface.files, options)}`
 }
 
 function keywordsOf(entries: unknown[]): string[] {
@@ -237,20 +241,23 @@ export async function enrichRoutes(
   return { insights, failures, accessDenied: !!accessError }
 }
 
-// The app shell gets one call of its own, so controls in shared menus (Log out in the user menu) are described and classified too.
-export async function enrichShell(shell: ShellScan, llmConfig: LLMConfig | null, options: EnrichOptions): Promise<ShellEnrichResult> {
+// Each surface the analyzer finds (the app shell, a shared side nav) gets one call of its own, so controls in shared
+// UI (Log out in the user menu) are described and classified too.
+export async function enrichSurface(surface: SurfaceScan, llmConfig: LLMConfig | null, options: EnrichOptions): Promise<SurfaceEnrichResult> {
   const none = { controlDescriptions: {}, doing: {} }
   if (!llmConfig) return { notes: none }
   try {
     const reply = await completeJson(options.client ?? createLLMClient(llmConfig), {
       model: llmConfig.model ?? DEFAULT_MODEL,
       messages: [
-        { role: 'system', content: SHELL_PROMPT },
-        { role: 'user', content: buildShellPrompt(shell, options) },
+        { role: 'system', content: SURFACE_PROMPT },
+        { role: 'user', content: buildSurfacePrompt(surface, options) },
       ],
     })
-    const { controlDescriptions, doing } = controlNotes(ShellInsightSchema.parse(reply).controls ?? [], shell.controls)
-    return { notes: { controlDescriptions, doing } }
+    const parsed = SurfaceInsightSchema.parse(reply)
+    const { controlDescriptions, doing } = controlNotes(parsed.controls ?? [], surface.controls)
+    const description = typeof parsed.description === 'string' ? inline(parsed.description) : ''
+    return { notes: { controlDescriptions, doing, ...(description ? { description } : {}) } }
   } catch (err) {
     return { notes: none, error: errorMessage(err) }
   }

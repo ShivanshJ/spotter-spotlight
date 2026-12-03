@@ -114,3 +114,67 @@ describe('inspectApp shell', () => {
     expect(a.controls.map(c => c.label)).toEqual(['Deep a'])
   })
 })
+
+describe('inspectApp shared surfaces', () => {
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+  const routes = () => names.map(n => route(`/${n}`, `app/routes/${n}.tsx`))
+  const rel = (f: string) => path.relative(dir, f)
+
+  async function pages(imports: Record<string, string[]>) {
+    for (const n of names) {
+      const used = imports[n] ?? []
+      const lines = used.map(c => `import ${c} from '../components/${c}'`).join('\n')
+      await write(`app/routes/${n}.tsx`, `${lines}\nexport default () => <>${used.map(c => `<${c} />`).join('')}<Button>Do ${n}</Button></>`)
+    }
+  }
+
+  beforeEach(async () => {
+    await write('app/components/LeftNav.tsx', `import Filters from './Filters'
+      export default () => <aside><Link to="/a">Metrics</Link><Button>Add Rule</Button><Filters /></aside>`)
+    await write('app/components/Filters.tsx', 'export default () => <Button>Filter</Button>')
+    await write('app/components/HelpBox.tsx', 'export default () => <Button>Help</Button>')
+    await write('app/components/Empty.tsx', 'export default () => <div><span>nothing</span></div>')
+  })
+
+  it('makes one surface of the components the same pages import, named by the file with the most controls', async () => {
+    await pages({ a: ['LeftNav'], b: ['LeftNav'] })
+    const [nav] = inspectApp(routes(), dir).shared
+    expect(nav.pages).toEqual(['/a', '/b'])
+    expect(rel(nav.main)).toBe('app/components/LeftNav.tsx')
+    expect(nav.files.map(rel).sort()).toEqual(['app/components/Filters.tsx', 'app/components/LeftNav.tsx'])
+    expect(nav.controls.map(c => c.label)).toEqual(['Metrics', 'Add Rule', 'Filter'])
+  })
+
+  it('keeps the shared controls off the pages that import them', async () => {
+    await pages({ a: ['LeftNav'], b: ['LeftNav'] })
+    const [a] = inspectApp(routes(), dir).pages
+    expect(a.controls.map(c => c.label)).toEqual(['Do a'])
+    expect(a.files.map(rel)).toEqual(['app/routes/a.tsx'])
+  })
+
+  it('groups by the exact set of importing pages', async () => {
+    await pages({ a: ['LeftNav', 'HelpBox'], b: ['LeftNav', 'HelpBox'], c: ['HelpBox'] })
+    const shared = inspectApp(routes(), dir).shared
+    expect(shared.map(s => [rel(s.main), s.pages])).toEqual([
+      ['app/components/LeftNav.tsx', ['/a', '/b']],
+      ['app/components/HelpBox.tsx', ['/a', '/b', '/c']],
+    ])
+  })
+
+  it('breaks a tie on control count by path', async () => {
+    await write('app/components/Zeta.tsx', 'export default () => <Button>Zeta</Button>')
+    await pages({ a: ['Zeta', 'HelpBox'], b: ['Zeta', 'HelpBox'] })
+    expect(rel(inspectApp(routes(), dir).shared[0].main)).toBe('app/components/HelpBox.tsx')
+  })
+
+  it('makes no surface of a group without controls, or of a component only one page imports', async () => {
+    await pages({ a: ['Empty', 'HelpBox'], b: ['Empty'] })
+    expect(inspectApp(routes(), dir).shared).toEqual([])
+  })
+
+  it('leaves components at the shell threshold to the shell', async () => {
+    await pages({ a: ['HelpBox'], b: ['HelpBox'], c: ['HelpBox'], d: ['HelpBox'] })
+    const scan = inspectApp(routes(), dir)
+    expect([scan.shared, scan.shell?.pages]).toEqual([[], ['/a', '/b', '/c', '/d']])
+  })
+})

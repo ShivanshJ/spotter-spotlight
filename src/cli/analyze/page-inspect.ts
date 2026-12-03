@@ -1,6 +1,7 @@
 // Reads each page component plus the local components it imports (two levels deep) and the
 // controls in them. Components most pages import (app shell, nav bar) are left out of every page and
-// scanned once into the app shell by `inspectApp`.
+// scanned once into the app shell by `inspectApp`; components a few pages share (a section's side nav)
+// are left out of those pages and scanned once per group of pages into a shared surface.
 import path from 'path'
 import { readText } from '../files'
 import { resolveSourceFile } from './analyzers/route-config'
@@ -10,10 +11,13 @@ import { translatorFor, type Translations } from './i18n'
 
 export type InspectOptions = { reader?: SourceReader; translations?: Translations | null }
 
-// `files` are the shared components the shell's controls come from.
-export type ShellScan = { controls: Control[]; pages: string[]; files: string[] }
+// UI several pages show, scanned once: `files` are the components its controls come from, `pages` the pages that import them.
+export type SurfaceScan = { controls: Control[]; pages: string[]; files: string[] }
 
-export type AppScan = { pages: InspectedRoute[]; shell: ShellScan | null }
+// Components imported by the same pages, too few for the shell. `main` is the file with the most controls, which names the surface.
+export type SharedScan = SurfaceScan & { main: string }
+
+export type AppScan = { pages: InspectedRoute[]; shell: SurfaceScan | null; shared: SharedScan[] }
 
 export type InspectedRoute = DiscoveredRoute & {
   files: string[]
@@ -73,14 +77,47 @@ function pageFiles(entry: string, walk: FileWalk): string[] {
 
 // A component imported by at least half the pages (and by at least 4) is part of the app shell.
 const SHELL_MIN_PAGES = 4
+// A component imported by fewer pages, but by at least 2, is shared by those pages.
+const SHARED_MIN_PAGES = 2
 
-function sharedComponents(walks: string[][]): Set<string> {
-  const pageCount = new Map<string, number>()
-  for (const files of walks) {
-    for (const f of new Set(files.slice(1))) pageCount.set(f, (pageCount.get(f) ?? 0) + 1)
+type Importers = Map<string, number[]>
+
+// The indexes of the pages whose walk reaches each component (a page's own file isn't counted).
+function importersOf(walks: string[][]): Importers {
+  const importers: Importers = new Map()
+  walks.forEach((files, page) => {
+    for (const f of new Set(files.slice(1))) importers.set(f, [...(importers.get(f) ?? []), page])
+  })
+  return importers
+}
+
+function shellThreshold(pageCount: number): number {
+  return Math.max(SHELL_MIN_PAGES, Math.ceil(pageCount / 2))
+}
+
+function shellComponents(importers: Importers, pageCount: number): Set<string> {
+  const threshold = shellThreshold(pageCount)
+  return new Set([...importers].filter(([, pages]) => pages.length >= threshold).map(([f]) => f))
+}
+
+type FileGroup = { files: string[]; pages: number[] }
+
+// Components below the shell threshold, grouped by the exact set of pages that import them.
+function sharedGroups(importers: Importers, pageCount: number): FileGroup[] {
+  const threshold = shellThreshold(pageCount)
+  const groups = new Map<string, FileGroup>()
+  for (const [file, pages] of importers) {
+    if (pages.length < SHARED_MIN_PAGES || pages.length >= threshold) continue
+    const key = pages.join(',')
+    if (!groups.has(key)) groups.set(key, { files: [], pages })
+    groups.get(key)!.files.push(file)
   }
-  const threshold = Math.max(SHELL_MIN_PAGES, Math.ceil(walks.length / 2))
-  return new Set([...pageCount].filter(([, n]) => n >= threshold).map(([f]) => f))
+  return [...groups.values()]
+}
+
+// The selectors of the controls that the surfaces shown on this page already offer.
+export function surfaceSelectorsOn(pagePath: string, surfaces: SurfaceScan[]): Set<string> {
+  return new Set(surfaces.filter(s => s.pages.includes(pagePath)).flatMap(s => s.controls.map(c => c.selector)))
 }
 
 export function isResourceOnly(content: string): boolean {
@@ -99,31 +136,54 @@ function controlsIn(files: Iterable<string>, reader: SourceReader, translations:
   return [...byKey.values()]
 }
 
-// The first walk finds the shell; the second leaves it out so shell files don't use up a page's file cap.
+type ScanContext = { routes: DiscoveredRoute[]; reader: SourceReader; translations: Translations | null }
+
+// The first walk finds the shell and the shared groups; the second leaves them out, so their files don't use up
+// a page's file cap and their controls aren't copied onto each page.
 export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: InspectOptions = {}): AppScan {
   const reader = options.reader ?? new SourceReader()
-  const translations = options.translations ?? null
+  const context = { routes, reader, translations: options.translations ?? null }
   const walks = routes.map(r => pageFiles(r.componentFile, { rootDir, reader }))
-  const shared = sharedComponents(walks)
-  const pages = routes.map(r => {
-    const files = pageFiles(r.componentFile, { rootDir, reader, skip: shared })
-    const controls = controlsIn(files, reader, translations)
-    return {
-      ...r,
-      files,
-      controls,
-      selectors: Object.fromEntries(controls.map(c => [c.key, c.selector])),
-      resourceOnly: isResourceOnly(reader.read(r.componentFile)),
-    }
-  })
-  return { pages, shell: shellOf({ routes, walks, shared }, reader, translations) }
+  const importers = importersOf(walks)
+  const shellFiles = shellComponents(importers, routes.length)
+  const groups = sharedGroups(importers, routes.length)
+  const skip = new Set([...shellFiles, ...groups.flatMap(g => g.files)])
+  const pages = routes.map(r => inspectPage(r, { rootDir, reader, skip }, context))
+  return {
+    pages,
+    shell: shellOf({ walks, shellFiles }, context),
+    shared: groups.flatMap(g => sharedOf(g, context) ?? []),
+  }
 }
 
-type ShellParts = { routes: DiscoveredRoute[]; walks: string[][]; shared: Set<string> }
+function inspectPage(route: DiscoveredRoute, walk: FileWalk, context: ScanContext): InspectedRoute {
+  const files = pageFiles(route.componentFile, walk)
+  const controls = controlsIn(files, context.reader, context.translations)
+  return {
+    ...route,
+    files,
+    controls,
+    selectors: Object.fromEntries(controls.map(c => [c.key, c.selector])),
+    resourceOnly: isResourceOnly(context.reader.read(route.componentFile)),
+  }
+}
 
-function shellOf(parts: ShellParts, reader: SourceReader, translations: Translations | null): ShellScan | null {
-  const controls = controlsIn(parts.shared, reader, translations)
+function shellOf(parts: { walks: string[][]; shellFiles: Set<string> }, context: ScanContext): SurfaceScan | null {
+  const controls = controlsIn(parts.shellFiles, context.reader, context.translations)
   if (controls.length === 0) return null
-  const pages = parts.routes.filter((_, n) => parts.walks[n].some(f => parts.shared.has(f))).map(r => r.path)
-  return { controls, pages, files: [...parts.shared] }
+  const pages = context.routes.filter((_, n) => parts.walks[n].some(f => parts.shellFiles.has(f))).map(r => r.path)
+  return { controls, pages, files: [...parts.shellFiles] }
+}
+
+function sharedOf(group: FileGroup, context: ScanContext): SharedScan | null {
+  const controls = controlsIn(group.files, context.reader, context.translations)
+  if (controls.length === 0) return null
+  const pages = group.pages.map(n => context.routes[n].path)
+  return { controls, pages, files: group.files, main: mainFile(group.files, context) }
+}
+
+// Ties go to the first path in sort order, so the surface keeps its name whatever order the files were found in.
+function mainFile(files: string[], context: ScanContext): string {
+  const count = new Map(files.map(f => [f, controlsIn([f], context.reader, context.translations).length]))
+  return [...files].sort((a, b) => count.get(b)! - count.get(a)! || (a < b ? -1 : 1))[0]
 }

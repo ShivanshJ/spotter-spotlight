@@ -129,11 +129,20 @@ UI that many pages share: the app shell, a user menu, a drawer.
 | `id` | yes | Identifier |
 | `description` | no | Where it appears and what it holds |
 | `on` | no | Pages where it is present. An entry matches a page whose pattern equals it, or a page under a splat entry (`/settings/*`). When `on` is set, it alone decides |
+| `source` | no | `{ "file": "<path relative to the project>" }`: the component the analyzer made it from. Informational, except that `analyze` manages a surface that has it (see below) |
 | `elements` | yes | Controls, as above |
 
 Without `on`, a surface is present on every page, except a surface that some element in the graph `opens`. That one is present only where its opener is, even when the opener sits on a page this user can't see.
 
 An element is looked up by `id` among the target page's elements first, then among the elements of the surfaces present on that page.
+
+`analyze` writes two kinds of surface. `app_shell` holds the components most pages import. A component that 2 or more pages import, but too few for the shell, becomes a surface of its own, named after its file (`LeftNav.tsx` is `left_nav`), with `on` listing those pages, `source.file` naming the file, and a short `description` the model writes ("Shared controls" without one):
+
+```json
+{ "id": "left_nav", "description": "Left navigation for metrics and alert rules", "on": ["/metrics", "/ultrawatch"], "source": { "file": "src/LeftNav.tsx" }, "elements": [ ... ] }
+```
+
+On a re-run, `analyze` updates `on` and the elements of the surfaces it wrote (`app_shell`, and those with `source.file`), keeps their description and hand-set fields, and drops one whose component no longer forms a group. A surface without `source.file` (other than `app_shell`) is kept exactly as written.
 
 ## Action
 
@@ -219,7 +228,7 @@ Actions:
 
 Only what the user can reach is listed:
 
-- Pages are listed in file order. Each lists at most 20 controls, then `+N more`.
+- Pages are listed in file order. Each lists at most 40 controls (a surface too), then `+N more`. A control that a listed click action presses (its `element`, on the page or surface where the action resolves for this request) is never cut: when a list is cut, those controls come first, then the rest in file order up to 40. A list that fits keeps file order.
 - `[in: <parent>]` appears only when the parent is in the view, and `→ <path>` only when the target is.
 - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. A surface with no `on` that some element opens has no header note: it is shown where its opener is.
 - `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.
@@ -282,8 +291,9 @@ To reach page P from the current page C, optionally revealing element E:
 3. **Parent chain.** Otherwise, the steps to reach P's `parent` (when it is a page in the view), then a link step to P. The chain stops after 3 parents.
 4. **Link steps and paths.** A link step uses the selector `a[href="<path>"]`. Steps that lead to a page carry that page's `path`: link steps, controls with `to`, and the openers in front of such a control. If a step's element isn't on the page, the widget changes the URL to `path` directly, but only when `path` passes the path rule. A step whose `path` is the current page is skipped.
 5. **Reveal E.** If E is in a surface, click its opener chain first, outermost first, as in step 2. E itself is clicked when it is clickable (see [Which elements Spotter clicks](#which-elements-spotter-clicks)), otherwise highlighted. Reveal steps carry no `path`, even when E has `to`. An element with no selector and no role can't be located, so it is treated as unknown.
+6. **No repeated click.** When E has the same selector as the last page step (E is the control that leads to P), the page steps already clicked it, so E's own steps (its openers and E) are left out. The last page step stays, with its `path`.
 
-**Press steps.** A click action's control is pressed, not only revealed: its step has `"interactionType": "press"`, and the widget clicks it in every mode, because the user asked for the action. The opener steps before it keep their usual type.
+**Press steps.** A click action's control is pressed, not only revealed: its step has `"interactionType": "press"`, and the widget clicks it in every mode, because the user asked for the action. The opener steps before it keep their usual type. When the control is the last step to its page (as in step 6), that step becomes the press step and keeps its `path`.
 
 The message is "Taking you to <breadcrumb>.", or on C itself "Here it is: <label>." (or "You're already on <title>." with no E). The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
 

@@ -120,6 +120,7 @@ UI that many pages share: the app shell, a user menu, a drawer.
 | `id` | yes | Identifier |
 | `description` | no | Where it appears and what it holds |
 | `on` | no | Pages where it is present. An entry matches a page whose pattern equals it, or a page under a splat entry (`/settings/*`). When `on` is set, it alone decides. Without `on`: every page, except a surface that some element in the graph `opens` (even on a page this user can't see), which is present only where that opener is |
+| `source` | no | `{ "file": "<path relative to the project>" }`: the component the analyzer made it from. Readers ignore it; the analyzer manages a surface that has it |
 | `elements` | yes | As above |
 
 An element is looked up by `id` among the target page's elements first, then the elements of the surfaces present on that page.
@@ -197,7 +198,7 @@ Actions:
 ```
 
 - **Only what the user can reach.**
-  - Pages are listed in config order, and each lists at most 20 controls, then `+N more`.
+  - Pages are listed in config order, and each lists at most 40 controls (a surface too), then `+N more`. A control that a listed click action presses (its `element`, on the page or surface where the action resolves for this request) is never cut: when a list is cut, those controls come first, then the rest in file order up to 40. A list that fits keeps file order.
   - `[in: <parent>]` appears only when the parent is in the view, and `→ <path>` only when the target is.
   - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. A surface with no `on` that some element opens has no header note: it is shown where its opener is.
   - `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.
@@ -246,8 +247,9 @@ To reach page P from the current page C, optionally revealing element E:
 3. **Parent chain.** Otherwise, the steps to reach P's `parent` (when it is a page in the view), then a link step to P. The chain stops after 3 parents.
 4. A link step is `a[href="<path>"]`. Steps that lead to a page carry that page's `path`: link steps, controls with `to`, and the openers in front of such a control. If a step's element isn't on the page, the widget changes the URL to `path` directly, but only when `path` passes the path rule. A step whose `path` is the current page is skipped.
 5. **Reveal E.** If E is in a surface, click its opener chain first, outermost first, as in step 2. E itself is clicked when it is clickable (see [Element](#element)), otherwise highlighted. Reveal steps carry no `path`, even when E has `to`. An element with no selector and no role can't be located, so it is treated as unknown.
+6. **No repeated click.** When E has the same selector as the last page step (E is the control that leads to P), the page steps already clicked it, so E's own steps (its openers and E) are left out. The last page step stays, with its `path`.
 
-**Press steps.** The control of a click action is pressed: its step has `"interactionType": "press"`, which the widget clicks in every mode, because the user asked for the action. Opener steps keep their type.
+**Press steps.** The control of a click action is pressed: its step has `"interactionType": "press"`, which the widget clicks in every mode, because the user asked for the action. Opener steps keep their type. When the control is the last step to its page (as in step 6), that step becomes the press step and keeps its `path`.
 
 The message is "Taking you to <breadcrumb>.", or on C itself "Here it is: <label>." (or "You're already on <title>." with no E). The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
 
@@ -259,17 +261,21 @@ The message is "Taking you to <breadcrumb>.", or on C itself "Here it is: <label
 - **Links.** `<Link to>`, `<NavLink to>`, `<a href>`, `<RouterLink to>`, `<router-link to>` with a static path starting with `/` become `role: "link"` elements with `to`. A labelled link gets the role selector `role=link[name="<label>"]`, which survives a router basename and hash routing. A link with no label falls back to `a[href="<href>"]`. Handlers calling `navigate('/x')`, `router.push('/x')`, `history.push('/x')` or a bare `push('/x')` add `to` to the control. Template paths (`` `/users/${id}` ``) never produce a `to`.
 - **Reveals.** A tag ending in `DialogTrigger`, `ModalTrigger`, `SheetTrigger`, `PopoverTrigger`, `DrawerTrigger` or `MenuTrigger`, or an `onClick` that calls `set...Open(true)`, `set...Show(true)`, `set...Visible(true)` or `setIs...Open(true)`, sets `reveals: true`.
 - **The app shell.** Components imported by most pages (the existing threshold) are scanned once into the `app_shell` surface. `on` lists the pages that import them, and is left out when that is every page. Their controls no longer repeat on each page.
+- **Shared surfaces.** Components imported (directly or through another component, as the shell counts them) by 2 or more pages, but below the shell threshold, are grouped by the exact set of pages that import them. Each group with controls becomes one surface: `id` is the snake_case name of the group's file with the most controls (ties go to the first path; an `index` file takes its folder's name), made unique against the other surface ids (`app_shell` included); `on` lists the pages; `source.file` names that file; `elements` are the group's controls. Their controls are left out of those pages' own elements. Each shared surface gets one model call, like the shell, for its `description` (a few words on what the area is), control descriptions and click actions. A prior description wins; without one, the model's is used, else "Shared controls" (the shell falls back to "Shared navigation and menus"); their click actions have no `page`, and one is skipped when another surface uses the same element id.
 - **With a key,** the model writes `title`, `description`, `keywords` (up to 6), `hidden` with a reason, and descriptions for up to 8 key controls by id. It can also mark a control `reveals: true` when clicking it only shows more UI on the page. This only adds `reveals`; it never removes one the extractor set.
 - **Without a key,** the description is "<title>: <first 5 labels>" when the page has labels, instead of "<Path> page". `hidden` comes from the rules.
 - **Keeping edits on re-run.** An existing file that doesn't parse is replaced, with a warning. Otherwise:
   - A page whose description is generated (the placeholder, or the label summary rebuilt from that page's own title and elements in the existing file) is unreviewed and refreshed.
   - A reviewed page keeps `title`, `description`, `keywords`, `hidden`, `hiddenReason` and `parent`.
   - `hidden: false` is always kept.
-  - A prior `reveals: false` always wins, so a wrong mark stays undone. A prior `reveals: true` is kept only on a reviewed page or on `app_shell`, which keeps its prior marks as it keeps its description. Otherwise the scan decides.
+  - A prior `reveals: false` always wins, so a wrong mark stays undone. A prior `reveals: true` is kept only on a reviewed page or on a surface the analyzer writes (`app_shell`, shared surfaces), which keeps its prior marks as it keeps its description. Otherwise the scan decides.
   - Elements are rebuilt from the scan, but a prior element description always wins over a generated one, and a prior element whose id the scan doesn't produce is kept as written, after the scanned ones, and listed in the output, since it may be hand-added or a removed control (telling them apart needs the three-way merge in "Later builds").
-  - Unknown and `x-*` fields are kept on the graph, pages, elements and `app_shell`. Keys are written in the schema's order.
+  - Unknown and `x-*` fields are kept on the graph, pages, elements and the surfaces the analyzer writes. Keys are written in the schema's order.
+  - A shared surface is matched to its prior self by `source.file`, then by id, and keeps its id, description and hand-set fields; `on`, `source` and elements come from the scan. A prior shared surface whose component no longer forms a group is dropped.
+  - A prior page element whose selector a surface on that page now has (a control an earlier run copied onto the page) is dropped from the page.
+  - A prior click action with a `page` whose control is now in a surface is kept as written (it still finds the control through the page's surfaces) and listed in the output. It never blocks the surface's own action.
   - A description the model wrote counts as reviewed on the next run, so re-running with a key doesn't overwrite it.
-  - `actions`, `app` and surfaces other than `app_shell` are kept as written.
+  - `actions`, `app` and hand-written surfaces (no `source.file`, other than `app_shell`) are kept as written.
 
 
 ## Event log and eval

@@ -11,10 +11,11 @@ import { createLLMClient } from '../llm/client'
 import { analyze } from '../cli/analyze/analyze'
 import { createSpotterProxy, type RequestLike } from '../proxy'
 import { DemoApp, fetchThroughProxy, scriptedAgent, scriptedEnricher, type AgentScript } from './harness'
-import type { Page } from '../graph/schema'
+import type { Graph, Page } from '../graph/schema'
 
 const DEMO_APP = path.join(__dirname, 'demo-app')
 const PROXY_URL = '/api/spotter'
+const SCRIPTED_LLM = { apiKey: 'scripted', model: 'scripted' }
 
 const SCRIPTS: AgentScript[] = [
   {
@@ -23,14 +24,14 @@ const SCRIPTS: AgentScript[] = [
     decision: { type: 'do', action: 'log_out_button', args: {} },
   },
   {
-    // The left nav is copied onto /metrics and /ultrawatch; a model may name either copy, and the user stays put.
+    // The left nav is one surface on /metrics and /ultrawatch: the model names the control from the page the user is on.
     question: 'add rule',
-    needs: ['User is on: /ultrawatch', 'add_rule_button "Add Rule"'],
-    decision: { type: 'go', page: '/metrics', element: 'add_rule_button' },
+    needs: ['User is on: /ultrawatch', 'left_nav (on /metrics, /ultrawatch): Left navigation for metrics and alert rules', 'add_rule_button "Add Rule"'],
+    decision: { type: 'go', page: '/ultrawatch', element: 'add_rule_button' },
   },
   {
     question: 'create an alert rule',
-    needs: ['User is on: /settings/billing', 'add_rule_button "Add Rule"'],
+    needs: ['User is on: /settings/billing', 'left_nav (on /metrics, /ultrawatch): Left navigation for metrics and alert rules', 'add_rule_button "Add Rule"'],
     decision: { type: 'go', page: '/ultrawatch', element: 'add_rule_button' },
   },
   {
@@ -56,15 +57,15 @@ const onlyAdminsSeeAdmin = (page: Page, req: RequestLike) =>
   !page.path.startsWith('/admin') || (req.body as { role?: string }).role === 'admin'
 
 let tempDir: string
+let outputPath: string
 let app: DemoApp
 
 beforeAll(async () => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'spotter-simulation-'))
-  const outputPath = path.join(tempDir, 'spotter.config.json')
-  const llmConfig = { apiKey: 'scripted', model: 'scripted' }
-  await analyze({ rootDir: DEMO_APP, outputPath, llmConfig, client: scriptedEnricher(), json: true })
+  outputPath = path.join(tempDir, 'spotter.config.json')
+  await analyze({ rootDir: DEMO_APP, outputPath, llmConfig: SCRIPTED_LLM, client: scriptedEnricher(), json: true })
   vi.mocked(createLLMClient).mockReturnValue(agent.client)
-  const proxy = createSpotterProxy({ config: outputPath, llm: llmConfig, routeFilter: onlyAdminsSeeAdmin })
+  const proxy = createSpotterProxy({ config: outputPath, llm: SCRIPTED_LLM, routeFilter: onlyAdminsSeeAdmin })
   vi.stubGlobal('fetch', fetchThroughProxy(proxy))
 })
 
@@ -75,18 +76,41 @@ afterAll(() => {
 
 beforeEach(() => sessionStorage.clear())
 
-afterEach(() => {
-  app.close()
-  expect(agent.mistakes.splice(0)).toEqual([])
-})
-
 function openAs(role: string, page: string): DemoApp {
   app = new DemoApp({ proxyUrl: PROXY_URL, role })
   app.open(page)
   return app
 }
 
+function writtenGraph(): Graph {
+  return JSON.parse(fs.readFileSync(outputPath, 'utf-8'))
+}
+
+describe('analyze on the demo app', () => {
+  it('writes the left nav as one surface on the pages that import it', () => {
+    const leftNav = writtenGraph().surfaces.find(s => s.id === 'left_nav')
+    expect(leftNav).toMatchObject({ on: ['/metrics', '/ultrawatch'], source: { file: 'src/LeftNav.tsx' } })
+    expect(leftNav?.elements.map(e => e.id)).toContain('add_rule_button')
+  })
+
+  it('keeps add_rule_button off the pages that show the left nav', () => {
+    const pages = writtenGraph().pages.filter(p => p.path === '/metrics' || p.path === '/ultrawatch')
+    expect(pages.flatMap(p => (p.elements ?? []).map(e => e.id))).not.toContain('add_rule_button')
+  })
+
+  it('writes the same file when run again', async () => {
+    const first = fs.readFileSync(outputPath, 'utf-8')
+    await analyze({ rootDir: DEMO_APP, outputPath, llmConfig: SCRIPTED_LLM, client: scriptedEnricher(), json: true })
+    expect(fs.readFileSync(outputPath, 'utf-8')).toBe(first)
+  })
+})
+
 describe('act by click, end to end', () => {
+  afterEach(() => {
+    app.close()
+    expect(agent.mistakes.splice(0)).toEqual([])
+  })
+
   it('logs out from any page without leaving it', async () => {
     openAs('admin', '/settings/billing').ask('log out')
     await vi.waitFor(() => expect(app.log).toEqual(['logout']))

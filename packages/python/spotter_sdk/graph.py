@@ -91,6 +91,7 @@ class Surface(StrictModel):
     id: Identifier
     description: str | None = None
     on: list[PathPattern] | None = None
+    source: Source | None = None
     elements: list[GraphElement]
 
 
