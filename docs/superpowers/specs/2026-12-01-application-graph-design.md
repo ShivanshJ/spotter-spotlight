@@ -198,7 +198,7 @@ Actions:
 ```
 
 - **Only what the user can reach.**
-  - Pages are listed in config order, and each lists at most 20 controls, then `+N more`.
+  - Pages are listed in config order, and each lists at most 40 controls (a surface too), then `+N more`. A control that a listed click action presses (its `element`, on the page or surface where the action resolves for this request) is never cut: when a list is cut, those controls come first, then the rest in file order up to 40. A list that fits keeps file order.
   - `[in: <parent>]` appears only when the parent is in the view, and `→ <path>` only when the target is.
   - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. A surface with no `on` that some element opens has no header note: it is shown where its opener is.
   - `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.

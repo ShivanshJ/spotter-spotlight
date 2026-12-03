@@ -1,9 +1,10 @@
 import { surfacesOn, titleOf } from '../graph/lookup'
 import type { GraphAction, GraphElement, Page, Param, Surface } from '../graph/schema'
+import { clickTarget } from './actions'
 import { inline } from './text'
 import { currentPage, pageContext, pathOfPattern, type View } from './view'
 
-const MAX_CONTROLS = 20
+const MAX_CONTROLS = 40
 const MAX_LISTED_PAGES = 5
 
 function quoted(text: string): string {
@@ -17,17 +18,45 @@ function controlText(element: GraphElement, pagePaths: Set<string>): string {
   return `${element.id} ${quoted(element.label)} (${element.role ?? 'element'}${target}${opens})${description ? `: ${description}` : ''}`
 }
 
-function controlsLine(elements: GraphElement[], pagePaths: Set<string>): string[] {
+// What the control lists need: the pages in the view (an arrow only points at one), and the ids of
+// the controls click actions press, by the page path or surface id that holds them.
+type Listing = { pagePaths: Set<string>; pressed: Map<string, Set<string>> }
+
+// Where each runnable click action's control is pressed for this request: in a surface, on the page
+// it goes to first, or on the user's page.
+function pressedControls(view: View, actions: GraphAction[]): Map<string, Set<string>> {
+  const pressed = new Map<string, Set<string>>()
+  for (const action of actions) {
+    const target = clickTarget(view, action)
+    if (!target) continue
+    const holder = target.located.surface?.id ?? (target.page ?? view.current.page).path
+    pressed.set(holder, (pressed.get(holder) ?? new Set<string>()).add(target.located.element.id))
+  }
+  return pressed
+}
+
+// A cut list keeps every control a click action presses, first, so the agent can still find the
+// control the action works through. The rest follow in file order.
+function listedControls(elements: GraphElement[], pressed: Set<string>): GraphElement[] {
+  if (elements.length <= MAX_CONTROLS) return elements
+  const kept = elements.filter(e => pressed.has(e.id))
+  const rest = elements.filter(e => !pressed.has(e.id))
+  return [...kept, ...rest.slice(0, Math.max(0, MAX_CONTROLS - kept.length))]
+}
+
+// `holder` is the page path or surface id the elements belong to.
+function controlsLine(elements: GraphElement[], holder: string, listing: Listing): string[] {
   if (elements.length === 0) return []
-  const shown = elements.slice(0, MAX_CONTROLS).map(e => controlText(e, pagePaths))
-  const more = elements.length > MAX_CONTROLS ? [`+${elements.length - MAX_CONTROLS} more`] : []
+  const listed = listedControls(elements, listing.pressed.get(holder) ?? new Set())
+  const shown = listed.map(e => controlText(e, listing.pagePaths))
+  const more = elements.length > listed.length ? [`+${elements.length - listed.length} more`] : []
   return [`      controls: ${[...shown, ...more].join('; ')}`]
 }
 
-function pageLines(page: Page, pagePaths: Set<string>): string[] {
+function pageLines(page: Page, listing: Listing): string[] {
   const text = [quoted(titleOf(page)), inline(page.description ?? '')].filter(Boolean).join(' ')
   const parent = page.parent ? ` [in: ${page.parent}]` : ''
-  return [`  - ${page.path}: ${text}${keywordsNote(page.keywords)}${parent}`, ...controlsLine(page.elements ?? [], pagePaths)]
+  return [`  - ${page.path}: ${text}${keywordsNote(page.keywords)}${parent}`, ...controlsLine(page.elements ?? [], page.path, listing)]
 }
 
 function presence(surface: Surface, view: View, presentOn: string[]): string {
@@ -36,12 +65,12 @@ function presence(surface: Surface, view: View, presentOn: string[]): string {
   return presentOn.length > MAX_LISTED_PAGES ? ` (on ${presentOn.length} pages)` : ` (on ${presentOn.join(', ')})`
 }
 
-function surfaceLines(surface: Surface, note: string, pagePaths: Set<string>): string[] {
+function surfaceLines(surface: Surface, note: string, listing: Listing): string[] {
   const description = inline(surface.description ?? '')
-  return [`  ${surface.id}${note}:${description ? ` ${description}` : ''}`, ...controlsLine(surface.elements, pagePaths)]
+  return [`  ${surface.id}${note}:${description ? ` ${description}` : ''}`, ...controlsLine(surface.elements, surface.id, listing)]
 }
 
-function sharedLines(view: View, pagePaths: Set<string>): string[] {
+function sharedLines(view: View, listing: Listing): string[] {
   const presentIn = new Map<string, string[]>()
   for (const page of view.graph.pages) {
     for (const surface of surfacesOn(pageContext(view, page))) {
@@ -51,7 +80,7 @@ function sharedLines(view: View, pagePaths: Set<string>): string[] {
   }
   return view.graph.surfaces
     .filter(s => s.elements.length > 0 && presentIn.has(s.id))
-    .flatMap(s => surfaceLines(s, presence(s, view, presentIn.get(s.id)!), pagePaths))
+    .flatMap(s => surfaceLines(s, presence(s, view, presentIn.get(s.id)!), listing))
 }
 
 function paramText(name: string, param: Param, required: Set<string>): string {
@@ -90,9 +119,9 @@ function userLine(view: View): string {
 }
 
 export function summarizeView(view: View, actions: GraphAction[]): string {
-  const pagePaths = new Set(view.graph.pages.map(p => p.path))
-  const pageText = view.graph.pages.flatMap(p => pageLines(p, pagePaths)).join('\n') || '  (none)'
-  const surfaceText = sharedLines(view, pagePaths)
+  const listing = { pagePaths: new Set(view.graph.pages.map(p => p.path)), pressed: pressedControls(view, actions) }
+  const pageText = view.graph.pages.flatMap(p => pageLines(p, listing)).join('\n') || '  (none)'
+  const surfaceText = sharedLines(view, listing)
   const shared = surfaceText.length ? `Shared controls:\n${surfaceText.join('\n')}\n\n` : ''
   const actionText = actions.map(a => actionLine(a, view)).join('\n') || '  (none)'
   return `${appLine(view)}${userLine(view)}Pages:\n${pageText}\n\n${shared}Actions:\n${actionText}`

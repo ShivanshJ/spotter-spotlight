@@ -45,7 +45,7 @@ Plan: `2026-12-02-act-by-click.md`. Task 1 (format and runtime) is done.
 - **Task 7, controls cut from the prompt.**
   - Raise `MAX_CONTROLS` to 40.
   - Never cut a control that a runnable action references.
-  - Order: kept controls first, then the rest in file order, then "+N more".
+  - Order, when a list is cut: kept controls first, then the rest in file order, then "+N more". A list that fits keeps file order.
   - TS + Python + conformance.
 
 ## Phase 3: Fill and submit forms
