@@ -296,6 +296,7 @@ Python: `LLMConfig(api_key=..., base_url=..., model=...)`. For the CLI, set `SPO
 - Shared UI (sidebar, user menu) lives under `surfaces`. The analyzer writes the `app_shell` surface; add menus and drawers with `opens`.
 - Re-runs keep reviewed descriptions, titles, `hidden`, element descriptions and a hand-set `reveals`, and rebuild elements from the scan. Elements the scan no longer finds are kept and listed so you can delete them.
 - If `analyze` marks a control `reveals` by mistake, set `"reveals": false` on it. Re-runs keep it.
+- `analyze` turns buttons whose click completes a change (Log out, Mark all read) into actions with `"run": "click"`, which Spotter presses when asked. To stop it pressing one, delete that action's `"run"`; re-runs keep the action as you left it.
 
 Full format: [docs/graph-format.md](docs/graph-format.md).
 

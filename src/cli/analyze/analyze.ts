@@ -1,11 +1,11 @@
 import path from 'path'
 import { detectAnalyzer } from './analyzers/registry'
 import { extractRoutes, type RouteFileSpec } from './analyzers/route-config'
-import { enrichRoutes, type EnrichOptions } from './enrich'
+import { enrichRoutes, enrichShell, type EnrichOptions } from './enrich'
 import { inspectApp, SourceReader, type InspectedRoute, type ShellScan } from './page-inspect'
 import { loadTranslations, type Translations } from './i18n'
 import { nameVerdict, ruleVerdict } from './navigable'
-import { SHELL_ID, writeGraph, type PageDraft } from './config-writer'
+import { SHELL_ID, writeGraph, type PageDraft, type ShellDraft } from './config-writer'
 import { isGenerated } from './elements'
 import { listWithMore, plural, relativeTo } from '../util'
 import { displayPath } from '../command'
@@ -146,7 +146,14 @@ class AnalyzeRun {
       this.log('  Those pages got placeholder descriptions. Check your key, SPOTTER_LLM_BASE_URL and SPOTTER_LLM_MODEL, then re-run.')
     }
     const drafts: PageDraft[] = pages.map(r => ({ ...r, ...insights.get(r.path)! }))
-    return writeGraph(drafts, { outputPath, rootDir, shell })
+    return writeGraph(drafts, { outputPath, rootDir, shell: shell && await this.enrichShell(shell) })
+  }
+
+  private async enrichShell(shell: ShellScan): Promise<ShellDraft> {
+    const { llmConfig, rootDir, client } = this.options
+    const { notes, error } = await enrichShell(shell, llmConfig, { rootDir, reader: this.reader, client })
+    if (error) this.log(`! The model failed on the app shell: ${error}`)
+    return { ...shell, ...notes }
   }
 
   private printSummary(graph: Graph): void {
@@ -159,6 +166,8 @@ class AnalyzeRun {
     const onPages = graph.pages.reduce((n, p) => n + (p.elements?.length ?? 0), 0)
     const shared = graph.surfaces.find(s => s.id === SHELL_ID)?.elements.length ?? 0
     this.log(`✓ ${plural(onPages, 'control')} on pages, ${shared} shared (app shell)`)
+    const clicks = graph.actions.filter(a => a.run === 'click').length
+    this.log(`✓ ${plural(clicks, 'click action')} (buttons Spotter presses when asked)`)
     if (hidden.length) this.log('  Hidden pages stay in the config with "hidden": true. Set it to false to show one.')
     const rulesOnly = !this.options.llmConfig
     this.log(`✓ Written to ${displayPath(this.options.outputPath)}${rulesOnly ? ' (rules only)' : ''}`)

@@ -11,7 +11,7 @@ const page = (controls: Control[]): InspectedRoute =>
 
 describe('withoutShellControls', () => {
   it('drops a page control the shell already has', () => {
-    const [billing] = withoutShellControls([page([{ ...menu, key: 'menu' }, pay])], { controls: [menu], pages: ['/billing'] })
+    const [billing] = withoutShellControls([page([{ ...menu, key: 'menu' }, pay])], { controls: [menu], pages: ['/billing'], files: [] })
     expect(billing.controls).toEqual([pay])
   })
 

@@ -2,20 +2,28 @@ import { z } from 'zod'
 import { completeJson, createLLMClient, DEFAULT_MODEL, type ChatClient, type LLMConfig } from '../../llm/client'
 import { errorMessage } from '../../errors'
 import { inline } from '../../agent/text'
-import type { InspectedRoute, SourceReader } from './page-inspect'
+import type { InspectedRoute, ShellScan, SourceReader } from './page-inspect'
+import type { Control } from './analyzers/extract'
 import { nameVerdict, ruleVerdict } from './navigable'
 import { mapLimit, relativeTo } from '../util'
 import { labelSummary, toElements } from './elements'
 
-export type PageInsight = {
+// `doing` maps a control id to what clicking it does, as a command, for controls whose click completes a change.
+export type ControlNotes = {
+  controlDescriptions: Record<string, string>
+  revealing: string[]
+  doing: Record<string, string>
+}
+
+export type PageInsight = ControlNotes & {
   hidden: boolean
   hiddenReason?: string
   title?: string
   description: string
   keywords: string[]
-  controlDescriptions: Record<string, string>
-  revealing: string[]
 }
+
+export type ShellEnrichResult = { notes: ControlNotes; error?: string }
 
 export type EnrichResult = {
   insights: Map<string, PageInsight>
@@ -42,11 +50,20 @@ const InsightSchema = z.object({
   controls: z.array(z.unknown()).optional().nullable(),
 })
 
-// Each keyword and control entry is checked on its own, so one bad entry doesn't cost the page its insight.
-// `reveals` counts only as `true`, so a model's "yes" or `false` never marks a control.
-const ControlSchema = z.object({ id: z.string(), description: z.string().optional().nullable(), reveals: z.unknown() })
+const ShellInsightSchema = z.object({ controls: z.array(z.unknown()).optional().nullable() })
 
-const SYSTEM_PROMPT = `You map a web app's pages for an in-app assistant. Users type requests like "change my plan" or "invite a teammate"; the assistant takes them to the right page and highlights the right control.
+// Each keyword and control entry is checked on its own, so one bad entry doesn't cost the page its insight.
+// `reveals` counts only as `true`, so a model's "yes" or `false` never marks a control; `does` only as text.
+const ControlSchema = z.object({ id: z.string(), description: z.string().optional().nullable(), reveals: z.unknown(), does: z.unknown() })
+
+const ASSISTANT = `Users type requests like "change my plan" or "invite a teammate"; the assistant takes them to the right page and highlights the right control.`
+
+// "does" stays out of the JSON template: models copy template fields to every entry.
+const CONTROL_RULES = `- controls: up to ${MAX_CONTROL_NOTES} entries for the controls that matter: {"id": "<control id>", "description": "what the user can do with it"}. Use only ids from the list. Skip generic controls (close, cancel, back).
+- Add "reveals": true to a control entry only when clicking it does nothing but show more UI on this page (open a dialog, drawer, form, panel, dropdown or menu), e.g. its handler only sets open/visible state. Such an entry may leave out "description". The assistant clicks these for the user, so leave out "reveals" when the click saves, submits, creates, deletes, sends, invites, pays or toggles a setting, even if a confirmation or success dialog appears afterwards, and leave it out when the code doesn't make clear what the click does.
+- Add "does": "<what clicking does, as a command>" to a control entry only when the click itself completes a change, with no form to fill, e.g. "Log out of your account", "Mark all notifications as read", archive, duplicate, toggle a setting. The assistant clicks it when the user asks for that change. Leave it out for links, tabs and controls that open UI, and when the code doesn't make clear what the click does. Such an entry may leave out "description".`
+
+const SYSTEM_PROMPT = `You map a web app's pages for an in-app assistant. ${ASSISTANT}
 
 You get one route: its path, the other routes in the app, the controls found in the page's code, and the code itself.
 
@@ -56,14 +73,21 @@ Return JSON: {"navigable": true|false, "note": "...", "title": "...", "descripti
 - title: the page name a user would say, e.g. "Billing" or "Team members".
 - description: one sentence in the words a user would type, naming the main things they can see or do here. No implementation details, and don't just repeat the path.
 - keywords: up to ${MAX_KEYWORDS} words or short phrases users would type for this page that the description doesn't contain, e.g. "pay", "upgrade" for billing.
-- controls: up to ${MAX_CONTROL_NOTES} entries for the controls that matter: {"id": "<control id>", "description": "what the user can do with it"}. Use only ids from the list. Skip generic controls (close, cancel, back).
-- Add "reveals": true to a control entry only when clicking it does nothing but show more UI on this page (open a dialog, drawer, form, panel, dropdown or menu), e.g. its handler only sets open/visible state. Such an entry may leave out "description". The assistant clicks these for the user, so leave out "reveals" when the click saves, submits, creates, deletes, sends, invites, pays or toggles a setting, even if a confirmation or success dialog appears afterwards, and leave it out when the code doesn't make clear what the click does.`
+${CONTROL_RULES}`
 
-function sourceExcerpt(route: InspectedRoute, options: EnrichOptions): string {
+const SHELL_PROMPT = `You map a web app's shared navigation and menus (the app shell shown on most pages) for an in-app assistant. ${ASSISTANT}
+
+You get the controls found in the shell's code, and the code itself.
+
+Return JSON: {"controls": [{"id": "<control id>", "description": "..."}]}
+
+${CONTROL_RULES}`
+
+function sourceExcerpt(files: string[], options: EnrichOptions): string {
   const budget = options.maxSourceChars ?? 12_000
   const parts: string[] = []
   let used = 0
-  for (const file of route.files) {
+  for (const file of files) {
     const content = options.reader.read(file)
     if (!content) continue
     const room = budget - used
@@ -81,13 +105,19 @@ function recordNote(routePath: string): string {
   return `\nThis page is for one specific record (${params.map(p => ':' + p).join(', ')}). The assistant offers it only when the user is already looking at that record, so describe it as "this <record>'s ...", e.g. "This project's settings: rename it, change members".`
 }
 
+function controlList(controls: Control[]): string {
+  const elements = toElements(controls)
+  if (elements.length === 0) return '(none found)'
+  return elements.map(e => `- ${e.id}: ${e.role ?? 'element'} "${e.label}"${e.to ? ` → ${e.to}` : ''}`).join('\n')
+}
+
 export function buildPagePrompt(route: InspectedRoute, allPaths: string[], options: EnrichOptions): string {
-  const elements = toElements(route.controls)
-  const controls = elements.length
-    ? elements.map(e => `- ${e.id}: ${e.role ?? 'element'} "${e.label}"${e.to ? ` → ${e.to}` : ''}`).join('\n')
-    : '(none found)'
   const others = allPaths.filter(p => p !== route.path).slice(0, 80).join(', ')
-  return `Path: ${route.path}${recordNote(route.path)}\nOther routes: ${others || '(none)'}\n\nControls:\n${controls}\n\nCode:\n${sourceExcerpt(route, options)}`
+  return `Path: ${route.path}${recordNote(route.path)}\nOther routes: ${others || '(none)'}\n\nControls:\n${controlList(route.controls)}\n\nCode:\n${sourceExcerpt(route.files, options)}`
+}
+
+export function buildShellPrompt(shell: ShellScan, options: EnrichOptions): string {
+  return `Controls:\n${controlList(shell.controls)}\n\nCode:\n${sourceExcerpt(shell.files, options)}`
 }
 
 function keywordsOf(entries: unknown[]): string[] {
@@ -95,23 +125,35 @@ function keywordsOf(entries: unknown[]): string[] {
   return [...new Set(texts.filter(Boolean))].slice(0, MAX_KEYWORDS)
 }
 
-type ControlNotes = Pick<PageInsight, 'controlDescriptions' | 'revealing'>
+function emptyNotes(): ControlNotes {
+  return { controlDescriptions: {}, revealing: [], doing: {} }
+}
 
-function controlNotes(entries: unknown[], route: InspectedRoute): ControlNotes {
-  const known = new Set(toElements(route.controls).map(e => e.id))
+// A control that reveals UI only opens it, so a `does` beside `reveals` (the model's or the code's) is dropped.
+function doesOf(entry: z.infer<typeof ControlSchema>, opens: Set<string>): string {
+  if (entry.reveals === true || opens.has(entry.id) || typeof entry.does !== 'string') return ''
+  return inline(entry.does)
+}
+
+function controlNotes(entries: unknown[], controls: Control[]): ControlNotes {
+  const elements = toElements(controls)
+  const known = new Set(elements.map(e => e.id))
+  const opens = new Set(elements.filter(e => e.reveals).map(e => e.id))
   const noted = new Set<string>()
-  const notes: ControlNotes = { controlDescriptions: {}, revealing: [] }
+  const notes = emptyNotes()
   for (const entry of entries) {
     const parsed = ControlSchema.safeParse(entry)
     if (!parsed.success) continue
     const { id } = parsed.data
     const description = inline(parsed.data.description ?? '')
     const reveals = parsed.data.reveals === true
-    if (!known.has(id) || noted.has(id) || (!description && !reveals)) continue
+    const does = doesOf(parsed.data, opens)
+    if (!known.has(id) || noted.has(id) || (!description && !reveals && !does)) continue
     if (noted.size >= MAX_CONTROL_NOTES) break
     noted.add(id)
     if (description) notes.controlDescriptions[id] = description
     if (reveals) notes.revealing.push(id)
+    if (does) notes.doing[id] = does
   }
   return notes
 }
@@ -126,7 +168,7 @@ export function toInsight(raw: unknown, route: InspectedRoute): PageInsight {
     ...(title ? { title } : {}),
     description: inline(parsed.description),
     keywords: keywordsOf(parsed.keywords ?? []),
-    ...controlNotes(parsed.controls ?? [], route),
+    ...controlNotes(parsed.controls ?? [], route.controls),
   }
 }
 
@@ -138,8 +180,7 @@ function offlineInsight(route: InspectedRoute): PageInsight {
     ...(route.pageTitle ? { title: route.pageTitle } : {}),
     description: labelSummary({ path: route.path, title: route.pageTitle }, route.controls.map(c => c.label)),
     keywords: [],
-    controlDescriptions: {},
-    revealing: [],
+    ...emptyNotes(),
   }
 }
 
@@ -183,4 +224,21 @@ export async function enrichRoutes(
   })
 
   return { insights, failures }
+}
+
+// The app shell gets one call of its own, so controls in shared menus (Log out in the user menu) are described and classified too.
+export async function enrichShell(shell: ShellScan, llmConfig: LLMConfig | null, options: EnrichOptions): Promise<ShellEnrichResult> {
+  if (!llmConfig) return { notes: emptyNotes() }
+  try {
+    const reply = await completeJson(options.client ?? createLLMClient(llmConfig), {
+      model: llmConfig.model ?? DEFAULT_MODEL,
+      messages: [
+        { role: 'system', content: SHELL_PROMPT },
+        { role: 'user', content: buildShellPrompt(shell, options) },
+      ],
+    })
+    return { notes: controlNotes(ShellInsightSchema.parse(reply).controls ?? [], shell.controls) }
+  } catch (err) {
+    return { notes: emptyNotes(), error: errorMessage(err) }
+  }
 }

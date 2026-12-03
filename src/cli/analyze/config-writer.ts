@@ -1,18 +1,21 @@
 import fsp from 'fs/promises'
 import path from 'path'
 import { loadGraph, parseGraph } from '../../graph/load'
-import { ElementSchema, PageSchema, SurfaceSchema, type Graph, type GraphElement, type Page, type Surface } from '../../graph/schema'
+import { ElementSchema, PageSchema, SurfaceSchema, type Graph, type GraphAction, type GraphElement, type Page, type Surface } from '../../graph/schema'
+import { claimId, snakeCase } from '../../graph/ids'
 import { errorMessage } from '../../errors'
 import { deriveReachableFrom } from './reachability'
 import { isGenerated, toElements } from './elements'
 import { displayPath } from '../command'
 import { plural, relativeTo } from '../util'
-import type { PageInsight } from './enrich'
+import type { ControlNotes, PageInsight } from './enrich'
 import type { InspectedRoute, ShellScan } from './page-inspect'
 
 export type PageDraft = InspectedRoute & PageInsight
 
-export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellScan | null }
+export type ShellDraft = ShellScan & ControlNotes
+
+export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellDraft | null }
 
 export const SHELL_ID = 'app_shell'
 const SHELL_DESCRIPTION = 'Shared navigation and menus'
@@ -114,9 +117,9 @@ function mergePage(draft: PageDraft, context: MergeContext): Page {
   })
 }
 
-function shellSurface(shell: ShellScan, prior: Surface | undefined, pagePaths: string[]): Surface {
+function shellSurface(shell: ShellDraft, prior: Surface | undefined, pagePaths: string[]): Surface {
   const everyPage = pagePaths.every(p => shell.pages.includes(p))
-  const elements = toElements(shell.controls, describedById(prior?.elements))
+  const elements = toElements(shell.controls, { ...shell.controlDescriptions, ...describedById(prior?.elements) })
   return clean({
     ...unknownFields(prior, SurfaceSchema),
     id: SHELL_ID,
@@ -126,10 +129,44 @@ function shellSurface(shell: ShellScan, prior: Surface | undefined, pagePaths: s
   })
 }
 
-function mergeSurfaces(prior: Graph | null, shell: ShellScan | null | undefined, pagePaths: string[]): Surface[] {
+function mergeSurfaces(prior: Graph | null, shell: ShellDraft | null | undefined, pagePaths: string[]): Surface[] {
   const priorShell = prior?.surfaces.find(s => s.id === SHELL_ID)
   const kept = prior?.surfaces.filter(s => s.id !== SHELL_ID) ?? []
   return shell ? [shellSurface(shell, priorShell, pagePaths), ...kept] : kept
+}
+
+type ClickControl = { element: string; description: string; page?: string }
+
+// A shell action is found by its element id, which must be one only a single surface uses.
+function usedByOtherSurface(id: string, surfaces: Surface[]): boolean {
+  return surfaces.some(s => s.id !== SHELL_ID && s.elements.some(e => e.id === id))
+}
+
+function clickControls(drafts: PageDraft[], shell: ShellDraft | null | undefined, surfaces: Surface[]): ClickControl[] {
+  const inShell = Object.entries(shell?.doing ?? {}).filter(([id]) => !usedByOtherSurface(id, surfaces))
+  return [
+    ...inShell.map(([element, description]) => ({ element, description })),
+    ...drafts.flatMap(d => Object.entries(d.doing).map(([element, description]) => ({ element, description, page: d.path }))),
+  ]
+}
+
+// The name is the element id. Ids repeat across pages, so a later page's copy gets its page added ("remove_teams_id"),
+// which keeps names stable across runs while the pages stay the same; numbering is the last resort.
+function actionName(control: ClickControl, taken: Set<string>): string {
+  if (!taken.has(control.element) || !control.page) return claimId(control.element, taken)
+  return claimId(`${control.element}_${snakeCase(control.page) || 'home'}`, taken)
+}
+
+function clickActions(controls: ClickControl[]): GraphAction[] {
+  const taken = new Set<string>()
+  return controls.map(c => clean({ name: actionName(c, taken), description: c.description, page: c.page, element: c.element, run: 'click' }))
+}
+
+// Prior actions are kept as written: removing `run` stops Spotter pressing a button. A new action is added only when
+// no prior action has its name or presses its control, so a renamed or edited one is never added back.
+function mergeActions(prior: GraphAction[], generated: GraphAction[]): GraphAction[] {
+  const known = (a: GraphAction) => prior.some(p => p.name === a.name || (p.element === a.element && p.page === a.page))
+  return [...prior, ...generated.filter(a => !known(a))]
 }
 
 export async function hasReviewedPages(outputPath: string): Promise<boolean> {
@@ -152,12 +189,14 @@ export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Pr
     derivedParent: derivedParents.get(draft.path)?.[0],
     rootDir: options.rootDir,
   }))
+  const surfaces = mergeSurfaces(prior, options.shell, paths)
+  const generated = clickActions(clickControls(drafts, options.shell, surfaces))
   const graph = parseGraph({
     ...prior,
     version: '1',
     pages,
-    surfaces: mergeSurfaces(prior, options.shell, paths),
-    actions: prior?.actions ?? [],
+    surfaces,
+    actions: mergeActions(prior?.actions ?? [], generated),
   })
   reportUnscanned(drafts, prior, options.shell)
   await fsp.mkdir(path.dirname(options.outputPath), { recursive: true })
