@@ -27,7 +27,7 @@ def _surface_id(located: Located) -> str | None:
     return located.surface.id if located.surface else None
 
 
-def _same_surface(here: Located, intended: Located) -> bool:
+def _same_location(here: Located, intended: Located) -> bool:
     """Compared by where they sit, not by object: the view copies elements when it fills or trims them.
     Lookup by id finds the first match, so the same surface (or the same page) and id is the same control."""
     return _surface_id(here) == _surface_id(intended)
@@ -35,21 +35,24 @@ def _same_surface(here: Located, intended: Located) -> bool:
 
 def click_target(view: GraphView, action: GraphAction) -> PressTarget | None:
     """Where a click action's control can be pressed for this request. With no ``page`` the control is in a
-    surface, pressed from the user's page when present there. With a ``page`` it is that page's control:
-    pressed in place when the user's page finds the same control, else after going to the page.
+    surface, pressed from the user's page when present there; its id must be one only that surface uses.
+    With a ``page`` it is that page's control: pressed in place when the user's page finds the same
+    control, else after going to the page.
     An id that finds another control (a page's own control shadowing a surface's, or a different
     page's control with the same id) is never pressed."""
     if action.run != "click" or not action.element:
         return None
     here = find_element(current_context(view), action.element)
     if not action.page:
-        return PressTarget(here) if here is not None and here.surface is not None else None
+        holders = view.surfaces_with.get(action.element, [])
+        sole = here is not None and here.surface is not None and holders == [here.surface.id]
+        return PressTarget(here) if sole else None
     page = page_of_pattern(view, action.page)
     intended = find_element(page_context(view, page), action.element) if page else None
     if page is None or intended is None:
         return None
     on_its_page = view.current.pattern == action.page
-    if here is not None and _same_surface(here, intended) and (here.surface is not None or on_its_page):
+    if here is not None and _same_location(here, intended) and (here.surface is not None or on_its_page):
         return PressTarget(here)
     return PressTarget(intended, page)
 

@@ -959,5 +959,68 @@
     },
     "url": "https://app.com/a",
     "expected": "User is on: /a \"A\"\n\nPages:\n  - /a: \"A\"\n      controls: log_out \"Log out of this page\" (button)\n\nShared controls:\n  menu (every page):\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a surface click action whose id another surface also uses is left out",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/projects/:projectId",
+          "title": "Project",
+          "elements": [
+            {
+              "id": "project_actions",
+              "label": "Project actions",
+              "role": "button",
+              "opens": "proj_menu"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "app_shell",
+          "elements": [
+            {
+              "id": "account",
+              "label": "Account",
+              "role": "button",
+              "opens": "acct_menu"
+            }
+          ]
+        },
+        {
+          "id": "proj_menu",
+          "elements": [
+            {
+              "id": "remove",
+              "label": "Remove project",
+              "role": "menuitem"
+            }
+          ]
+        },
+        {
+          "id": "acct_menu",
+          "elements": [
+            {
+              "id": "remove",
+              "label": "Remove account",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "remove_account",
+          "description": "Remove your account",
+          "element": "remove",
+          "run": "click"
+        }
+      ]
+    },
+    "url": "https://app.com/projects/5",
+    "expected": "User is on: /projects/5 \"Project\"\n\nPages:\n  - /projects/5: \"Project\"\n      controls: project_actions \"Project actions\" (button, opens proj_menu)\n\nShared controls:\n  app_shell (every page):\n      controls: account \"Account\" (button, opens acct_menu)\n  proj_menu:\n      controls: remove \"Remove project\" (menuitem)\n  acct_menu:\n      controls: remove \"Remove account\" (menuitem)\n\nActions:\n  (none)"
   }
 ]

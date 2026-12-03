@@ -2553,5 +2553,78 @@
         ]
       }
     }
+  },
+  {
+    "name": "a surface click action whose id another surface also uses is not runnable",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/projects/:projectId",
+          "title": "Project",
+          "elements": [
+            {
+              "id": "project_actions",
+              "label": "Project actions",
+              "role": "button",
+              "opens": "proj_menu"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "app_shell",
+          "elements": [
+            {
+              "id": "account",
+              "label": "Account",
+              "role": "button",
+              "opens": "acct_menu"
+            }
+          ]
+        },
+        {
+          "id": "proj_menu",
+          "elements": [
+            {
+              "id": "remove",
+              "label": "Remove project",
+              "role": "menuitem"
+            }
+          ]
+        },
+        {
+          "id": "acct_menu",
+          "elements": [
+            {
+              "id": "remove",
+              "label": "Remove account",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "remove_account",
+          "description": "Remove your account",
+          "element": "remove",
+          "run": "click"
+        }
+      ]
+    },
+    "url": "https://app.com/projects/5",
+    "query": "remove my account",
+    "decision": {
+      "type": "do",
+      "action": "remove_account"
+    },
+    "expected": {
+      "response": {
+        "type": "answer",
+        "message": "I couldn't find that in this app."
+      }
+    }
   }
 ]
