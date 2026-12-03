@@ -4,6 +4,7 @@ import { errorMessage } from '../../errors'
 import { inline } from '../../agent/text'
 import type { InspectedRoute, ShellScan, SourceReader } from './page-inspect'
 import type { Control } from './analyzers/extract'
+import type { GraphElement } from '../../graph/schema'
 import { nameVerdict, ruleVerdict } from './navigable'
 import { mapLimit, relativeTo } from '../util'
 import { labelSummary, toElements } from './elements'
@@ -23,11 +24,16 @@ export type PageInsight = ControlNotes & {
   keywords: string[]
 }
 
-export type ShellEnrichResult = { notes: ControlNotes; error?: string }
+// The shell's `reveals` marks aren't written (its prior marks always win), so its notes leave them out.
+export type ShellNotes = Pick<ControlNotes, 'controlDescriptions' | 'doing'>
 
+export type ShellEnrichResult = { notes: ShellNotes; error?: string }
+
+// `accessDenied`: the model refused the key, so no further call (the shell's) is worth making.
 export type EnrichResult = {
   insights: Map<string, PageInsight>
   failures: { path: string; error: string }[]
+  accessDenied: boolean
 }
 
 export type EnrichOptions = {
@@ -61,7 +67,7 @@ const ASSISTANT = `Users type requests like "change my plan" or "invite a teamma
 // "does" stays out of the JSON template: models copy template fields to every entry.
 const CONTROL_RULES = `- controls: up to ${MAX_CONTROL_NOTES} entries for the controls that matter: {"id": "<control id>", "description": "what the user can do with it"}. Use only ids from the list. Skip generic controls (close, cancel, back).
 - Add "reveals": true to a control entry only when clicking it does nothing but show more UI on this page (open a dialog, drawer, form, panel, dropdown or menu), e.g. its handler only sets open/visible state. Such an entry may leave out "description". The assistant clicks these for the user, so leave out "reveals" when the click saves, submits, creates, deletes, sends, invites, pays or toggles a setting, even if a confirmation or success dialog appears afterwards, and leave it out when the code doesn't make clear what the click does.
-- Add "does": "<what clicking does, as a command>" to a control entry only when the click itself completes a change, with no form to fill, e.g. "Log out of your account", "Mark all notifications as read", archive, duplicate, toggle a setting. The assistant clicks it when the user asks for that change. Leave it out for links, tabs and controls that open UI, and when the code doesn't make clear what the click does. Such an entry may leave out "description".`
+- Add "does": "<what clicking does, as a command>" to a control entry only when the click itself completes a change, with no form to fill, e.g. "Log out of your account", "Mark all notifications as read", archive, duplicate. The assistant clicks it when the user asks for that change. Leave it out for links, tabs, controls that open UI, and toggles, switches and checkboxes (a click flips them either way), and when the code doesn't make clear what the click does. Such an entry may leave out "description".`
 
 const SYSTEM_PROMPT = `You map a web app's pages for an in-app assistant. ${ASSISTANT}
 
@@ -129,16 +135,21 @@ function emptyNotes(): ControlNotes {
   return { controlDescriptions: {}, revealing: [], doing: {} }
 }
 
-// A control that reveals UI only opens it, so a `does` beside `reveals` (the model's or the code's) is dropped.
-function doesOf(entry: z.infer<typeof ControlSchema>, opens: Set<string>): string {
-  if (entry.reveals === true || opens.has(entry.id) || typeof entry.does !== 'string') return ''
+// Only a click that completes a change is pressed for the user: a control that reveals UI (by the model's or the
+// code's mark) only opens it, and a link or tab only goes somewhere, so their `does` is dropped.
+function doesOf(entry: z.infer<typeof ControlSchema>, unpressable: Set<string>): string {
+  if (entry.reveals === true || unpressable.has(entry.id) || typeof entry.does !== 'string') return ''
   return inline(entry.does)
+}
+
+function isUnpressable(element: GraphElement): boolean {
+  return !!element.reveals || !!element.to || element.role === 'link' || element.role === 'tab'
 }
 
 function controlNotes(entries: unknown[], controls: Control[]): ControlNotes {
   const elements = toElements(controls)
   const known = new Set(elements.map(e => e.id))
-  const opens = new Set(elements.filter(e => e.reveals).map(e => e.id))
+  const unpressable = new Set(elements.filter(isUnpressable).map(e => e.id))
   const noted = new Set<string>()
   const notes = emptyNotes()
   for (const entry of entries) {
@@ -147,7 +158,7 @@ function controlNotes(entries: unknown[], controls: Control[]): ControlNotes {
     const { id } = parsed.data
     const description = inline(parsed.data.description ?? '')
     const reveals = parsed.data.reveals === true
-    const does = doesOf(parsed.data, opens)
+    const does = doesOf(parsed.data, unpressable)
     if (!known.has(id) || noted.has(id) || (!description && !reveals && !does)) continue
     if (noted.size >= MAX_CONTROL_NOTES) break
     noted.add(id)
@@ -198,7 +209,7 @@ export async function enrichRoutes(
   const failures: EnrichResult['failures'] = []
   const needsModel = llmConfig ? routes.filter(r => !ruleVerdict(r)) : []
   for (const r of routes) if (!needsModel.includes(r)) insights.set(r.path, offlineInsight(r))
-  if (!llmConfig || needsModel.length === 0) return { insights, failures }
+  if (!llmConfig || needsModel.length === 0) return { insights, failures, accessDenied: false }
 
   const client = options.client ?? createLLMClient(llmConfig)
   const model = llmConfig.model ?? DEFAULT_MODEL
@@ -223,12 +234,13 @@ export async function enrichRoutes(
     }
   })
 
-  return { insights, failures }
+  return { insights, failures, accessDenied: !!accessError }
 }
 
 // The app shell gets one call of its own, so controls in shared menus (Log out in the user menu) are described and classified too.
 export async function enrichShell(shell: ShellScan, llmConfig: LLMConfig | null, options: EnrichOptions): Promise<ShellEnrichResult> {
-  if (!llmConfig) return { notes: emptyNotes() }
+  const none = { controlDescriptions: {}, doing: {} }
+  if (!llmConfig) return { notes: none }
   try {
     const reply = await completeJson(options.client ?? createLLMClient(llmConfig), {
       model: llmConfig.model ?? DEFAULT_MODEL,
@@ -237,8 +249,9 @@ export async function enrichShell(shell: ShellScan, llmConfig: LLMConfig | null,
         { role: 'user', content: buildShellPrompt(shell, options) },
       ],
     })
-    return { notes: controlNotes(ShellInsightSchema.parse(reply).controls ?? [], shell.controls) }
+    const { controlDescriptions, doing } = controlNotes(ShellInsightSchema.parse(reply).controls ?? [], shell.controls)
+    return { notes: { controlDescriptions, doing } }
   } catch (err) {
-    return { notes: emptyNotes(), error: errorMessage(err) }
+    return { notes: none, error: errorMessage(err) }
   }
 }

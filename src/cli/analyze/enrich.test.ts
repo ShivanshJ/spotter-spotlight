@@ -114,6 +114,20 @@ describe('toInsight', () => {
     expect(insight).toMatchObject({ revealing: ['menu'], doing: {} })
   })
 
+  it('drops does from links and tabs', () => {
+    const controls = [
+      { key: 'teamLink', selector: '#team', label: 'Team', role: 'link', to: '/team' },
+      { key: 'plansTab', selector: '#plans', label: 'Plans', role: 'tab' },
+      { key: 'docs', selector: '#docs', label: 'Docs', role: 'button', to: '/docs' },
+    ]
+    const insight = toInsight({
+      navigable: true,
+      description: 'd',
+      controls: ['team_link', 'plans_tab', 'docs'].map(id => ({ id, does: 'Go' })),
+    }, route('/x', { controls }))
+    expect(insight.doing).toEqual({})
+  })
+
   it('drops does from a control the code marks as revealing more UI', () => {
     const controls = [{ key: 'menu', selector: '#menu', label: 'Menu', role: 'button', reveals: true }]
     const insight = toInsight({ navigable: true, description: 'd', controls: [{ id: 'menu', does: 'Open the menu' }] }, route('/x', { controls }))
@@ -220,6 +234,13 @@ describe('enrichRoutes', () => {
     expect(insights.get('/api/x')?.hiddenReason).toBe('API endpoint')
   })
 
+  it('says when the model refused access', async () => {
+    const authError = Object.assign(new Error('401'), { status: 401 })
+    const denied = await enrichRoutes([route('/a')], { apiKey: 'bad' }, { ...options, client: fakeClient(() => authError) as never })
+    const ok = await enrichRoutes([route('/a')], { apiKey: 'k' }, { ...options, client: fakeClient(() => ({ navigable: true, description: 'd' })) as never })
+    expect([denied.accessDenied, ok.accessDenied]).toEqual([true, false])
+  })
+
   it('falls back to placeholders and stops calling after an auth error', async () => {
     const authError = Object.assign(new Error('401 Incorrect API key'), { status: 401 })
     const client = fakeClient(() => authError)
@@ -241,14 +262,14 @@ describe('enrichShell', () => {
     const { notes, error } = await enrichShell(shell, { apiKey: 'k' }, { ...options, client: client as never })
     expect(error).toBeUndefined()
     expect(client.prompts[0]).toContain('- log_out: button "Log out"')
-    expect(notes).toEqual({ controlDescriptions: { log_out: 'Sign out' }, revealing: [], doing: { log_out: 'Log out of your account' } })
+    expect(notes).toEqual({ controlDescriptions: { log_out: 'Sign out' }, doing: { log_out: 'Log out of your account' } })
   })
 
   it('without a key, asks nothing and notes nothing', async () => {
     const client = fakeClient(() => ({}))
     const { notes } = await enrichShell(shell, null, { ...options, client: client as never })
     expect(client.prompts).toHaveLength(0)
-    expect(notes).toEqual({ controlDescriptions: {}, revealing: [], doing: {} })
+    expect(notes).toEqual({ controlDescriptions: {}, doing: {} })
   })
 
   it('reports a failed call and notes nothing', async () => {

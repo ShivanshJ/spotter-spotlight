@@ -298,6 +298,30 @@ describe('writeGraph click actions', () => {
     expect((await actions()).map(a => [a.name, a.page])).toEqual([['remove', '/projects/:id'], ['remove_teams_id', '/teams/:id']])
   })
 
+  it('gives a control found on a later run a new name instead of losing it to a prior name', async () => {
+    const removing = (routePath: string) => draft(routePath, { controls: [remove], doing: { remove: `Remove on ${routePath}` } })
+    await write([draft('/projects/:id', { controls: [remove] }), removing('/teams/:id')])
+    await write([removing('/projects/:id'), removing('/teams/:id')])
+    expect((await actions()).map(a => [a.name, a.page])).toEqual([['remove', '/teams/:id'], ['remove_projects_id', '/projects/:id']])
+  })
+
+  it('numbers a shell action whose name a prior action for another control uses', async () => {
+    await write([draft('/')])
+    await editFile(raw => { raw.actions = [{ name: 'log_out', description: 'Other', page: '/', element: 'log_out' }] })
+    await write([draft('/')], shell)
+    expect((await actions()).map(a => a.name)).toEqual(['log_out', 'log_out_2'])
+  })
+
+  it('writes no click action for a hidden page', async () => {
+    await write([{ ...inbox, hidden: true, hiddenReason: 'Internal' }])
+    expect(await actions()).toEqual([])
+  })
+
+  it('counts the click actions this run added', async () => {
+    expect((await write([inbox], shell)).newActions).toBe(2)
+    expect((await write([inbox], shell)).newActions).toBe(0)
+  })
+
   it('skips a shell action when another surface uses the same element id', async () => {
     await write([inbox], shell)
     await editFile(raw => {

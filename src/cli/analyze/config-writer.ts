@@ -8,14 +8,16 @@ import { deriveReachableFrom } from './reachability'
 import { isGenerated, toElements } from './elements'
 import { displayPath } from '../command'
 import { plural, relativeTo } from '../util'
-import type { ControlNotes, PageInsight } from './enrich'
+import type { PageInsight, ShellNotes } from './enrich'
 import type { InspectedRoute, ShellScan } from './page-inspect'
 
 export type PageDraft = InspectedRoute & PageInsight
 
-export type ShellDraft = ShellScan & ControlNotes
+export type ShellDraft = ShellScan & ShellNotes
 
 export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellDraft | null }
+
+export type WriteResult = { graph: Graph; newActions: number }
 
 export const SHELL_ID = 'app_shell'
 const SHELL_DESCRIPTION = 'Shared navigation and menus'
@@ -150,23 +152,22 @@ function clickControls(drafts: PageDraft[], shell: ShellDraft | null | undefined
   ]
 }
 
-// The name is the element id. Ids repeat across pages, so a later page's copy gets its page added ("remove_teams_id"),
-// which keeps names stable across runs while the pages stay the same; numbering is the last resort.
+// The name is the element id. When it is taken, a page control gets its page added ("remove_teams_id") and a shell
+// control a number. Prior names are taken first, so a name never moves to another control between runs.
 function actionName(control: ClickControl, taken: Set<string>): string {
   if (!taken.has(control.element) || !control.page) return claimId(control.element, taken)
   return claimId(`${control.element}_${snakeCase(control.page) || 'home'}`, taken)
 }
 
-function clickActions(controls: ClickControl[]): GraphAction[] {
-  const taken = new Set<string>()
-  return controls.map(c => clean({ name: actionName(c, taken), description: c.description, page: c.page, element: c.element, run: 'click' }))
-}
-
-// Prior actions are kept as written: removing `run` stops Spotter pressing a button. A new action is added only when
-// no prior action has its name or presses its control, so a renamed or edited one is never added back.
-function mergeActions(prior: GraphAction[], generated: GraphAction[]): GraphAction[] {
-  const known = (a: GraphAction) => prior.some(p => p.name === a.name || (p.element === a.element && p.page === a.page))
-  return [...prior, ...generated.filter(a => !known(a))]
+// Prior actions are kept as written, so removing `run` stops Spotter pressing a button. A control gets no new action
+// when a prior one already presses it (even renamed or edited) or when an action registered in code (no `element`) has its name.
+function newClickActions(prior: GraphAction[], controls: ClickControl[]): GraphAction[] {
+  const pressed = (c: ClickControl) => prior.some(p => p.element === c.element && p.page === c.page)
+  const registered = (c: ClickControl) => prior.some(p => p.name === c.element && !p.element)
+  const taken = new Set(prior.map(p => p.name))
+  return controls
+    .filter(c => !pressed(c) && !registered(c))
+    .map(c => clean({ name: actionName(c, taken), description: c.description, page: c.page, element: c.element, run: 'click' }))
 }
 
 export async function hasReviewedPages(outputPath: string): Promise<boolean> {
@@ -179,7 +180,7 @@ export async function hasReviewedPages(outputPath: string): Promise<boolean> {
 
 // The graph goes through `parseGraph` before it is saved: a file it rejects is an analyzer bug, never something to write.
 // The saved keys follow the schema's order, with unknown fields after the known ones.
-export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Promise<Graph> {
+export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Promise<WriteResult> {
   const prior = await readPrior(options.outputPath)
   const priorByPath = new Map(prior?.pages.map(p => [p.path, p]) ?? [])
   const paths = drafts.map(d => d.path)
@@ -190,16 +191,18 @@ export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Pr
     rootDir: options.rootDir,
   }))
   const surfaces = mergeSurfaces(prior, options.shell, paths)
-  const generated = clickActions(clickControls(drafts, options.shell, surfaces))
+  const shown = drafts.filter((_, n) => pages[n].hidden !== true)
+  const priorActions = prior?.actions ?? []
+  const added = newClickActions(priorActions, clickControls(shown, options.shell, surfaces))
   const graph = parseGraph({
     ...prior,
     version: '1',
     pages,
     surfaces,
-    actions: mergeActions(prior?.actions ?? [], generated),
+    actions: [...priorActions, ...added],
   })
   reportUnscanned(drafts, prior, options.shell)
   await fsp.mkdir(path.dirname(options.outputPath), { recursive: true })
   await fsp.writeFile(options.outputPath, JSON.stringify(graph, null, 2) + '\n', 'utf-8')
-  return graph
+  return { graph, newActions: added.length }
 }
