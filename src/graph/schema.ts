@@ -9,6 +9,8 @@ const paramFields = {
   type: z.enum(['string', 'number', 'boolean']).optional(),
   enum: z.array(z.union([z.string(), z.number()])).min(1).optional(),
   description: z.string().optional(),
+  // The field a form action fills with this param.
+  element: IdentifierSchema.optional(),
 }
 
 const elementFields = {
@@ -48,7 +50,7 @@ const actionFields = {
   page: PathSchema.optional(),
   element: IdentifierSchema.optional(),
   confirm: z.boolean().optional(),
-  // Kept as any string so a newer file still parses; only "click" is run.
+  // Kept as any string so a newer file still parses; only "click" and "form" are run.
   run: z.string().optional(),
 }
 
@@ -80,6 +82,11 @@ export type GraphElement = z.infer<z.ZodObject<typeof elementFields>>
 export type Page = z.infer<z.ZodObject<typeof pageFields>> & { elements?: GraphElement[] }
 export type Surface = z.infer<z.ZodObject<typeof surfaceFields>> & { elements: GraphElement[] }
 export type GraphAction = z.infer<z.ZodObject<typeof actionFields>> & { params?: Record<string, Param> }
+// A click action presses its element; a form action fills its params' elements first, then presses it.
+export function pressesElement(action: GraphAction): boolean {
+  return action.run === 'click' || action.run === 'form'
+}
+
 export type Graph = {
   version: '1'
   app?: z.infer<z.ZodObject<typeof appFields>>

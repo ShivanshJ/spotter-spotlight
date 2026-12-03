@@ -34,6 +34,16 @@ describe('createFlowStore', () => {
     expect(store.load()).toEqual(withPress)
   })
 
+  it('round-trips a fill step with its value, and rejects one without', () => {
+    const storage = memoryStorage()
+    const store = createFlowStore(storage)
+    const withFill: Flow = { ...flow, steps: [{ selector: '#name', description: 'Name', interactionType: 'fill', value: 'High CPU' }] }
+    store.save(withFill)
+    expect(store.load()).toEqual(withFill)
+    storage.data.set(FLOW_STORAGE_KEY, JSON.stringify({ ...flow, steps: [{ selector: '#name', description: 'Name', interactionType: 'fill' }] }))
+    expect(store.load()).toBeNull()
+  })
+
   it('returns null when nothing is stored', () => {
     expect(createFlowStore(memoryStorage()).load()).toBeNull()
   })

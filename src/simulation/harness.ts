@@ -30,7 +30,16 @@ const PAGES: Record<string, string> = {
   '/admin': '<h1>Admin</h1>',
 }
 
-const MODAL = '<div class="modal" role="dialog">New alert rule</div>'
+const RULE_DIALOG = `
+  <div class="modal" role="dialog">
+    <h2>New alert rule</h2>
+    <form>
+      <label>Name <input required></label>
+      <label>Metric <select required><option>CPU</option><option>Memory</option></select></label>
+      <label>Threshold <input type="number" required></label>
+      <button type="submit">Create rule</button>
+    </form>
+  </div>`
 const WAIT_TIMEOUT_MS = 500
 
 type ProxyHandler = (req: RequestLike, res: { json(data: unknown): void; status(code: number): unknown }) => Promise<void>
@@ -55,6 +64,7 @@ export class DemoApp {
     history.replaceState(null, '', path)
     document.body.innerHTML = '<div id="app"></div>'
     document.getElementById('app')!.addEventListener('click', event => this.handleClick(event))
+    document.getElementById('app')!.addEventListener('submit', event => this.handleSubmit(event))
     this.renderPage()
     this.spotter = createSpotter(() => ({
       location: { get href() { return window.location.href }, assign: url => this.load(url) },
@@ -111,8 +121,17 @@ export class DemoApp {
     if (call) this.log.push(call.dataset.call!)
     if (modal) {
       this.log.push(`openedModal:${modal.dataset.modal}`)
-      target.closest('aside')!.insertAdjacentHTML('beforeend', MODAL)
+      target.closest('aside')!.insertAdjacentHTML('beforeend', RULE_DIALOG)
     }
+  }
+
+  // The rule dialog's submit handler, reading what was typed into its fields, as the app's would.
+  private handleSubmit(event: Event): void {
+    event.preventDefault()
+    const form = event.target as HTMLFormElement
+    const [name, threshold] = [...form.querySelectorAll('input')].map(input => input.value)
+    const metric = form.querySelector('select')!.value
+    this.log.push(`createRule:${JSON.stringify({ name, metric, threshold: Number(threshold) })}`)
   }
 }
 
@@ -172,8 +191,32 @@ const PAGE_REPLIES: Record<string, object> = {
   },
 }
 
-// A surface call (the app shell, the left nav) is recognised by its `Shown on:` line and told apart by its code.
+const RULE_DIALOG_FORM = '- submit create_rule_button, fields: name_input required, metric_select (CPU | Memory) required, threshold_input required'
+
+const RULE_DIALOG_REPLY = {
+  description: 'New alert rule dialog',
+  controls: [],
+  forms: [{
+    submit: 'create_rule_button',
+    name: 'add_rule',
+    description: 'Add an alert rule',
+    params: {
+      name_input: { param: 'name', description: 'Rule name' },
+      metric_select: { param: 'metric' },
+      threshold_input: { param: 'threshold', description: 'Alert above this value' },
+    },
+  }],
+}
+
+// The rule dialog's reply needs its form in the prompt, as a model would.
+function ruleDialogReply(prompt: string): object {
+  if (!prompt.includes(RULE_DIALOG_FORM)) throw new Error('the rule dialog prompt lacks its form')
+  return RULE_DIALOG_REPLY
+}
+
+// A surface call (the app shell, the left nav, the rule dialog) is recognised by its `Shown on:` line and told apart by its code.
 function surfaceReply(prompt: string): object {
+  if (prompt.includes('--- src/RuleDialog.tsx')) return ruleDialogReply(prompt)
   return prompt.includes('--- src/LeftNav.tsx') ? LEFT_NAV_REPLY : SHELL_REPLY
 }
 

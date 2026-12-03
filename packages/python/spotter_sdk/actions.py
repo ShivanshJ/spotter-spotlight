@@ -1,6 +1,6 @@
 """The actions the agent may run this request. Mirrors ``src/agent/actions.ts``."""
 
-from .graph import GraphAction
+from .graph import GraphAction, presses_element
 from .lookup import Located, find_element
 from .steps import PressTarget
 from .types import ActionManifest
@@ -33,20 +33,36 @@ def _same_location(here: Located, intended: Located) -> bool:
     return _surface_id(here) == _surface_id(intended)
 
 
-def click_target(view: GraphView, action: GraphAction) -> PressTarget | None:
-    """Where a click action's control can be pressed for this request. With no ``page`` the control is in a
-    surface, pressed from the user's page when present there; its id must be one only that surface uses.
-    With a ``page`` it is that page's control: pressed in place when the user's page finds the same
-    control, else after going to the page.
+def _surface_press_target(view: GraphView, element_id: str, here: Located | None) -> PressTarget | None:
+    """A control in a surface, whose id must be one only that surface uses. It is pressed from the user's page when
+    present there. A surface with no ``on`` that an element opens (a dialog) is shown only through its opener, so
+    when the user's page doesn't reach it, the press goes first to the first page in the view that does."""
+    holders = view.surfaces_with.get(element_id, [])
+    if len(holders) != 1:
+        return None
+    if here is not None and _surface_id(here) == holders[0]:
+        return PressTarget(here)
+    surface = next((s for s in view.graph.surfaces if s.id == holders[0]), None)
+    if surface is None or surface.on is not None or surface.id not in view.opened:
+        return None
+    for page in view.graph.pages:
+        located = find_element(page_context(view, page), element_id)
+        if located is not None and _surface_id(located) == surface.id:
+            return PressTarget(located, page)
+    return None
+
+
+def press_target(view: GraphView, action: GraphAction) -> PressTarget | None:
+    """Where a click action's control (or a form action's submit control) can be pressed for this request.
+    With no ``page`` the control is in a surface (see ``_surface_press_target``). With a ``page`` it is that
+    page's control: pressed in place when the user's page finds the same control, else after going to the page.
     An id that finds another control (a page's own control shadowing a surface's, or a different
     page's control with the same id) is never pressed."""
-    if action.run != "click" or not action.element:
+    if not presses_element(action) or not action.element:
         return None
     here = find_element(current_context(view), action.element)
     if not action.page:
-        holders = view.surfaces_with.get(action.element, [])
-        sole = here is not None and here.surface is not None and holders == [here.surface.id]
-        return PressTarget(here) if sole else None
+        return _surface_press_target(view, action.element, here)
     page = page_of_pattern(view, action.page)
     intended = find_element(page_context(view, page), action.element) if page else None
     if page is None or intended is None:
@@ -61,9 +77,9 @@ def runnable_actions(view: GraphView, manifest: list[ActionManifest] | None = No
     """Only the manifest's declared fields are read, so nothing else a page registers can leak through.
     A browser action takes its wording and UI location from the file action of the same name.
     A repeated name replaces the earlier registration, which keeps its position.
-    Click actions the user can reach follow, in file order; a registered action of the same name wins."""
+    Click and form actions the user can reach follow, in file order; a registered action of the same name wins."""
     file_actions = view.graph.actions
     by_name = {m.name: m for m in manifest or []}
     registered = [_merge(m, next((a for a in file_actions if a.name == m.name), None)) for m in by_name.values()]
-    clicks = [a for a in file_actions if a.name not in by_name and click_target(view, a) is not None]
+    clicks = [a for a in file_actions if a.name not in by_name and press_target(view, a) is not None]
     return [*registered, *clicks]

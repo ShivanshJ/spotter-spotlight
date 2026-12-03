@@ -1,11 +1,11 @@
 // From decision to response. Spec: "Responses" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
-import { findBySelector, findElement, selectorOf, titleOf, type Located } from '../graph/lookup'
-import type { GraphAction, GraphElement, Page, Param } from '../graph/schema'
+import { findBySelector, findElement, selectorOf, titleOf, type Located, type PageContext } from '../graph/lookup'
+import { pressesElement, type GraphAction, type GraphElement, type Page, type Param } from '../graph/schema'
 import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
 import type { ModelFailure } from './model'
-import { clickTarget } from './actions'
-import { navigateReply, pressReply, type PressTarget } from './steps'
-import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
+import { pressTarget } from './actions'
+import { navigateReply, pressContext, pressReply, type Fill, type PressTarget } from './steps'
+import type { AgentResponse, FieldValue, NavigateReply, Offered, RunReply } from './types'
 import { currentContext, currentPage, pageContext, pageOfPattern, type View } from './view'
 
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
@@ -32,7 +32,7 @@ function coerceNumber(value: unknown): number | undefined {
   return typeof value === 'string' && NUMBER_TEXT.test(value) ? Number(value) : undefined
 }
 
-function coerce(param: Param, value: unknown): unknown {
+function coerce(param: Param, value: unknown): FieldValue | undefined {
   if (value === undefined || value === null || value === '' || typeof value === 'object') return undefined
   if (param.enum) return param.enum.find(option => String(option).toLowerCase() === String(value).toLowerCase())
   if (param.type === 'number') return coerceNumber(value)
@@ -40,8 +40,8 @@ function coerce(param: Param, value: unknown): unknown {
   return String(value)
 }
 
-function checkArgs(action: GraphAction, raw: Record<string, unknown>): { args: Record<string, unknown> } | { missing: string } {
-  const args: Record<string, unknown> = {}
+function checkArgs(action: GraphAction, raw: Record<string, unknown>): { args: Record<string, FieldValue> } | { missing: string } {
+  const args: Record<string, FieldValue> = {}
   for (const [name, param] of Object.entries(action.params ?? {})) {
     const value = coerce(param, raw[name])
     if (value !== undefined) args[name] = value
@@ -110,15 +110,29 @@ function pressRoute(view: View, target: PressTarget): string | undefined {
   return currentPage(view) ? view.current.pattern : undefined
 }
 
-// A click action takes no args: pressing the control is the whole action.
-function resolveClick(action: GraphAction, label: string | undefined, context: RespondContext): Outcome {
+// A form action fills one field per checked arg, in params order, in the place its submit control is
+// pressed from. A click action has no params, so it fills nothing. Null when a field is not there.
+function fillsOf(context: PageContext, action: GraphAction, args: Record<string, FieldValue>): Fill[] | null {
+  const fills: Fill[] = []
+  for (const [name, value] of Object.entries(args)) {
+    const param = action.params?.[name]
+    const found = param?.element ? findElement(context, param.element) : null
+    if (!found) return null
+    fills.push({ element: found.element, value })
+  }
+  return fills
+}
+
+// Pressing the control is the whole action, after filling a form's fields with the checked args.
+function resolvePress(action: GraphAction, args: Record<string, FieldValue>, context: RespondContext): Resolved | null {
   const { view } = context
-  const target = clickTarget(view, action)
-  if (!target) return null
+  const target = pressTarget(view, action)
+  const fills = target ? fillsOf(pressContext(view, target), action, args) : null
+  if (!target || !fills) return null
   const routePath = pressRoute(view, target)
   return {
-    reply: pressReply(view, target, sentence(action.description)),
-    label: label ?? action.description,
+    reply: pressReply(view, { ...target, fills }, sentence(action.description)),
+    label: action.description,
     ...(routePath ? { routePath } : {}),
     action,
     element: target.located.element.id,
@@ -128,9 +142,12 @@ function resolveClick(action: GraphAction, label: string | undefined, context: R
 function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
   const action = context.actions.find(a => a.name === decision.action)
   if (!action) return resolveWhereItLives(decision, context)
-  if (action.run === 'click') return resolveClick(action, decision.label, context)
   const checked = checkArgs(action, decision.args)
   if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
+  if (pressesElement(action)) {
+    const pressed = resolvePress(action, checked.args, context)
+    return pressed && withLabel(pressed, decision.label)
+  }
   return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, action }
 }
 

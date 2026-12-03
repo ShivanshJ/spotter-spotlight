@@ -17,6 +17,7 @@ Rules:
 - Use do when the user asks for the change itself and the action is listed ("log out", "mark everything read"), even when its control is on their page. A question about where something is means go. A bare setting name ("dark mode") is ambiguous: use choose with the action and the page where it lives in the UI.
 - When the app has no match but has something close, use choose with that one choice and a message saying what is missing.
 - Take args from the user's words. For a param with listed options, use one of them.
+- When the user gives values for an action's params ("add a rule for CPU above 80 called High CPU"), use do with only the values they gave; leave out the others and Spotter will ask for them. A request with no values ("add rule") for something the user fills in means go to the control that opens it.
 - Match on page titles, descriptions, keywords and control labels.
 - When the user wants to find a control on the page they are on (its own controls or shared controls present there), use go with that page.
 

@@ -2726,5 +2726,425 @@
         ]
       }
     }
+  },
+  {
+    "name": "a form action in a dialog on another page goes there, opens it, fills its fields in params order with enum values matched to their option, and presses submit",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/projects",
+          "title": "Projects"
+        },
+        {
+          "path": "/alerts",
+          "title": "Alerts",
+          "elements": [
+            {
+              "id": "add_rule_button",
+              "label": "Add rule",
+              "role": "button",
+              "opens": "rule_dialog"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "app_shell",
+          "elements": [
+            {
+              "id": "alerts_link",
+              "label": "Alerts",
+              "role": "link",
+              "to": "/alerts"
+            }
+          ]
+        },
+        {
+          "id": "rule_dialog",
+          "elements": [
+            {
+              "id": "name_input",
+              "label": "Name",
+              "role": "textbox"
+            },
+            {
+              "id": "metric_select",
+              "label": "Metric",
+              "role": "combobox"
+            },
+            {
+              "id": "threshold_input",
+              "label": "Threshold",
+              "role": "spinbutton"
+            },
+            {
+              "id": "create_rule",
+              "label": "Create rule",
+              "role": "button"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "add_rule",
+          "description": "Add an alert rule",
+          "page": "/alerts",
+          "element": "create_rule",
+          "run": "form",
+          "params": {
+            "name": {
+              "type": "string",
+              "description": "Rule name",
+              "element": "name_input"
+            },
+            "metric": {
+              "type": "string",
+              "enum": [
+                "CPU",
+                "Memory"
+              ],
+              "element": "metric_select"
+            },
+            "threshold": {
+              "type": "number",
+              "element": "threshold_input"
+            }
+          },
+          "required": [
+            "name",
+            "metric",
+            "threshold"
+          ]
+        }
+      ]
+    },
+    "url": "https://app.com/projects",
+    "query": "add a rule for cpu above 80 called High CPU",
+    "decision": {
+      "type": "do",
+      "action": "add_rule",
+      "args": {
+        "threshold": "80",
+        "metric": "cpu",
+        "name": "High CPU"
+      }
+    },
+    "expected": {
+      "response": {
+        "type": "navigate",
+        "message": "Add an alert rule.",
+        "steps": [
+          {
+            "selector": "role=link[name=\"Alerts\"]",
+            "description": "Alerts",
+            "interactionType": "click",
+            "path": "/alerts"
+          },
+          {
+            "selector": "role=button[name=\"Add rule\"]",
+            "description": "Add rule",
+            "interactionType": "click"
+          },
+          {
+            "selector": "role=textbox[name=\"Name\"]",
+            "description": "Name",
+            "interactionType": "fill",
+            "value": "High CPU"
+          },
+          {
+            "selector": "role=combobox[name=\"Metric\"]",
+            "description": "Metric",
+            "interactionType": "fill",
+            "value": "CPU"
+          },
+          {
+            "selector": "role=spinbutton[name=\"Threshold\"]",
+            "description": "Threshold",
+            "interactionType": "fill",
+            "value": 80
+          },
+          {
+            "selector": "role=button[name=\"Create rule\"]",
+            "description": "Create rule",
+            "interactionType": "press"
+          }
+        ],
+        "path": "/alerts",
+        "breadcrumb": [
+          "Alerts"
+        ]
+      },
+      "routePath": "/alerts",
+      "actionName": "add_rule",
+      "element": "create_rule"
+    }
+  },
+  {
+    "name": "a form action with no page, in a dialog no page shows, goes to the first page whose opener reaches it, opens it, fills it and presses submit",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/projects",
+          "title": "Projects"
+        },
+        {
+          "path": "/alerts",
+          "title": "Alerts",
+          "elements": [
+            {
+              "id": "add_rule_button",
+              "label": "Add rule",
+              "role": "button",
+              "opens": "rule_dialog"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "app_shell",
+          "elements": [
+            {
+              "id": "alerts_link",
+              "label": "Alerts",
+              "role": "link",
+              "to": "/alerts"
+            }
+          ]
+        },
+        {
+          "id": "rule_dialog",
+          "elements": [
+            {
+              "id": "name_input",
+              "label": "Name",
+              "role": "textbox"
+            },
+            {
+              "id": "metric_select",
+              "label": "Metric",
+              "role": "combobox"
+            },
+            {
+              "id": "threshold_input",
+              "label": "Threshold",
+              "role": "spinbutton"
+            },
+            {
+              "id": "create_rule",
+              "label": "Create rule",
+              "role": "button"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "add_rule",
+          "description": "Add an alert rule",
+          "element": "create_rule",
+          "run": "form",
+          "params": {
+            "name": {
+              "type": "string",
+              "description": "Rule name",
+              "element": "name_input"
+            },
+            "metric": {
+              "type": "string",
+              "enum": [
+                "CPU",
+                "Memory"
+              ],
+              "element": "metric_select"
+            },
+            "threshold": {
+              "type": "number",
+              "element": "threshold_input"
+            }
+          },
+          "required": [
+            "name",
+            "metric",
+            "threshold"
+          ]
+        }
+      ]
+    },
+    "url": "https://app.com/projects",
+    "query": "add a rule for cpu above 80 called High CPU",
+    "decision": {
+      "type": "do",
+      "action": "add_rule",
+      "args": {
+        "threshold": "80",
+        "metric": "cpu",
+        "name": "High CPU"
+      }
+    },
+    "expected": {
+      "response": {
+        "type": "navigate",
+        "message": "Add an alert rule.",
+        "steps": [
+          {
+            "selector": "role=link[name=\"Alerts\"]",
+            "description": "Alerts",
+            "interactionType": "click",
+            "path": "/alerts"
+          },
+          {
+            "selector": "role=button[name=\"Add rule\"]",
+            "description": "Add rule",
+            "interactionType": "click"
+          },
+          {
+            "selector": "role=textbox[name=\"Name\"]",
+            "description": "Name",
+            "interactionType": "fill",
+            "value": "High CPU"
+          },
+          {
+            "selector": "role=combobox[name=\"Metric\"]",
+            "description": "Metric",
+            "interactionType": "fill",
+            "value": "CPU"
+          },
+          {
+            "selector": "role=spinbutton[name=\"Threshold\"]",
+            "description": "Threshold",
+            "interactionType": "fill",
+            "value": 80
+          },
+          {
+            "selector": "role=button[name=\"Create rule\"]",
+            "description": "Create rule",
+            "interactionType": "press"
+          }
+        ],
+        "path": "/alerts",
+        "breadcrumb": [
+          "Alerts"
+        ]
+      },
+      "routePath": "/alerts",
+      "actionName": "add_rule",
+      "element": "create_rule"
+    }
+  },
+  {
+    "name": "a form action missing a required value asks for it",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/projects",
+          "title": "Projects"
+        },
+        {
+          "path": "/alerts",
+          "title": "Alerts",
+          "elements": [
+            {
+              "id": "add_rule_button",
+              "label": "Add rule",
+              "role": "button",
+              "opens": "rule_dialog"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "app_shell",
+          "elements": [
+            {
+              "id": "alerts_link",
+              "label": "Alerts",
+              "role": "link",
+              "to": "/alerts"
+            }
+          ]
+        },
+        {
+          "id": "rule_dialog",
+          "elements": [
+            {
+              "id": "name_input",
+              "label": "Name",
+              "role": "textbox"
+            },
+            {
+              "id": "metric_select",
+              "label": "Metric",
+              "role": "combobox"
+            },
+            {
+              "id": "threshold_input",
+              "label": "Threshold",
+              "role": "spinbutton"
+            },
+            {
+              "id": "create_rule",
+              "label": "Create rule",
+              "role": "button"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "add_rule",
+          "description": "Add an alert rule",
+          "page": "/alerts",
+          "element": "create_rule",
+          "run": "form",
+          "params": {
+            "name": {
+              "type": "string",
+              "description": "Rule name",
+              "element": "name_input"
+            },
+            "metric": {
+              "type": "string",
+              "enum": [
+                "CPU",
+                "Memory"
+              ],
+              "element": "metric_select"
+            },
+            "threshold": {
+              "type": "number",
+              "element": "threshold_input"
+            }
+          },
+          "required": [
+            "name",
+            "metric",
+            "threshold"
+          ]
+        }
+      ]
+    },
+    "url": "https://app.com/alerts",
+    "query": "add a CPU rule above 80",
+    "decision": {
+      "type": "do",
+      "action": "add_rule",
+      "args": {
+        "metric": "CPU",
+        "threshold": 80
+      }
+    },
+    "expected": {
+      "response": {
+        "type": "answer",
+        "message": "What name should I use?"
+      }
+    }
   }
 ]

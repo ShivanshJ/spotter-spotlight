@@ -232,6 +232,47 @@ describe('press steps', () => {
   })
 })
 
+describe('fill steps', () => {
+  const fill = (value: NavigateStep['value']): NavigateStep => ({ selector: '#f', description: 'Field', interactionType: 'fill', value })
+
+  it.each([
+    ['a text input', '<input id="f">', 'High CPU'],
+    ['a number input', '<input id="f" type="number">', 80],
+    ['a textarea', '<textarea id="f"></textarea>', 'CPU above 80'],
+  ])('types into %s and fires input and change', async (_kind, html, value) => {
+    document.body.innerHTML = html
+    const events: string[] = []
+    const field = document.querySelector<HTMLInputElement>('#f')!
+    field.addEventListener('input', () => events.push(`input:${field.value}`))
+    field.addEventListener('change', () => events.push('change'))
+    await begin(build(), [fill(value)])
+    expect(events).toEqual([`input:${value}`, 'change'])
+  })
+
+  it.each([['its label', 'memory'], ['its value', 'MEM']])('picks the select option matching %s, ignoring case', async (_by, value) => {
+    document.body.innerHTML = '<select id="f"><option value="cpu">CPU</option><option value="mem">Memory</option></select>'
+    await begin(build(), [fill(value)])
+    expect(document.querySelector<HTMLSelectElement>('#f')!.value).toBe('mem')
+  })
+
+  it.each([[false, true, 1], [true, true, 0]])('clicks a checkbox that is checked=%s for %s only when the state differs', async (checked, value, clicks) => {
+    document.body.innerHTML = `<input id="f" type="checkbox" ${checked ? 'checked' : ''}>`
+    const clicked = vi.fn()
+    document.querySelector('#f')!.addEventListener('click', clicked)
+    await begin(build(), [fill(value)])
+    expect(clicked).toHaveBeenCalledTimes(clicks)
+  })
+
+  it('in guided mode, fills without waiting for the user, then waits on the next click step', async () => {
+    document.body.innerHTML = '<input id="f"><button id="b">B</button>'
+    const h = build()
+    await begin(h, [fill('High CPU'), button('b')])
+    expect(document.querySelector<HTMLInputElement>('#f')!.value).toBe('High CPU')
+    expect(h.highlighter.highlightStep).toHaveBeenCalledOnce()
+    expect(h.highlighter.highlightStep).toHaveBeenCalledWith(button('b'))
+  })
+})
+
 describe('resume', () => {
   const steps = [button('b'), button('c')]
   const persisted = (index: number, startedAt = 1000): Flow => ({ steps, index, startedAt })

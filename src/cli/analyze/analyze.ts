@@ -46,8 +46,9 @@ export function withoutSurfaceControls(pages: InspectedRoute[], surfaces: Surfac
   })
 }
 
+// The surfaces on pages; a dialog is shown only through its opener.
 function surfacesOf(scan: AppScan): SurfaceScan[] {
-  return [...(scan.shell ? [scan.shell] : []), ...scan.shared]
+  return [...(scan.shell ? [scan.shell] : []), ...scan.shared.filter(s => s.on)]
 }
 
 // The surfaces made from components a few pages share, as the summary names them: ", 3 in 1 shared surface (left_nav)".
@@ -163,9 +164,12 @@ class AnalyzeRun {
     }
     const drafts: PageDraft[] = pages.map(r => ({ ...r, ...insights.get(r.path)! }))
     const surfaceConfig = accessDenied ? null : llmConfig
-    const shellDraft = shell && { ...shell, ...await this.enrichSurface(shell, { name: 'the app shell', llmConfig: surfaceConfig }) }
-    const sharedDrafts = await Promise.all(shared.map(async s =>
-      ({ ...s, ...await this.enrichSurface(s, { name: this.rel(s.main), llmConfig: surfaceConfig }) })))
+    const [shellNotes, ...sharedNotes] = await Promise.all([
+      shell && this.enrichSurface(shell, { name: 'the app shell', llmConfig: surfaceConfig }),
+      ...shared.map(s => this.enrichSurface(s, { name: this.rel(s.main), llmConfig: surfaceConfig })),
+    ])
+    const shellDraft = shell && { ...shell, ...shellNotes! }
+    const sharedDrafts = shared.map((s, n) => ({ ...s, ...sharedNotes[n]! }))
     return writeGraph(drafts, { outputPath, rootDir, shell: shellDraft, shared: sharedDrafts })
   }
 
@@ -188,7 +192,8 @@ class AnalyzeRun {
     const inShell = graph.surfaces.find(s => s.id === SHELL_ID)?.elements.length ?? 0
     this.log(`✓ ${plural(onPages, 'control')} on pages, ${inShell} shared (app shell)${sharedSurfacesNote(graph)}`)
     const clicks = graph.actions.filter(a => a.run === 'click').length
-    this.log(`✓ ${plural(clicks, 'click action')} (${newActions} new): buttons Spotter presses when asked`)
+    const forms = graph.actions.filter(a => a.run === 'form').length
+    this.log(`✓ ${plural(clicks, 'click action')}, ${plural(forms, 'form action')} (${newActions} new): buttons Spotter presses and forms it fills when asked`)
     if (hidden.length) this.log('  Hidden pages stay in the config with "hidden": true. Set it to false to show one.')
     const rulesOnly = !this.options.llmConfig
     this.log(`✓ Written to ${displayPath(this.options.outputPath)}${rulesOnly ? ' (rules only)' : ''}`)

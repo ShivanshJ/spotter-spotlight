@@ -44,3 +44,29 @@ describe('locate', () => {
     expect(isValidSelector('role=tab[name="Members"]')).toBe(true)
   })
 })
+
+describe('locate fields', () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <label for="threshold">Threshold</label><input id="threshold" type="number">
+      <textarea id="notes" placeholder="Notes"></textarea>
+      <span id="email-label">Email</span><input id="email" type="email" aria-labelledby="email-label">
+      <label><input id="notify" type="checkbox"> Notify me</label>`
+  })
+
+  it('names a number field by the label pointing at it', () => {
+    expect(locate('role=spinbutton[name="Threshold"]')?.id).toBe('threshold')
+  })
+
+  it('names a field with no label by its placeholder', () => {
+    expect(locate('role=textbox[name="Notes"]')?.id).toBe('notes')
+  })
+
+  it('names a field by aria-labelledby', () => {
+    expect(locate('role=textbox[name="Email"]')?.id).toBe('email')
+  })
+
+  it('names a checkbox by the label text after it', () => {
+    expect(locate('role=checkbox[name="Notify me"]')?.id).toBe('notify')
+  })
+})

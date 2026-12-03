@@ -1,6 +1,6 @@
 import { surfacesOn, titleOf } from '../graph/lookup'
 import type { GraphAction, GraphElement, Page, Param, Surface } from '../graph/schema'
-import { clickTarget } from './actions'
+import { pressTarget } from './actions'
 import { inline } from './text'
 import { currentPage, pageContext, pathOfPattern, type View } from './view'
 
@@ -27,7 +27,7 @@ type Listing = { pagePaths: Set<string>; pressed: Map<string, Set<string>> }
 function pressedControls(view: View, actions: GraphAction[]): Map<string, Set<string>> {
   const pressed = new Map<string, Set<string>>()
   for (const action of actions) {
-    const target = clickTarget(view, action)
+    const target = pressTarget(view, action)
     if (!target) continue
     const holder = target.located.surface?.id ?? (target.page ?? view.current.page).path
     pressed.set(holder, (pressed.get(holder) ?? new Set<string>()).add(target.located.element.id))

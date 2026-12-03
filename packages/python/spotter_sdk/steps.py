@@ -2,7 +2,7 @@
 Spec: "Navigation steps" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .graph import GraphElement, Page
@@ -25,12 +25,20 @@ Step = dict[str, Any]
 
 
 @dataclass
+class Fill:
+    element: GraphElement
+    value: str | int | float | bool
+
+
+@dataclass
 class PressTarget:
     """A control to press. ``page`` is the page to go to first; none when the control is reached from
-    the user's page."""
+    the user's page. ``fills`` are the fields a form action fills, in order, before its submit control
+    is pressed."""
 
     located: Located
     page: Page | None = None
+    fills: list[Fill] = field(default_factory=list)
 
 
 def _link_step(page: Page) -> Step:
@@ -122,20 +130,30 @@ def _join_steps(page_steps: list[Step], goal_steps: list[Step]) -> list[Step]:
     return [*page_steps[:-1], reached]
 
 
-def _press_through(context: PageContext, located: Located) -> list[Step]:
-    """The user asked for what the click does, so the control itself is pressed."""
-    steps = _steps_through(context, located)
-    return [*steps[:-1], {**steps[-1], "interactionType": "press"}]
+def _fill_step(fill: Fill) -> Step:
+    return {**_step_for(fill.element, None), "interactionType": "fill", "value": fill.value}
+
+
+def _press_through(context: PageContext, target: PressTarget) -> list[Step]:
+    """The user asked for what the click does, so the control itself is pressed. The openers come first,
+    so a form's fields are open when they are filled."""
+    steps = _steps_through(context, target.located)
+    fills = [_fill_step(fill) for fill in target.fills]
+    return [*steps[:-1], *fills, {**steps[-1], "interactionType": "press"}]
+
+
+def press_context(view: GraphView, target: PressTarget) -> PageContext:
+    """Where the control is looked up: on the page the press goes to first, else on the user's page."""
+    return page_context(view, target.page) if target.page else current_context(view)
 
 
 def press_reply(view: GraphView, target: PressTarget, message: str) -> dict[str, Any]:
     page = target.page or view.current.page
-    context = page_context(view, target.page) if target.page else current_context(view)
     to_page = _steps_to_page(view, target.page) if target.page else []
     return {
         "type": "navigate",
         "message": message,
-        "steps": _join_steps(to_page, _press_through(context, target.located)),
+        "steps": _join_steps(to_page, _press_through(press_context(view, target), target)),
         "path": page.path,
         "breadcrumb": breadcrumb(view, page),
     }

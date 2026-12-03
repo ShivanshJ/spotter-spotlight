@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extractControls, extractPageTitle } from './extract'
+import { extractControls, extractPageTitle, formOf } from './extract'
 
 describe('extractControls selectors', () => {
   const selectorsOf = (content: string) => Object.fromEntries(extractControls(content).map(c => [c.key, c.selector]))
@@ -189,5 +189,38 @@ describe('reveals', () => {
   it('ignores a setter whose name only starts with Open', () => {
     const [c] = extractControls('<button onClick={() => setOpenedAt(true)}>Stamp</button>')
     expect(c.reveals).toBeUndefined()
+  })
+})
+
+describe('fields', () => {
+  const fieldsOf = (content: string) => extractControls(content).map(c => [c.label, c.selector])
+
+  it('labels a field by aria-label over its <label>', () => {
+    expect(fieldsOf('<label>Name <input aria-label="Rule name" /></label>')).toEqual([['Rule name', '[aria-label="Rule name"]']])
+  })
+
+  it('labels a field by the <label htmlFor> naming its id, found by that id', () => {
+    expect(fieldsOf('<label htmlFor="limit">Limit</label><input id="limit" type="number" />')).toEqual([['Limit', '#limit']])
+  })
+
+  it('labels a component field by its label prop over its placeholder', () => {
+    expect(fieldsOf('<TextField label="Email" placeholder="you@example.com" />')).toEqual([['Email', 'role=textbox[name="Email"]']])
+  })
+
+  it('labels a field by its placeholder when nothing else names it', () => {
+    expect(fieldsOf('<textarea placeholder="Notes" onChange={e => setNotes(e.target.value)} />')).toEqual([['Notes', 'role=textbox[name="Notes"]']])
+  })
+
+  it('finds a field with no label by its name attribute', () => {
+    expect(fieldsOf('<input name="city" />')).toEqual([['city', '[name="city"]']])
+  })
+})
+
+describe('formOf', () => {
+  it('needs fields and exactly one submit button', () => {
+    const form = (content: string) => formOf(extractControls(content))
+    expect(form('<form><input name="q" /><button>Search</button></form>')).toEqual({ submit: 'searchButton', fields: ['qInput'] })
+    expect(form('<input name="q" /><button type="submit">Go</button><button type="submit">Save</button>')).toBeNull()
+    expect(form('<button type="submit">Go</button>')).toBeNull()
   })
 })

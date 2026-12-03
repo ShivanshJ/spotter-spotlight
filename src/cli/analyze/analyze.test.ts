@@ -7,7 +7,7 @@ const menu: Control = { key: 'openMenu', selector: 'role=button[name="Menu"]', l
 const pay: Control = { key: 'payButton', selector: 'role=button[name="Pay"]', label: 'Pay', role: 'button' }
 
 const page = (controls: Control[], path = '/billing'): InspectedRoute =>
-  ({ path, componentFile: `/app${path}.tsx`, files: [], controls, selectors: {}, resourceOnly: false })
+  ({ path, componentFile: `/app${path}.tsx`, files: [], controls, selectors: {}, resourceOnly: false, forms: [] })
 
 describe('withoutSurfaceControls', () => {
   it('drops a page control the shell already has', () => {

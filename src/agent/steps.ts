@@ -1,15 +1,17 @@
 // Navigation steps. Spec: "Navigation steps" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
 import { findControlTo, findElement, isClickable, openerLocated, selectorOf, titleOf, type Located, type PageContext } from '../graph/lookup'
 import type { GraphElement, Page } from '../graph/schema'
-import type { NavigateReply, NavigateStep } from './types'
+import type { FieldValue, NavigateReply, NavigateStep } from './types'
 import { currentContext, pageContext, type View } from './view'
 
 const MAX_PARENTS = 3
 const MAX_CRUMB_PARENTS = 2
 
 export type StepTarget = { page: Page; elementId?: string }
+export type Fill = { element: GraphElement; value: FieldValue }
 // A control to press. `page` is the page to go to first; none when the control is reached from the user's page.
-export type PressTarget = { located: Located; page?: Page }
+// `fills` are the fields a form action fills, in order, before its submit control is pressed.
+export type PressTarget = { located: Located; page?: Page; fills: Fill[] }
 
 function linkStep(page: Page): NavigateStep {
   return { selector: `a[href="${page.path}"]`, description: `Go to ${titleOf(page)}`, interactionType: 'click', path: page.path }
@@ -89,19 +91,29 @@ function joinSteps(pageSteps: NavigateStep[], goalSteps: NavigateStep[]): Naviga
   return [...pageSteps.slice(0, -1), reached]
 }
 
-// The user asked for what the click does, so the control itself is pressed.
-function pressThrough(context: PageContext, located: Located): NavigateStep[] {
-  const steps = stepsThrough(context, located)
-  return [...steps.slice(0, -1), { ...steps[steps.length - 1], interactionType: 'press' }]
+function fillStep(fill: Fill): NavigateStep {
+  return { ...stepFor(fill.element, undefined), interactionType: 'fill', value: fill.value }
+}
+
+// The user asked for what the click does, so the control itself is pressed. The openers come first,
+// so a form's fields are open when they are filled.
+function pressThrough(context: PageContext, target: PressTarget): NavigateStep[] {
+  const steps = stepsThrough(context, target.located)
+  const fills = target.fills.map(fillStep)
+  return [...steps.slice(0, -1), ...fills, { ...steps[steps.length - 1], interactionType: 'press' }]
+}
+
+// Where the control is looked up: on the page the press goes to first, else on the user's page.
+export function pressContext(view: View, target: PressTarget): PageContext {
+  return target.page ? pageContext(view, target.page) : currentContext(view)
 }
 
 export function pressReply(view: View, target: PressTarget, message: string): NavigateReply {
   const page = target.page ?? view.current.page
-  const context = target.page ? pageContext(view, target.page) : currentContext(view)
   return {
     type: 'navigate',
     message,
-    steps: joinSteps(target.page ? stepsToPage(view, target.page) : [], pressThrough(context, target.located)),
+    steps: joinSteps(target.page ? stepsToPage(view, target.page) : [], pressThrough(pressContext(view, target), target)),
     path: page.path,
     breadcrumb: breadcrumb(view, page),
   }

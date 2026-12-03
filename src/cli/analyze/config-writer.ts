@@ -9,9 +9,9 @@ import { deriveReachableFrom } from './reachability'
 import { isGenerated, toElements } from './elements'
 import { displayPath } from '../command'
 import { listWithMore, plural, relativeTo } from '../util'
-import { surfaceSelectorsOn, type InspectedRoute, type SharedScan, type SurfaceScan } from './page-inspect'
+import { surfaceIdOf, surfaceSelectorsOn, type InspectedRoute, type SharedScan, type SurfaceScan } from './page-inspect'
 import type { Control } from './analyzers/extract'
-import type { PageInsight, SurfaceNotes } from './enrich'
+import type { ControlNotes, PageInsight, SurfaceNotes } from './enrich'
 
 export type PageDraft = InspectedRoute & PageInsight
 
@@ -25,7 +25,6 @@ export type WriteResult = { graph: Graph; newActions: number }
 
 export const SHELL_ID = 'app_shell'
 const SHELL_DESCRIPTION = 'Shared navigation and menus'
-const SHARED_FALLBACK_ID = 'shared'
 const SHARED_DESCRIPTION = 'Shared controls'
 // A surface the analyzer writes keeps its prior description as written, so its elements' prior `reveals` are kept the same way.
 const SURFACES_REVIEWED = true
@@ -170,12 +169,6 @@ export function isSharedSurface(surface: Surface): boolean {
   return surface.id !== SHELL_ID && !!surface.source?.file
 }
 
-// The main file's name, or its folder's for an index file: src/LeftNav/index.tsx is left_nav.
-function defaultSharedId(draft: SharedDraft): string {
-  const name = path.basename(draft.main, path.extname(draft.main))
-  return snakeCase(name === 'index' ? path.basename(path.dirname(draft.main)) : name) || SHARED_FALLBACK_ID
-}
-
 type SharedMatch = { draft: SharedDraft; prior: Surface | undefined; id: string }
 
 // A group keeps the surface it had: the prior shared surface with the same main file, else the one with its default id.
@@ -184,9 +177,9 @@ function matchShared(priorSurfaces: Surface[], drafts: SharedDraft[], rootDir: s
   const unmatched = new Set(priorSurfaces.filter(isSharedSurface))
   const take = (found: Surface | undefined) => (found && unmatched.delete(found) ? found : undefined)
   const byFile = drafts.map(d => take([...unmatched].find(s => s.source!.file === relativeTo(rootDir, d.main))))
-  const priors = drafts.map((d, n) => byFile[n] ?? take([...unmatched].find(s => s.id === defaultSharedId(d))))
+  const priors = drafts.map((d, n) => byFile[n] ?? take([...unmatched].find(s => s.id === surfaceIdOf(d.main))))
   const taken = new Set([SHELL_ID, ...priorSurfaces.filter(s => !unmatched.has(s)).map(s => s.id)])
-  return drafts.map((draft, n) => ({ draft, prior: priors[n], id: priors[n]?.id ?? claimId(defaultSharedId(draft), taken) }))
+  return drafts.map((draft, n) => ({ draft, prior: priors[n], id: priors[n]?.id ?? claimId(surfaceIdOf(draft.main), taken) }))
 }
 
 function sharedSurface({ draft, prior, id }: SharedMatch, rootDir: string): Surface {
@@ -194,7 +187,7 @@ function sharedSurface({ draft, prior, id }: SharedMatch, rootDir: string): Surf
     ...unknownFields(prior, SurfaceSchema),
     id,
     description: prior?.description ?? draft.description ?? SHARED_DESCRIPTION,
-    on: draft.pages,
+    on: draft.on,
     source: { file: relativeTo(rootDir, draft.main) },
     elements: surfaceElements(draft, prior),
   })
@@ -202,7 +195,7 @@ function sharedSurface({ draft, prior, id }: SharedMatch, rootDir: string): Surf
 
 type SurfacePlan = { shell: ShellDraft | null | undefined; shared: SharedMatch[]; rootDir: string }
 
-// app_shell first, then the shared surfaces in scan order, then hand-written surfaces as written. A shared surface
+// app_shell first, then the shared surfaces (dialogs among them) in scan order, then hand-written surfaces as written. A shared surface
 // whose components no longer form a group is dropped, as app_shell is when nothing is shared by most pages.
 function mergeSurfaces(prior: Graph | null, plan: SurfacePlan, pagePaths: string[]): Surface[] {
   const priorSurfaces = prior?.surfaces ?? []
@@ -215,49 +208,63 @@ function mergeSurfaces(prior: Graph | null, plan: SurfacePlan, pagePaths: string
   ]
 }
 
-type ClickControl = { element: string; description: string; page?: string }
+// A control Spotter presses for an action: a click control (named by its id), or a form's submit control with the params it fills.
+type PressControl = { name: string; element: string; description: string; page?: string; form?: Pick<GraphAction, 'params' | 'required'> }
 
-type SurfaceClicks = { id: string; doing: Record<string, string> }
+// What a page or surface's notes ask to press. `page` is the page the controls are on; a surface has none.
+type PressSource = Pick<ControlNotes, 'doing' | 'formActions'> & { page?: string }
+
+function pressControls({ doing, formActions, page }: PressSource): PressControl[] {
+  const clicks = Object.entries(doing).map(([element, description]) => ({ name: element, element, description, page }))
+  const forms = formActions.map(f => ({
+    name: f.name,
+    element: f.submit,
+    description: f.description,
+    page,
+    form: { params: f.params, required: f.required },
+  }))
+  return [...clicks, ...forms]
+}
 
 // A surface action is found by its element id, which must be one only a single surface uses.
 function usedByOtherSurface(elementId: string, surfaceId: string, surfaces: Surface[]): boolean {
   return surfaces.some(s => s.id !== surfaceId && s.elements.some(e => e.id === elementId))
 }
 
-function surfaceClickControls(sources: SurfaceClicks[], surfaces: Surface[]): ClickControl[] {
-  return sources.flatMap(({ id, doing }) => Object.entries(doing)
-    .filter(([element]) => !usedByOtherSurface(element, id, surfaces))
-    .map(([element, description]) => ({ element, description })))
-}
-
-function clickControls(drafts: PageDraft[], plan: SurfacePlan, surfaces: Surface[]): ClickControl[] {
+function surfacePressControls(plan: SurfacePlan, surfaces: Surface[]): PressControl[] {
   const sources = [
-    ...(plan.shell ? [{ id: SHELL_ID, doing: plan.shell.doing }] : []),
-    ...plan.shared.map(m => ({ id: m.id, doing: m.draft.doing })),
+    ...(plan.shell ? [{ id: SHELL_ID, notes: plan.shell }] : []),
+    ...plan.shared.map(m => ({ id: m.id, notes: m.draft })),
   ]
-  return [
-    ...surfaceClickControls(sources, surfaces),
-    ...drafts.flatMap(d => Object.entries(d.doing).map(([element, description]) => ({ element, description, page: d.path }))),
-  ]
+  return sources.flatMap(({ id, notes }) => pressControls(notes).filter(c => !usedByOtherSurface(c.element, id, surfaces)))
 }
 
-// The name is the element id. When it is taken, a page control gets its page added ("remove_teams_id") and a surface
-// control a number. Prior names are taken first, so a name never moves to another control between runs.
-function actionName(control: ClickControl, taken: Set<string>): string {
-  if (!taken.has(control.element) || !control.page) return claimId(control.element, taken)
-  return claimId(`${control.element}_${snakeCase(control.page) || 'home'}`, taken)
+// The name is the element id, or the form action's name. When it is taken, a control on a page gets its page added
+// ("remove_teams_id") and a surface control a number. Prior names are taken first, so a name never moves to another
+// control between runs.
+function actionName(control: PressControl, taken: Set<string>): string {
+  if (!taken.has(control.name) || !control.page) return claimId(control.name, taken)
+  return claimId(`${control.name}_${snakeCase(control.page) || 'home'}`, taken)
 }
 
 // Prior actions are kept as written, so removing `run` stops Spotter pressing a button. A control gets no new action
 // when a prior one already presses it (even renamed or edited) or when an action registered in code (no `element`) has its name.
 // A prior action with a `page` never blocks a surface control's action, even for the same element id.
-function newClickActions(prior: GraphAction[], controls: ClickControl[]): GraphAction[] {
-  const pressed = (c: ClickControl) => prior.some(p => p.element === c.element && p.page === c.page)
-  const registered = (c: ClickControl) => prior.some(p => p.name === c.element && !p.element)
+function newPressActions(prior: GraphAction[], controls: PressControl[]): GraphAction[] {
+  const pressed = (c: PressControl) => prior.some(p => p.element === c.element && p.page === c.page)
+  const registered = (c: PressControl) => prior.some(p => p.name === c.name && !p.element)
   const taken = new Set(prior.map(p => p.name))
   return controls
     .filter(c => !pressed(c) && !registered(c))
-    .map(c => clean({ name: actionName(c, taken), description: c.description, page: c.page, element: c.element, run: 'click' }))
+    .map(c => clean({
+      name: actionName(c, taken),
+      description: c.description,
+      page: c.page,
+      element: c.element,
+      run: c.form ? 'form' : 'click',
+      params: c.form?.params,
+      required: c.form?.required,
+    }))
 }
 
 export async function hasReviewedPages(outputPath: string): Promise<boolean> {
@@ -270,9 +277,10 @@ export async function hasReviewedPages(outputPath: string): Promise<boolean> {
 
 type PageMerge = { pages: Page[]; holders: ScannedHolder[] }
 
-// `holders` pair each page's scanned controls with its prior elements, less the ones that moved into a surface.
+// `holders` pair each page's scanned controls with its prior elements, less the ones that moved into a surface on the page
+// (a dialog is not on a page: it is shown through its opener).
 function mergePages(drafts: PageDraft[], prior: Graph | null, plan: SurfacePlan): PageMerge {
-  const scans = [...(plan.shell ? [plan.shell] : []), ...plan.shared.map(m => m.draft)]
+  const scans = [...(plan.shell ? [plan.shell] : []), ...plan.shared.map(m => m.draft).filter(d => d.on)]
   const priorByPath = new Map(prior?.pages.map(p => [p.path, p]) ?? [])
   const derivedParents = deriveReachableFrom(drafts.map(d => d.path))
   const contexts = drafts.map(draft => ({
@@ -305,7 +313,10 @@ export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Pr
   const surfaces = mergeSurfaces(prior, plan, drafts.map(d => d.path))
   const shown = drafts.filter((_, n) => pages[n].hidden !== true)
   const priorActions = prior?.actions ?? []
-  const added = newClickActions(priorActions, clickControls(shown, plan, surfaces))
+  const added = newPressActions(priorActions, [
+    ...surfacePressControls(plan, surfaces),
+    ...shown.flatMap(d => pressControls({ ...d, page: d.path })),
+  ])
   const graph = parseGraph({
     ...prior,
     version: '1',

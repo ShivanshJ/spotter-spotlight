@@ -44,6 +44,14 @@ describe('parseGraph', () => {
     expect(() => parseGraph(graph)).toThrow('Action log_out: run "click" needs an element')
   })
 
+  it.each([
+    [{ params: {} }, 'Action add_rule: run "form" needs an element'],
+    [{ element: 'save', params: { name: { type: 'string' } } }, 'Action add_rule: param name needs an element'],
+  ])('rejects a form action without its submit or field element', (fields, message) => {
+    const graph = { version: '1', pages: [], actions: [{ name: 'add_rule', description: 'Add a rule', run: 'form', ...fields }] }
+    expect(() => parseGraph(graph)).toThrow(message)
+  })
+
   it('keeps a run kind it does not know', () => {
     const graph = parseGraph({ version: '1', pages: [], actions: [{ name: 'a', description: 'A', run: 'submit' }] })
     expect(graph.actions[0].run).toBe('submit')

@@ -17,12 +17,14 @@ function draft(routePath: string, extra: Partial<PageDraft> = {}): PageDraft {
     controls: [],
     selectors: {},
     resourceOnly: false,
+    forms: [],
     hidden: false,
     description: `${routePath} generated`,
     keywords: [],
     controlDescriptions: {},
     revealing: [],
     doing: {},
+    formActions: [],
     ...extra,
   }
 }
@@ -43,7 +45,7 @@ afterEach(async () => {
 type ShellInput = Pick<ShellDraft, 'controls' | 'pages'> & Partial<ShellDraft>
 
 const write = (drafts: PageDraft[], shell: ShellInput | null = null, shared: SharedDraft[] = []) =>
-  writeGraph(drafts, { outputPath, rootDir: '/app', shell: shell && { files: [], controlDescriptions: {}, revealing: [], doing: {}, ...shell }, shared })
+  writeGraph(drafts, { outputPath, rootDir: '/app', shell: shell && { files: [], forms: [], controlDescriptions: {}, revealing: [], doing: {}, formActions: [], ...shell }, shared })
 
 async function readFile(): Promise<Record<string, unknown> & { pages: Record<string, unknown>[] }> {
   return JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
@@ -333,16 +335,47 @@ describe('writeGraph click actions', () => {
   })
 })
 
+describe('writeGraph form actions', () => {
+  const email: Control = { key: 'emailInput', selector: '[name="email"]', label: 'Email', role: 'textbox' }
+  const send: Control = { key: 'sendButton', selector: '#send', label: 'Send', role: 'button', submit: true }
+  const inviteDialog: SharedDraft = {
+    controls: [email, send],
+    forms: [{ submit: 'sendButton', fields: ['emailInput'] }],
+    pages: ['/team'],
+    on: undefined,
+    files: ['/app/src/InviteDialog.tsx'],
+    main: '/app/src/InviteDialog.tsx',
+    controlDescriptions: {},
+    doing: {},
+    formActions: [{
+      submit: 'send_button', name: 'invite_member', description: 'Invite a teammate',
+      params: { email: { type: 'string', element: 'email_input' } }, required: ['email'],
+    }],
+  }
+  const run = () => write([draft('/team')], null, [inviteDialog])
+  const actions = async () => (await readFile()).actions as Record<string, unknown>[]
+
+  it('does not add a form action whose submit a renamed prior action already presses', async () => {
+    await run()
+    await editFile(raw => { (raw.actions as Record<string, unknown>[])[0].name = 'add_teammate' })
+    await run()
+    expect((await actions()).map(a => a.name)).toEqual(['add_teammate'])
+  })
+})
+
 describe('writeGraph shared surfaces', () => {
   const addRule: Control = { key: 'addRule', selector: 'role=button[name="Add Rule"]', label: 'Add Rule', role: 'button', reveals: true }
   const archive: Control = { key: 'archiveAll', selector: '#archive', label: 'Archive all', role: 'button' }
   const leftNav = (extra: Partial<SharedDraft> = {}): SharedDraft => ({
     controls: [addRule, archive],
     pages: ['/metrics', '/ultrawatch'],
+    on: ['/metrics', '/ultrawatch'],
     files: ['/app/src/LeftNav.tsx'],
     main: '/app/src/LeftNav.tsx',
+    forms: [],
     controlDescriptions: {},
     doing: {},
+    formActions: [],
     ...extra,
   })
   const pages = () => [draft('/metrics'), draft('/ultrawatch'), draft('/billing')]
@@ -407,7 +440,7 @@ describe('writeGraph shared surfaces', () => {
       nav.elements[0].reveals = false
       nav.elements[1].description = 'Reviewed'
     })
-    await write(pages(), null, [leftNav({ pages: ['/metrics', '/ultrawatch', '/billing'], controlDescriptions: { archive_all: 'Model' } })])
+    await write(pages(), null, [leftNav({ on: ['/metrics', '/ultrawatch', '/billing'], controlDescriptions: { archive_all: 'Model' } })])
     const [nav] = await surfaces()
     expect(nav).toMatchObject({ description: 'Alerting side nav', 'x-owner': 'ops', on: ['/metrics', '/ultrawatch', '/billing'] })
     expect(nav.elements.map(e => [e.reveals, e.description])).toEqual([[false, undefined], [undefined, 'Reviewed']])

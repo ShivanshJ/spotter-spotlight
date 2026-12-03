@@ -178,3 +178,18 @@ describe('inspectApp shared surfaces', () => {
     expect([scan.shared, scan.shell?.pages]).toEqual([[], ['/a', '/b', '/c', '/d']])
   })
 })
+
+describe('inspectApp dialogs', () => {
+  const form = '<form><input name="email" /><button type="submit">Send invite</button></form>'
+
+  beforeEach(async () => {
+    await write('app/components/InviteDialog.tsx', `export default () => ${form}`)
+  })
+
+  it('leaves a form rendered without open state on its page', async () => {
+    await write('app/routes/team.tsx', `import InviteDialog from '../components/InviteDialog'
+      export default () => <InviteDialog />`)
+    const { pages: [team], shared } = inspectApp([route('/team', 'app/routes/team.tsx')], dir)
+    expect([team.forms, shared]).toEqual([[{ submit: 'sendInviteButton', fields: ['emailInput'] }], []])
+  })
+})
