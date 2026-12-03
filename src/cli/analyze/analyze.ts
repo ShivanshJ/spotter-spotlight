@@ -2,7 +2,7 @@ import path from 'path'
 import { detectAnalyzer } from './analyzers/registry'
 import { extractRoutes, type RouteFileSpec } from './analyzers/route-config'
 import { enrichRoutes, enrichSurface, type EnrichOptions, type SurfaceNotes } from './enrich'
-import { inspectApp, SourceReader, surfaceSelectorsOn, type AppScan, type InspectedRoute, type SurfaceScan } from './page-inspect'
+import { inspectApp, SourceReader, surfaceSelectorsOn, type AppScan, type InspectedRoute, type SharedScan, type SurfaceScan } from './page-inspect'
 import { loadTranslations, type Translations } from './i18n'
 import { nameVerdict, ruleVerdict } from './navigable'
 import { isSharedSurface, SHELL_ID, writeGraph, type PageDraft, type WriteResult } from './config-writer'
@@ -127,7 +127,7 @@ class AnalyzeRun {
   }
 
   private printDryRun(framework: string | null, scan: AppScan, translations: Translations | null): void {
-    const { pages, shell, shared } = scan
+    const { pages, shell, shared, dialogs } = scan
     if (this.options.json) {
       console.log(JSON.stringify({
         framework,
@@ -142,6 +142,7 @@ class AnalyzeRun {
         })),
         shell: shell ? { pages: shell.pages, controls: shell.controls } : null,
         shared: shared.map(s => ({ main: this.rel(s.main), pages: s.pages, controls: s.controls })),
+        dialogs: dialogs.map(d => ({ main: this.rel(d.main), pages: d.pages, controls: d.controls })),
       }, null, 2))
       return
     }
@@ -154,7 +155,7 @@ class AnalyzeRun {
 
   private async enrichAndWrite(scan: AppScan): Promise<WriteResult> {
     const { llmConfig, rootDir, client, outputPath } = this.options
-    const { pages, shell, shared } = scan
+    const { pages, shell, shared, dialogs } = scan
     if (llmConfig && pages.length) this.log(`  Reading pages with ${llmConfig.model ?? DEFAULT_MODEL}...`)
     const { insights, failures, accessDenied } = await enrichRoutes(pages, llmConfig, { rootDir, reader: this.reader, client })
     if (failures.length) {
@@ -164,9 +165,9 @@ class AnalyzeRun {
     const drafts: PageDraft[] = pages.map(r => ({ ...r, ...insights.get(r.path)! }))
     const surfaceConfig = accessDenied ? null : llmConfig
     const shellDraft = shell && { ...shell, ...await this.enrichSurface(shell, { name: 'the app shell', llmConfig: surfaceConfig }) }
-    const sharedDrafts = await Promise.all(shared.map(async s =>
+    const enrichShared = (scans: SharedScan[]) => Promise.all(scans.map(async s =>
       ({ ...s, ...await this.enrichSurface(s, { name: this.rel(s.main), llmConfig: surfaceConfig }) })))
-    return writeGraph(drafts, { outputPath, rootDir, shell: shellDraft, shared: sharedDrafts })
+    return writeGraph(drafts, { outputPath, rootDir, shell: shellDraft, shared: await enrichShared(shared), dialogs: await enrichShared(dialogs) })
   }
 
   // `name` says which surface failed, in the warning.
@@ -188,7 +189,8 @@ class AnalyzeRun {
     const inShell = graph.surfaces.find(s => s.id === SHELL_ID)?.elements.length ?? 0
     this.log(`✓ ${plural(onPages, 'control')} on pages, ${inShell} shared (app shell)${sharedSurfacesNote(graph)}`)
     const clicks = graph.actions.filter(a => a.run === 'click').length
-    this.log(`✓ ${plural(clicks, 'click action')} (${newActions} new): buttons Spotter presses when asked`)
+    const forms = graph.actions.filter(a => a.run === 'form').length
+    this.log(`✓ ${plural(clicks, 'click action')}, ${plural(forms, 'form action')} (${newActions} new): buttons Spotter presses and forms it fills when asked`)
     if (hidden.length) this.log('  Hidden pages stay in the config with "hidden": true. Set it to false to show one.')
     const rulesOnly = !this.options.llmConfig
     this.log(`✓ Written to ${displayPath(this.options.outputPath)}${rulesOnly ? ' (rules only)' : ''}`)

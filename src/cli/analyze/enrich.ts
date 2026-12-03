@@ -4,16 +4,21 @@ import { errorMessage } from '../../errors'
 import { inline } from '../../agent/text'
 import type { InspectedRoute, SurfaceScan, SourceReader } from './page-inspect'
 import type { Control } from './analyzers/extract'
-import type { GraphElement } from '../../graph/schema'
+import type { GraphElement, Param } from '../../graph/schema'
+import { snakeCase } from '../../graph/ids'
 import { nameVerdict, ruleVerdict } from './navigable'
 import { mapLimit, relativeTo } from '../util'
 import { labelSummary, toElements } from './elements'
+
+// A form the model named as something users ask for: its submit control and its params, each filling a field.
+export type FormAction = { submit: string; name: string; description: string; params: Record<string, Param>; required: string[] }
 
 // `doing` maps a control id to what clicking it does, as a command, for controls whose click completes a change.
 export type ControlNotes = {
   controlDescriptions: Record<string, string>
   revealing: string[]
   doing: Record<string, string>
+  formActions: FormAction[]
 }
 
 export type PageInsight = ControlNotes & {
@@ -26,7 +31,7 @@ export type PageInsight = ControlNotes & {
 
 // A surface's `reveals` marks aren't written (its prior marks always win), so its notes leave them out.
 // `description` says what the shared area is, when the model gave one.
-export type SurfaceNotes = Pick<ControlNotes, 'controlDescriptions' | 'doing'> & { description?: string }
+export type SurfaceNotes = Pick<ControlNotes, 'controlDescriptions' | 'doing' | 'formActions'> & { description?: string }
 
 export type SurfaceEnrichResult = { notes: SurfaceNotes; error?: string }
 
@@ -56,20 +61,33 @@ const InsightSchema = z.object({
   description: z.string().refine(text => inline(text) !== '', 'description is empty'),
   keywords: z.array(z.unknown()).optional().nullable(),
   controls: z.array(z.unknown()).optional().nullable(),
+  forms: z.array(z.unknown()).optional().nullable(),
 })
 
-const SurfaceInsightSchema = z.object({ description: z.unknown(), controls: z.array(z.unknown()).optional().nullable() })
+const SurfaceInsightSchema = z.object({
+  description: z.unknown(),
+  controls: z.array(z.unknown()).optional().nullable(),
+  forms: z.array(z.unknown()).optional().nullable(),
+})
 
 // Each keyword and control entry is checked on its own, so one bad entry doesn't cost the page its insight.
 // `reveals` counts only as `true`, so a model's "yes" or `false` never marks a control; `does` only as text.
 const ControlSchema = z.object({ id: z.string(), description: z.string().optional().nullable(), reveals: z.unknown(), does: z.unknown() })
+
+const FormSchema = z.object({
+  submit: z.string(),
+  name: z.string(),
+  description: z.string(),
+  params: z.record(z.string(), z.object({ param: z.string(), description: z.string().optional().nullable() })),
+})
 
 const ASSISTANT = `Users type requests like "change my plan" or "invite a teammate"; the assistant takes them to the right page and highlights the right control.`
 
 // "does" stays out of the JSON template: models copy template fields to every entry.
 const CONTROL_RULES = `- controls: up to ${MAX_CONTROL_NOTES} entries for the controls that matter: {"id": "<control id>", "description": "what the user can do with it"}. Use only ids from the list. Skip generic controls (close, cancel, back).
 - Add "reveals": true to a control entry only when clicking it does nothing but show more UI on this page (open a dialog, drawer, form, panel, dropdown or menu), e.g. its handler only sets open/visible state. Such an entry may leave out "description". The assistant clicks these for the user, so leave out "reveals" when the click saves, submits, creates, deletes, sends, invites, pays or toggles a setting, even if a confirmation or success dialog appears afterwards, and leave it out when the code doesn't make clear what the click does.
-- Add "does": "<what clicking does, as a command>" to a control entry only when the click itself completes a change, with no form to fill, e.g. "Log out of your account", "Mark all notifications as read", archive, duplicate. The assistant clicks it when the user asks for that change. Leave it out for links, tabs, controls that open UI, and toggles, switches and checkboxes (a click flips them either way), and when the code doesn't make clear what the click does. Such an entry may leave out "description".`
+- Add "does": "<what clicking does, as a command>" to a control entry only when the click itself completes a change, with no form to fill, e.g. "Log out of your account", "Mark all notifications as read", archive, duplicate. The assistant clicks it when the user asks for that change. Leave it out for links, tabs, controls that open UI, and toggles, switches and checkboxes (a click flips them either way), and when the code doesn't make clear what the click does. Such an entry may leave out "description".
+- forms: one entry for each form under "Forms" that does something users would ask for by giving values (create a rule, invite a teammate): {"submit": "<submit id>", "name": "<snake_case action name, e.g. add_rule>", "description": "<what submitting does, as a command>", "params": {"<field id>": {"param": "<snake_case name for the value>", "description": "..."}}}. List the fields a user would give values for. Leave out search, filter and sign-in forms.`
 
 const SYSTEM_PROMPT = `You map a web app's pages for an in-app assistant. ${ASSISTANT}
 
@@ -120,14 +138,44 @@ function controlList(controls: Control[]): string {
   return elements.map(e => `- ${e.id}: ${e.role ?? 'element'} "${e.label}"${e.to ? ` → ${e.to}` : ''}`).join('\n')
 }
 
+type Scanned = Pick<SurfaceScan, 'controls' | 'forms'>
+
+// A form as the model sees it: its submit control and fields by element id.
+type ScannedForm = { submit: string; fields: Map<string, Control> }
+
+function scannedForms({ controls, forms }: Scanned): ScannedForm[] {
+  const elements = toElements(controls)
+  const byKey = new Map(controls.map((c, n) => [c.key, { id: elements[n].id, control: c }]))
+  return forms.flatMap(form => {
+    const submit = byKey.get(form.submit)?.id
+    const fields = form.fields.flatMap(key => {
+      const field = byKey.get(key)
+      return field ? [[field.id, field.control] as const] : []
+    })
+    return submit && fields.length ? [{ submit, fields: new Map(fields) }] : []
+  })
+}
+
+function fieldNote(id: string, field: Control): string {
+  return id + (field.options ? ` (${field.options.join(' | ')})` : '') + (field.required ? ' required' : '')
+}
+
+// Left out when there is no form, so most prompts don't change.
+function formList(scanned: Scanned): string {
+  const forms = scannedForms(scanned)
+  if (forms.length === 0) return ''
+  const lines = forms.map(f => `- submit ${f.submit}, fields: ${[...f.fields].map(([id, field]) => fieldNote(id, field)).join(', ')}`)
+  return `\n\nForms:\n${lines.join('\n')}`
+}
+
 export function buildPagePrompt(route: InspectedRoute, allPaths: string[], options: EnrichOptions): string {
   const others = allPaths.filter(p => p !== route.path).slice(0, MAX_LISTED_ROUTES).join(', ')
-  return `Path: ${route.path}${recordNote(route.path)}\nOther routes: ${others || '(none)'}\n\nControls:\n${controlList(route.controls)}\n\nCode:\n${sourceExcerpt(route.files, options)}`
+  return `Path: ${route.path}${recordNote(route.path)}\nOther routes: ${others || '(none)'}\n\nControls:\n${controlList(route.controls)}${formList(route)}\n\nCode:\n${sourceExcerpt(route.files, options)}`
 }
 
 export function buildSurfacePrompt(surface: SurfaceScan, options: EnrichOptions): string {
   const pages = surface.pages.slice(0, MAX_LISTED_ROUTES).join(', ')
-  return `Shown on: ${pages || '(none)'}\n\nControls:\n${controlList(surface.controls)}\n\nCode:\n${sourceExcerpt(surface.files, options)}`
+  return `Shown on: ${pages || '(none)'}\n\nControls:\n${controlList(surface.controls)}${formList(surface)}\n\nCode:\n${sourceExcerpt(surface.files, options)}`
 }
 
 function keywordsOf(entries: unknown[]): string[] {
@@ -136,7 +184,7 @@ function keywordsOf(entries: unknown[]): string[] {
 }
 
 function emptyNotes(): ControlNotes {
-  return { controlDescriptions: {}, revealing: [], doing: {} }
+  return { controlDescriptions: {}, revealing: [], doing: {}, formActions: [] }
 }
 
 // Only a click that completes a change is pressed for the user: a control that reveals UI (by the model's or the
@@ -150,10 +198,11 @@ function isUnpressable(element: GraphElement): boolean {
   return !!element.reveals || !!element.to || element.role === 'link' || element.role === 'tab'
 }
 
-function controlNotes(entries: unknown[], controls: Control[]): ControlNotes {
-  const elements = toElements(controls)
+// A form's submit control is pressed by its form action, after its fields are filled, never as a click action.
+function controlNotes(entries: unknown[], scanned: Scanned): Omit<ControlNotes, 'formActions'> {
+  const elements = toElements(scanned.controls)
   const known = new Set(elements.map(e => e.id))
-  const unpressable = new Set(elements.filter(isUnpressable).map(e => e.id))
+  const unpressable = new Set([...elements.filter(isUnpressable).map(e => e.id), ...scannedForms(scanned).map(f => f.submit)])
   const noted = new Set<string>()
   const notes = emptyNotes()
   for (const entry of entries) {
@@ -173,6 +222,47 @@ function controlNotes(entries: unknown[], controls: Control[]): ControlNotes {
   return notes
 }
 
+const PARAM_TYPES: Record<string, Param['type']> = { spinbutton: 'number', checkbox: 'boolean' }
+
+function paramOf(fieldId: string, field: Control, description: string): Param {
+  return {
+    type: PARAM_TYPES[field.role ?? ''] ?? 'string',
+    ...(field.options ? { enum: field.options } : {}),
+    ...(description ? { description } : {}),
+    element: fieldId,
+  }
+}
+
+// Params follow the form's field order, which is the order Spotter fills them in. A field the model didn't list is left out.
+function formAction(entry: z.infer<typeof FormSchema>, form: ScannedForm): FormAction | null {
+  const params: Record<string, Param> = {}
+  const required: string[] = []
+  for (const [fieldId, field] of form.fields) {
+    const given = entry.params[fieldId]
+    const param = given ? snakeCase(given.param) : ''
+    if (!param || params[param]) continue
+    params[param] = paramOf(fieldId, field, inline(given.description ?? ''))
+    if (field.required) required.push(param)
+  }
+  const name = snakeCase(entry.name)
+  const description = inline(entry.description)
+  return name && description && Object.keys(params).length ? { submit: form.submit, name, description, params, required } : null
+}
+
+// Each entry is checked on its own, and only forms the scan found count, once each.
+function formActions(entries: unknown[], scanned: Scanned): FormAction[] {
+  const forms = scannedForms(scanned)
+  const actions: FormAction[] = []
+  for (const entry of entries) {
+    const parsed = FormSchema.safeParse(entry)
+    if (!parsed.success || actions.some(a => a.submit === parsed.data.submit)) continue
+    const form = forms.find(f => f.submit === parsed.data.submit)
+    const action = form ? formAction(parsed.data, form) : null
+    if (action) actions.push(action)
+  }
+  return actions
+}
+
 export function toInsight(raw: unknown, route: InspectedRoute): PageInsight {
   const parsed = InsightSchema.parse(raw)
   const note = parsed.note ? inline(parsed.note) : ''
@@ -183,7 +273,8 @@ export function toInsight(raw: unknown, route: InspectedRoute): PageInsight {
     ...(title ? { title } : {}),
     description: inline(parsed.description),
     keywords: keywordsOf(parsed.keywords ?? []),
-    ...controlNotes(parsed.controls ?? [], route.controls),
+    ...controlNotes(parsed.controls ?? [], route),
+    formActions: formActions(parsed.forms ?? [], route),
   }
 }
 
@@ -244,7 +335,7 @@ export async function enrichRoutes(
 // Each surface the analyzer finds (the app shell, a shared side nav) gets one call of its own, so controls in shared
 // UI (Log out in the user menu) are described and classified too.
 export async function enrichSurface(surface: SurfaceScan, llmConfig: LLMConfig | null, options: EnrichOptions): Promise<SurfaceEnrichResult> {
-  const none = { controlDescriptions: {}, doing: {} }
+  const none = { controlDescriptions: {}, doing: {}, formActions: [] }
   if (!llmConfig) return { notes: none }
   try {
     const reply = await completeJson(options.client ?? createLLMClient(llmConfig), {
@@ -255,9 +346,10 @@ export async function enrichSurface(surface: SurfaceScan, llmConfig: LLMConfig |
       ],
     })
     const parsed = SurfaceInsightSchema.parse(reply)
-    const { controlDescriptions, doing } = controlNotes(parsed.controls ?? [], surface.controls)
+    const { controlDescriptions, doing } = controlNotes(parsed.controls ?? [], surface)
     const description = typeof parsed.description === 'string' ? inline(parsed.description) : ''
-    return { notes: { controlDescriptions, doing, ...(description ? { description } : {}) } }
+    const forms = formActions(parsed.forms ?? [], surface)
+    return { notes: { controlDescriptions, doing, formActions: forms, ...(description ? { description } : {}) } }
   } catch (err) {
     return { notes: none, error: errorMessage(err) }
   }

@@ -142,6 +142,8 @@ An element is looked up by `id` among the target page's elements first, then amo
 { "id": "left_nav", "description": "Left navigation for metrics and alert rules", "on": ["/metrics", "/ultrawatch"], "source": { "file": "src/LeftNav.tsx" }, "elements": [ ... ] }
 ```
 
+A form component that another file renders behind open state (`{ruleOpen && <RuleDialog />}`, or `<RuleDialog open={ruleOpen} />` with a control that calls `setRuleOpen(true)`) becomes a dialog surface named after its file, with `source.file` and no `on`, and that control gets `opens`. With a key, the model names the forms users would ask for, and each becomes a [form action](#action): its params are the fields, and a dialog's action names the page its opener is on, so it runs from any page.
+
 On a re-run, `analyze` updates `on` and the elements of the surfaces it wrote (`app_shell`, and those with `source.file`), keeps their description and hand-set fields, and drops one whose component no longer forms a group. A surface without `source.file` (other than `app_shell`) is kept exactly as written.
 
 ## Action

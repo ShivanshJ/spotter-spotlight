@@ -17,12 +17,14 @@ function draft(routePath: string, extra: Partial<PageDraft> = {}): PageDraft {
     controls: [],
     selectors: {},
     resourceOnly: false,
+    forms: [],
     hidden: false,
     description: `${routePath} generated`,
     keywords: [],
     controlDescriptions: {},
     revealing: [],
     doing: {},
+    formActions: [],
     ...extra,
   }
 }
@@ -43,7 +45,7 @@ afterEach(async () => {
 type ShellInput = Pick<ShellDraft, 'controls' | 'pages'> & Partial<ShellDraft>
 
 const write = (drafts: PageDraft[], shell: ShellInput | null = null, shared: SharedDraft[] = []) =>
-  writeGraph(drafts, { outputPath, rootDir: '/app', shell: shell && { files: [], controlDescriptions: {}, revealing: [], doing: {}, ...shell }, shared })
+  writeGraph(drafts, { outputPath, rootDir: '/app', shell: shell && { files: [], forms: [], controlDescriptions: {}, revealing: [], doing: {}, formActions: [], ...shell }, shared })
 
 async function readFile(): Promise<Record<string, unknown> & { pages: Record<string, unknown>[] }> {
   return JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
@@ -333,6 +335,45 @@ describe('writeGraph click actions', () => {
   })
 })
 
+describe('writeGraph form actions', () => {
+  const invite: Control = { key: 'invite', selector: '#invite', label: 'Invite', role: 'button', opens: 'invite_dialog' }
+  const email: Control = { key: 'emailInput', selector: '[name="email"]', label: 'Email', role: 'textbox' }
+  const send: Control = { key: 'sendButton', selector: '#send', label: 'Send', role: 'button', submit: true }
+  const inviteDialog: SharedDraft = {
+    controls: [email, send],
+    forms: [{ submit: 'sendButton', fields: ['emailInput'] }],
+    pages: ['/team'],
+    files: ['/app/src/InviteDialog.tsx'],
+    main: '/app/src/InviteDialog.tsx',
+    controlDescriptions: {},
+    doing: {},
+    formActions: [{
+      submit: 'send_button', name: 'invite_member', description: 'Invite a teammate',
+      params: { email: { type: 'string', element: 'email_input' } }, required: ['email'],
+    }],
+  }
+  const run = () => writeGraph([draft('/projects'), draft('/team', { controls: [invite] })], { outputPath, rootDir: '/app', dialogs: [inviteDialog] })
+  const actions = async () => (await readFile()).actions as Record<string, unknown>[]
+
+  it("writes a dialog's form action on its opener's page, and the dialog with no on", async () => {
+    await run()
+    expect(await actions()).toEqual([{
+      name: 'invite_member', description: 'Invite a teammate', required: ['email'], page: '/team', element: 'send_button', run: 'form',
+      params: { email: { type: 'string', element: 'email_input' } },
+    }])
+    const [dialog] = (await readFile()).surfaces as Record<string, unknown>[]
+    expect(dialog).toMatchObject({ id: 'invite_dialog', source: { file: 'src/InviteDialog.tsx' } })
+    expect(dialog).not.toHaveProperty('on')
+  })
+
+  it('does not add a form action whose submit a renamed prior action already presses', async () => {
+    await run()
+    await editFile(raw => { (raw.actions as Record<string, unknown>[])[0].name = 'add_teammate' })
+    await run()
+    expect((await actions()).map(a => a.name)).toEqual(['add_teammate'])
+  })
+})
+
 describe('writeGraph shared surfaces', () => {
   const addRule: Control = { key: 'addRule', selector: 'role=button[name="Add Rule"]', label: 'Add Rule', role: 'button', reveals: true }
   const archive: Control = { key: 'archiveAll', selector: '#archive', label: 'Archive all', role: 'button' }
@@ -341,8 +382,10 @@ describe('writeGraph shared surfaces', () => {
     pages: ['/metrics', '/ultrawatch'],
     files: ['/app/src/LeftNav.tsx'],
     main: '/app/src/LeftNav.tsx',
+    forms: [],
     controlDescriptions: {},
     doing: {},
+    formActions: [],
     ...extra,
   })
   const pages = () => [draft('/metrics'), draft('/ultrawatch'), draft('/billing')]

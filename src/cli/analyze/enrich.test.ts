@@ -10,6 +10,7 @@ function route(path: string, extra: Partial<InspectedRoute> = {}): InspectedRout
     files: [],
     controls: [{ key: 'upgradePlanButton', selector: 'role=button[name="Upgrade plan"]', label: 'Upgrade plan', role: 'button' }],
     resourceOnly: false,
+    forms: [],
     ...extra,
   }
 }
@@ -53,6 +54,7 @@ describe('toInsight', () => {
       controlDescriptions: { upgrade_plan_button: 'Upgrade or downgrade' },
       revealing: [],
       doing: {},
+      formActions: [],
     })
   })
 
@@ -190,6 +192,45 @@ describe('toInsight', () => {
   })
 })
 
+describe('toInsight forms', () => {
+  const controls = [
+    { key: 'emailInput', selector: '[name="email"]', label: 'Email', role: 'textbox', required: true },
+    { key: 'roleSelect', selector: '#role', label: 'Role', role: 'combobox', options: ['Admin', 'Member'] },
+    { key: 'sendButton', selector: '#send', label: 'Send', role: 'button', submit: true },
+  ]
+  const team = route('/team', { controls, forms: [{ submit: 'sendButton', fields: ['emailInput', 'roleSelect'] }] })
+  const insight = (forms: unknown[], extra: object = {}) => toInsight({ navigable: true, description: 'd', forms, ...extra }, team)
+
+  it('turns a form the model names into params in field order, typed and required from the scan', () => {
+    const forms = [{
+      submit: 'send_button', name: 'Invite member', description: ' Invite a teammate ',
+      params: { role_select: { param: 'role' }, email_input: { param: 'email', description: 'Their email' }, nope: { param: 'x' } },
+    }]
+    expect(insight(forms).formActions).toEqual([{
+      submit: 'send_button',
+      name: 'invite_member',
+      description: 'Invite a teammate',
+      params: {
+        email: { type: 'string', description: 'Their email', element: 'email_input' },
+        role: { type: 'string', enum: ['Admin', 'Member'], element: 'role_select' },
+      },
+      required: ['email'],
+    }])
+  })
+
+  it('ignores a form the scan did not find, and one with no known field', () => {
+    const forms = [
+      { submit: 'role_select', name: 'a', description: 'A', params: { email_input: { param: 'email' } } },
+      { submit: 'send_button', name: 'b', description: 'B', params: { nope: { param: 'x' } } },
+    ]
+    expect(insight(forms).formActions).toEqual([])
+  })
+
+  it("never makes a form's submit a click action", () => {
+    expect(insight([], { controls: [{ id: 'send_button', does: 'Send the invite' }] }).doing).toEqual({})
+  })
+})
+
 describe('enrichRoutes', () => {
   it('without a key, uses rules and name hints and writes placeholders', async () => {
     const { insights } = await enrichRoutes(
@@ -197,7 +238,7 @@ describe('enrichRoutes', () => {
       null,
       options
     )
-    expect(insights.get('/billing')).toEqual({ hidden: false, description: 'Billing: Upgrade plan', keywords: [], controlDescriptions: {}, revealing: [], doing: {} })
+    expect(insights.get('/billing')).toEqual({ hidden: false, description: 'Billing: Upgrade plan', keywords: [], controlDescriptions: {}, revealing: [], doing: {}, formActions: [] })
     expect(insights.get('/paywall')?.hidden).toBe(true)
     expect(insights.get('/api/x')?.hiddenReason).toBe('API endpoint')
     expect(insights.get('/rules/:id')).toMatchObject({ hidden: false, description: 'Rules: Upgrade plan' })
@@ -255,14 +296,14 @@ describe('enrichRoutes', () => {
 
 describe('enrichSurface', () => {
   const logOut = { key: 'logOut', selector: 'role=button[name="Log out"]', label: 'Log out', role: 'button' }
-  const shell = { controls: [logOut], pages: ['/a'], files: [] }
+  const shell = { controls: [logOut], forms: [], pages: ['/a'], files: [] }
 
   it('asks the model about the shell controls and keeps descriptions and what a click does', async () => {
     const client = fakeClient(() => ({ controls: [{ id: 'log_out', description: 'Sign out', does: 'Log out of your account' }] }))
     const { notes, error } = await enrichSurface(shell, { apiKey: 'k' }, { ...options, client: client as never })
     expect(error).toBeUndefined()
     expect(client.prompts[0]).toContain('- log_out: button "Log out"')
-    expect(notes).toEqual({ controlDescriptions: { log_out: 'Sign out' }, doing: { log_out: 'Log out of your account' } })
+    expect(notes).toEqual({ controlDescriptions: { log_out: 'Sign out' }, doing: { log_out: 'Log out of your account' }, formActions: [] })
   })
 
   it('keeps a non-empty description of the surface', async () => {
@@ -275,7 +316,7 @@ describe('enrichSurface', () => {
     const client = fakeClient(() => ({}))
     const { notes } = await enrichSurface(shell, null, { ...options, client: client as never })
     expect(client.prompts).toHaveLength(0)
-    expect(notes).toEqual({ controlDescriptions: {}, doing: {} })
+    expect(notes).toEqual({ controlDescriptions: {}, doing: {}, formActions: [] })
   })
 
   it('reports a failed call and notes nothing', async () => {

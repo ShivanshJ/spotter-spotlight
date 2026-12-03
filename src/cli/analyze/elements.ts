@@ -26,6 +26,7 @@ export function toElements(controls: Control[], descriptions: Record<string, str
       selector: c.selector,
       ...(descriptions[id] ? { description: descriptions[id] } : {}),
       ...(c.to ? { to: c.to } : {}),
+      ...(c.opens ? { opens: c.opens } : {}),
       ...(c.reveals || revealing.includes(id) ? { reveals: true } : {}),
     }
   })

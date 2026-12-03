@@ -44,7 +44,8 @@ npx spotter-sdk analyze
     /paywall      Interstitial shown when a plan is required
     /api/health   API endpoint
     ...
-✓ 58 controls on pages, 9 shared (app shell), 4 in 1 shared surface (left_nav)
+✓ 58 controls on pages, 9 shared (app shell), 8 in 2 shared surfaces (left_nav, rule_dialog)
+✓ 3 click actions, 1 form action (4 new): buttons Spotter presses and forms it fills when asked
 ✓ Written to spotter.config.json
 ```
 
@@ -293,10 +294,10 @@ Python: `LLMConfig(api_key=..., base_url=..., model=...)`. For the CLI, set `SPO
 
 - To hide a page, set `"hidden": true`. To show one that `analyze` hid, set `"hidden": false`.
 - `description` and `keywords` are what the model matches against. Write them in your users' words.
-- Shared UI (sidebar, user menu) lives under `surfaces`. The analyzer writes the `app_shell` surface and one surface per component a few pages share (marked by `source.file`); add menus and drawers with `opens`.
+- Shared UI (sidebar, user menu) lives under `surfaces`. The analyzer writes the `app_shell` surface, one surface per component a few pages share, and one per form dialog, which its opener `opens` (all marked by `source.file`); add menus and drawers with `opens`.
 - Re-runs keep reviewed descriptions, titles, `hidden`, element descriptions and a hand-set `reveals`, and rebuild elements from the scan. Elements the scan no longer finds are kept and listed so you can delete them. The analyzer's surfaces get their pages and controls from the scan and keep your edits; one whose component is no longer shared is dropped. Surfaces you write yourself (no `source.file`) are kept as written.
 - If `analyze` marks a control `reveals` by mistake, set `"reveals": false` on it. Re-runs keep it.
-- `analyze` turns buttons whose click completes a change (Log out, Mark all read) into actions with `"run": "click"`, which Spotter presses when asked. To stop it pressing one, delete that action's `"run"`; re-runs keep the action as you left it.
+- `analyze` turns buttons whose click completes a change (Log out, Mark all read) into actions with `"run": "click"`, which Spotter presses when asked, and forms users fill in (a new alert rule) into actions with `"run": "form"`, whose params are the form's fields. Spotter fills them with the values the user gave and presses submit. To stop it pressing one, delete that action's `"run"`; re-runs keep the action as you left it.
 - An action with `"run": "form"` fills a form and submits it: `element` is the submit button, and each param's `element` is the field it fills. "Add a rule for CPU above 80 called High CPU" types into the real fields and presses the real submit, so your validation and API calls do the work. Spotter asks for a required value the user left out.
 
 Full format: [docs/graph-format.md](docs/graph-format.md).

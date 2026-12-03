@@ -16,6 +16,8 @@ import type { Graph, Page } from '../graph/schema'
 const DEMO_APP = path.join(__dirname, 'demo-app')
 const PROXY_URL = '/api/spotter'
 const SCRIPTED_LLM = { apiKey: 'scripted', model: 'scripted' }
+const ADD_RULE = '- add_rule(name: string, metric: "CPU" | "Memory", threshold: number): Add an alert rule [in the UI: /metrics]'
+const HIGH_CPU_RULE = 'createRule:{"name":"High CPU","metric":"CPU","threshold":80}'
 
 const SCRIPTS: AgentScript[] = [
   {
@@ -25,8 +27,9 @@ const SCRIPTS: AgentScript[] = [
   },
   {
     // The left nav is one surface on /metrics and /ultrawatch: the model names the control from the page the user is on.
+    // The form action is listed, but no values were given: the model only opens the dialog.
     question: 'add rule',
-    needs: ['User is on: /ultrawatch', 'left_nav (on /metrics, /ultrawatch): Left navigation for metrics and alert rules', 'add_rule_button "Add Rule"'],
+    needs: ['User is on: /ultrawatch', 'left_nav (on /metrics, /ultrawatch): Left navigation for metrics and alert rules', 'add_rule_button "Add Rule"', ADD_RULE],
     decision: { type: 'go', page: '/ultrawatch', element: 'add_rule_button' },
   },
   {
@@ -43,6 +46,16 @@ const SCRIPTS: AgentScript[] = [
     question: 'mark all as read',
     needs: ['- mark_all_as_read_button: Mark all notifications as read [in the UI: /notifications]'],
     decision: { type: 'do', action: 'mark_all_as_read_button', args: {} },
+  },
+  {
+    question: 'add a rule for CPU above 80 called High CPU',
+    needs: [ADD_RULE, 'name_input "Name" (textbox)'],
+    decision: { type: 'do', action: 'add_rule', args: { name: 'High CPU', metric: 'cpu', threshold: '80' } },
+  },
+  {
+    question: 'add a CPU rule above 80',
+    needs: [ADD_RULE],
+    decision: { type: 'do', action: 'add_rule', args: { metric: 'CPU', threshold: 80 } },
   },
   {
     question: 'take me to the admin page',
@@ -93,6 +106,31 @@ describe('analyze on the demo app', () => {
     expect(leftNav?.elements.map(e => e.id)).toContain('add_rule_button')
   })
 
+  it('writes the rule dialog as a surface with no on, opened by add_rule_button', () => {
+    const graph = writtenGraph()
+    const addRule = graph.surfaces.find(s => s.id === 'left_nav')?.elements.find(e => e.id === 'add_rule_button')
+    const dialog = graph.surfaces.find(s => s.id === 'rule_dialog')
+    expect(addRule?.opens).toBe('rule_dialog')
+    expect(dialog).toMatchObject({ source: { file: 'src/RuleDialog.tsx' } })
+    expect(dialog?.on).toBeUndefined()
+  })
+
+  it('writes the rule dialog as a form action, on a page that shows its opener', () => {
+    expect(writtenGraph().actions.find(a => a.name === 'add_rule')).toEqual({
+      name: 'add_rule',
+      description: 'Add an alert rule',
+      required: ['name', 'metric', 'threshold'],
+      page: '/metrics',
+      element: 'create_rule_button',
+      run: 'form',
+      params: {
+        name: { type: 'string', description: 'Rule name', element: 'name_input' },
+        metric: { type: 'string', enum: ['CPU', 'Memory'], element: 'metric_select' },
+        threshold: { type: 'number', description: 'Alert above this value', element: 'threshold_input' },
+      },
+    })
+  })
+
   it('keeps add_rule_button off the pages that show the left nav', () => {
     const pages = writtenGraph().pages.filter(p => p.path === '/metrics' || p.path === '/ultrawatch')
     expect(pages.flatMap(p => (p.elements ?? []).map(e => e.id))).not.toContain('add_rule_button')
@@ -122,7 +160,7 @@ describe('act by click, end to end', () => {
     openAs('admin', '/ultrawatch').ask('add rule')
     await vi.waitFor(() => expect(app.log).toEqual(['openedModal:add_rule']))
     expect(app.path).toBe('/ultrawatch')
-    expect(document.querySelector('[role="dialog"]')?.textContent).toBe('New alert rule')
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('New alert rule')
   })
 
   it('loads the page a control lives on when no link leads there, then opens it', async () => {
@@ -149,5 +187,31 @@ describe('act by click, end to end', () => {
     expect(agent.prompts.at(-1)).not.toContain('/admin')
     expect(app.log).toEqual([])
     expect(app.path).toBe('/metrics')
+  })
+})
+
+describe('fill forms, end to end', () => {
+  afterEach(() => {
+    app.close()
+    expect(agent.mistakes.splice(0)).toEqual([])
+  })
+
+  it('opens the rule dialog in place, fills it and submits it', async () => {
+    openAs('admin', '/ultrawatch').ask('add a rule for CPU above 80 called High CPU')
+    await vi.waitFor(() => expect(app.log).toEqual(['openedModal:add_rule', HIGH_CPU_RULE]))
+    expect(app.path).toBe('/ultrawatch')
+    expect(app.messages()).toEqual(['add a rule for CPU above 80 called High CPU', 'Add an alert rule.'])
+  })
+
+  it('loads a page with the left nav first when the user is elsewhere', async () => {
+    openAs('admin', '/settings/billing').ask('add a rule for CPU above 80 called High CPU')
+    await vi.waitFor(() => expect(app.log).toEqual(['load:/metrics', 'openedModal:add_rule', HIGH_CPU_RULE]))
+    expect(app.path).toBe('/metrics')
+  })
+
+  it('asks for a missing required value and submits nothing', async () => {
+    openAs('admin', '/ultrawatch').ask('add a CPU rule above 80')
+    await vi.waitFor(() => expect(app.messages()).toEqual(['add a CPU rule above 80', 'What name should I use?']))
+    expect(app.log).toEqual([])
   })
 })

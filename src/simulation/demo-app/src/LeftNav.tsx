@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import RuleDialog from './RuleDialog'
 
 export default function LeftNav() {
   const [ruleOpen, setRuleOpen] = useState(false)
@@ -8,7 +9,7 @@ export default function LeftNav() {
       <Link to="/metrics">Metrics</Link>
       <Link to="/ultrawatch">Ultrawatch</Link>
       <button onClick={() => setRuleOpen(true)}>Add Rule</button>
-      {ruleOpen && <div className="modal">New alert rule</div>}
+      <RuleDialog open={ruleOpen} onClose={() => setRuleOpen(false)} />
     </aside>
   )
 }

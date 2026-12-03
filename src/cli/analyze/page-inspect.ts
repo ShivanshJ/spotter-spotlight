@@ -1,27 +1,31 @@
 // Reads each page component plus the local components it imports (two levels deep) and the
 // controls in them. Components most pages import (app shell, nav bar) are left out of every page and
 // scanned once into the app shell by `inspectApp`; components a few pages share (a section's side nav)
-// are left out of those pages and scanned once per group of pages into a shared surface.
+// are left out of those pages and scanned once per group of pages into a shared surface. A form component that
+// another file renders behind open state is a dialog: it is left out of every page and scanned into a surface of its own.
 import path from 'path'
 import { readText } from '../files'
+import { snakeCase } from '../../graph/ids'
 import { resolveSourceFile } from './analyzers/route-config'
-import { extractControls, type Control } from './analyzers/extract'
+import { dialogOpener, extractControls, formOf, type Control, type Form } from './analyzers/extract'
 import type { DiscoveredRoute } from './analyzers/types'
 import { translatorFor, type Translations } from './i18n'
 
 export type InspectOptions = { reader?: SourceReader; translations?: Translations | null }
 
 // UI several pages show, scanned once: `files` are the components its controls come from, `pages` the pages that import them.
-export type SurfaceScan = { controls: Control[]; pages: string[]; files: string[] }
+export type SurfaceScan = { controls: Control[]; forms: Form[]; pages: string[]; files: string[] }
 
-// Components imported by the same pages, too few for the shell. `main` is the file with the most controls, which names the surface.
+// Components imported by the same pages, too few for the shell, or a dialog (`pages` then shows its opener). `main` is the
+// file with the most controls, which names the surface.
 export type SharedScan = SurfaceScan & { main: string }
 
-export type AppScan = { pages: InspectedRoute[]; shell: SurfaceScan | null; shared: SharedScan[] }
+export type AppScan = { pages: InspectedRoute[]; shell: SurfaceScan | null; shared: SharedScan[]; dialogs: SharedScan[] }
 
 export type InspectedRoute = DiscoveredRoute & {
   files: string[]
   controls: Control[]
+  forms: Form[]
   selectors: Record<string, string>
   resourceOnly: boolean
 }
@@ -127,63 +131,114 @@ export function isResourceOnly(content: string): boolean {
   return hasHandler && !hasDefault
 }
 
-function controlsIn(files: Iterable<string>, reader: SourceReader, translations: Translations | null): Control[] {
-  const byKey = new Map<string, Control>()
-  for (const f of files) {
-    const content = reader.read(f)
-    for (const c of extractControls(content, translatorFor(translations, content))) if (!byKey.has(c.key)) byKey.set(c.key, c)
-  }
-  return [...byKey.values()]
+// The component a file defines, by its name, or its folder's for an index file: src/LeftNav/index.tsx is LeftNav.
+function componentName(file: string): string {
+  const name = path.basename(file, path.extname(file))
+  return name === 'index' ? path.basename(path.dirname(file)) : name
 }
 
-type ScanContext = { routes: DiscoveredRoute[]; reader: SourceReader; translations: Translations | null }
+// The id of the surface a file's controls make: src/LeftNav.tsx is left_nav.
+export function surfaceIdOf(file: string): string {
+  return snakeCase(componentName(file)) || 'shared'
+}
 
-// The first walk finds the shell and the shared groups; the second leaves them out, so their files don't use up
+// `opener` is the key of the control in `parent` that opens the dialog `file` defines.
+type Dialog = { file: string; parent: string; opener: string }
+
+type ScanContext = { routes: DiscoveredRoute[]; reader: SourceReader; translations: Translations | null; dialogs: Dialog[] }
+
+type FileScan = { controls: Control[]; forms: Form[] }
+
+// A file's controls, with `opens` on a control that opens a dialog the file renders.
+function fileControls(file: string, context: ScanContext): Control[] {
+  const content = context.reader.read(file)
+  const opened = (c: Control) => context.dialogs.find(d => d.parent === file && d.opener === c.key)
+  return extractControls(content, translatorFor(context.translations, content)).map(c => {
+    const dialog = opened(c)
+    return dialog ? { ...c, opens: surfaceIdOf(dialog.file) } : c
+  })
+}
+
+function scanFiles(files: Iterable<string>, context: ScanContext): FileScan {
+  const byKey = new Map<string, Control>()
+  const forms: Form[] = []
+  for (const f of files) {
+    const controls = fileControls(f, context)
+    const form = formOf(controls)
+    if (form) forms.push(form)
+    for (const c of controls) if (!byKey.has(c.key)) byKey.set(c.key, c)
+  }
+  return { controls: [...byKey.values()], forms }
+}
+
+// The form components the walked files render as dialogs. The rendered tag is matched to the imported file's component name.
+function dialogsIn(walks: string[][], walk: FileWalk, context: ScanContext): Dialog[] {
+  return [...new Set(walks.flat())].flatMap(parent => localImports(parent, walk).flatMap(file => {
+    if (!formOf(fileControls(file, context))) return []
+    const content = context.reader.read(parent)
+    const opener = dialogOpener(content, componentName(file), translatorFor(context.translations, content))
+    return opener ? [{ file, parent, opener }] : []
+  }))
+}
+
+// The first walk finds the dialogs, the shell and the shared groups; the second leaves them out, so their files don't use up
 // a page's file cap and their controls aren't copied onto each page.
 export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: InspectOptions = {}): AppScan {
   const reader = options.reader ?? new SourceReader()
-  const context = { routes, reader, translations: options.translations ?? null }
-  const walks = routes.map(r => pageFiles(r.componentFile, { rootDir, reader }))
+  const firstWalks = routes.map(r => pageFiles(r.componentFile, { rootDir, reader }))
+  const found = { routes, reader, translations: options.translations ?? null, dialogs: [] }
+  const context = { ...found, dialogs: dialogsIn(firstWalks, { rootDir, reader }, found) }
+  const dialogFiles = new Set(context.dialogs.map(d => d.file))
+  const walks = firstWalks.map(files => files.filter(f => !dialogFiles.has(f)))
   const importers = importersOf(walks)
   const shellFiles = shellComponents(importers, routes.length)
   const groups = sharedGroups(importers, routes.length)
-  const skip = new Set([...shellFiles, ...groups.flatMap(g => g.files)])
+  const skip = new Set([...shellFiles, ...groups.flatMap(g => g.files), ...dialogFiles])
   const pages = routes.map(r => inspectPage(r, { rootDir, reader, skip }, context))
   return {
     pages,
     shell: shellOf({ walks, shellFiles }, context),
     shared: groups.flatMap(g => sharedOf(g, context) ?? []),
+    dialogs: [...dialogFiles].map(file => dialogOf(file, walks, context)),
   }
 }
 
 function inspectPage(route: DiscoveredRoute, walk: FileWalk, context: ScanContext): InspectedRoute {
   const files = pageFiles(route.componentFile, walk)
-  const controls = controlsIn(files, context.reader, context.translations)
+  const { controls, forms } = scanFiles(files, context)
   return {
     ...route,
     files,
     controls,
+    forms,
     selectors: Object.fromEntries(controls.map(c => [c.key, c.selector])),
     resourceOnly: isResourceOnly(context.reader.read(route.componentFile)),
   }
 }
 
 function shellOf(parts: { walks: string[][]; shellFiles: Set<string> }, context: ScanContext): SurfaceScan | null {
-  const controls = controlsIn(parts.shellFiles, context.reader, context.translations)
-  if (controls.length === 0) return null
+  const scanned = scanFiles(parts.shellFiles, context)
+  if (scanned.controls.length === 0) return null
   const pages = context.routes.filter((_, n) => parts.walks[n].some(f => parts.shellFiles.has(f))).map(r => r.path)
-  return { controls, pages, files: [...parts.shellFiles] }
+  return { ...scanned, pages, files: [...parts.shellFiles] }
 }
 
 function sharedOf(group: FileGroup, context: ScanContext): SharedScan | null {
-  const controls = controlsIn(group.files, context.reader, context.translations)
-  if (controls.length === 0) return null
+  const scanned = scanFiles(group.files, context)
+  if (scanned.controls.length === 0) return null
   const pages = group.pages.map(n => context.routes[n].path)
-  return { controls, pages, files: group.files, main: mainFile(group.files, context) }
+  return { ...scanned, pages, files: group.files, main: mainFile(group.files, context) }
+}
+
+// A dialog shows on the pages that render a file that opens it.
+function dialogOf(file: string, walks: string[][], context: ScanContext): SharedScan {
+  const parents = context.dialogs.filter(d => d.file === file).map(d => d.parent)
+  const pages = context.routes.filter((_, n) => walks[n].some(f => parents.includes(f))).map(r => r.path)
+  return { ...scanFiles([file], context), pages, files: [file], main: file }
 }
 
 // Ties go to the first path in sort order, so the surface keeps its name whatever order the files were found in.
 function mainFile(files: string[], context: ScanContext): string {
-  const count = new Map(files.map(f => [f, controlsIn([f], context.reader, context.translations).length]))
+  const count = new Map(files.map(f => [f, scanFiles([f], context).controls.length]))
   return [...files].sort((a, b) => count.get(b)! - count.get(a)! || (a < b ? -1 : 1))[0]
 }
