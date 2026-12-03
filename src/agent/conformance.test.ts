@@ -59,7 +59,7 @@ describe('summary conformance', () => {
   it('matches graph-summary.txt', () => {
     const graph = loadConformanceGraph()
     const view = buildView(graph, { url: 'https://app.com/settings' })
-    const actions = runnableActions(graph, readConformanceJson<ActionManifest[]>('manifest.json'))
+    const actions = runnableActions(view, readConformanceJson<ActionManifest[]>('manifest.json'))
     expect(summarizeView(view, actions)).toBe(readConformanceText('graph-summary.txt'))
   })
 
@@ -67,7 +67,7 @@ describe('summary conformance', () => {
     it(c.name, () => {
       const graph = parseGraph(c.graph)
       const view = buildView(graph, { url: c.url, allow: denying(c.deny) })
-      expect(summarizeView(view, runnableActions(graph, c.manifest))).toBe(c.expected)
+      expect(summarizeView(view, runnableActions(view, c.manifest))).toBe(c.expected)
     })
   }
 })
@@ -104,7 +104,7 @@ describe('respond conformance', () => {
     it(c.name, () => {
       const graph = c.graph ? parseGraph(c.graph) : loadConformanceGraph()
       const view = buildView(graph, { url: c.url })
-      const context = { view, query: c.query, actions: runnableActions(graph, c.manifest ?? []), fileActions: graph.actions }
+      const context = { view, query: c.query, actions: runnableActions(view, c.manifest ?? []), fileActions: graph.actions }
       expect(respond(parseDecision(c.decision), context)).toEqual(c.expected)
     })
   }

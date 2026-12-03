@@ -10,7 +10,8 @@ import { translatorFor, type Translations } from './i18n'
 
 export type InspectOptions = { reader?: SourceReader; translations?: Translations | null }
 
-export type ShellScan = { controls: Control[]; pages: string[] }
+// `files` are the shared components the shell's controls come from.
+export type ShellScan = { controls: Control[]; pages: string[]; files: string[] }
 
 export type AppScan = { pages: InspectedRoute[]; shell: ShellScan | null }
 
@@ -124,5 +125,5 @@ function shellOf(parts: ShellParts, reader: SourceReader, translations: Translat
   const controls = controlsIn(parts.shared, reader, translations)
   if (controls.length === 0) return null
   const pages = parts.routes.filter((_, n) => parts.walks[n].some(f => parts.shared.has(f))).map(r => r.path)
-  return { controls, pages }
+  return { controls, pages, files: [...parts.shared] }
 }

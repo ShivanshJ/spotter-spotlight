@@ -65,7 +65,7 @@ export function parseManifest(raw: unknown): ActionManifest[] {
 export async function answerMessage(client: ChatClient, graph: Graph, input: AgentInput): Promise<AgentAnswer> {
   const started = Date.now()
   const view = buildView(graph, { url: input.url, allow: input.allow })
-  const actions = runnableActions(graph, input.actions)
+  const actions = runnableActions(view, input.actions)
   const decision = await askAgent(client, {
     model: input.model ?? DEFAULT_MODEL,
     system: buildAgentPrompt(summarizeView(view, actions)),

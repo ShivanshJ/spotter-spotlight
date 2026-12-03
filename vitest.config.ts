@@ -5,14 +5,14 @@ export default defineConfig({
     projects: [
       {
         test: {
-          include: ['src/widget/**/*.test.ts'],
+          include: ['src/widget/**/*.test.ts', 'src/simulation/**/*.test.ts'],
           environment: 'happy-dom',
         },
       },
       {
         test: {
           include: ['src/**/*.test.ts', 'eslint-rules/**/*.test.js'],
-          exclude: ['src/widget/**/*.test.ts'],
+          exclude: ['src/widget/**/*.test.ts', 'src/simulation/**/*.test.ts'],
           environment: 'node',
         },
       },

@@ -30,7 +30,7 @@ def test_respond_cases(case):
     graph = parse_graph(case["graph"]) if "graph" in case else GRAPH
     view = build_view(graph, case.get("url"))
     manifest = [ActionManifest.model_validate(m) for m in case.get("manifest", [])]
-    actions = runnable_actions(graph, manifest)
+    actions = runnable_actions(view, manifest)
     context = RespondContext(view=view, query=case["query"], actions=actions, file_actions=graph.actions)
     assert _json_text(respond(parse_decision(case["decision"]), context)) == _json_text(case["expected"])
 

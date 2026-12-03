@@ -8,6 +8,8 @@ const MAX_PARENTS = 3
 const MAX_CRUMB_PARENTS = 2
 
 export type StepTarget = { page: Page; elementId?: string }
+// A control to press. `page` is the page to go to first; none when the control is reached from the user's page.
+export type PressTarget = { located: Located; page?: Page }
 
 function linkStep(page: Page): NavigateStep {
   return { selector: `a[href="${page.path}"]`, description: `Go to ${titleOf(page)}`, interactionType: 'click', path: page.path }
@@ -73,6 +75,24 @@ export function breadcrumb(view: View, page: Page): string[] {
 
 function messageOnPage(crumbs: string[], located: Located | null): string {
   return located ? `Here it is: ${located.element.label}.` : `You're already on ${crumbs[crumbs.length - 1]}.`
+}
+
+// The user asked for what the click does, so the control itself is pressed.
+function pressThrough(context: PageContext, located: Located): NavigateStep[] {
+  const steps = stepsThrough(context, located)
+  return [...steps.slice(0, -1), { ...steps[steps.length - 1], interactionType: 'press' }]
+}
+
+export function pressReply(view: View, target: PressTarget, message: string): NavigateReply {
+  const page = target.page ?? view.current.page
+  const context = target.page ? pageContext(view, target.page) : currentContext(view)
+  return {
+    type: 'navigate',
+    message,
+    steps: [...(target.page ? stepsToPage(view, target.page) : []), ...pressThrough(context, target.located)],
+    path: page.path,
+    breadcrumb: breadcrumb(view, page),
+  }
 }
 
 export function navigateReply(view: View, target: StepTarget): NavigateReply {

@@ -33,6 +33,16 @@ describe('parseGraph', () => {
     expect(() => parseGraph(pages(['/x', '/a'], ['/b', '/a'], ['/a', '/b']))).toThrow('Parent cycle: /b → /a → /b')
   })
 
+  it('rejects a click action without an element', () => {
+    const graph = { version: '1', pages: [], actions: [{ name: 'log_out', description: 'Log out', run: 'click' }] }
+    expect(() => parseGraph(graph)).toThrow('Action log_out: run "click" needs an element')
+  })
+
+  it('keeps a run kind it does not know', () => {
+    const graph = parseGraph({ version: '1', pages: [], actions: [{ name: 'a', description: 'A', run: 'submit' }] })
+    expect(graph.actions[0].run).toBe('submit')
+  })
+
   it('allows a parent that names no page and a chain that ends', () => {
     expect(() => parseGraph({ version: '1', pages: [{ path: '/a', parent: '/gone' }, { path: '/b', parent: '/a' }] })).not.toThrow()
   })

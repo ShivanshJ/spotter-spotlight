@@ -86,7 +86,7 @@ async def answer_message(client: Any, graph: Graph, request: AgentInput) -> Resp
     """The ``Responded`` dict plus ``latencyMs``, and ``path`` when the answer navigates."""
     started = time.monotonic()
     view = build_view(graph, request.url, request.allow)
-    actions = runnable_actions(graph, request.actions)
+    actions = runnable_actions(view, request.actions)
     agent_request = AgentRequest(
         model=request.model or DEFAULT_MODEL,
         system=build_agent_prompt(summarize_view(view, actions)),

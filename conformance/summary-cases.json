@@ -754,5 +754,273 @@
       ]
     },
     "expected": "Pages:\n  - /a: \"A\"\n      controls: account \"Account\" (button, opens account_menu)\n  - /b: \"B\"\n\nShared controls:\n  account_menu:\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  (none)"
+  },
+  {
+    "name": "click actions that can be reached follow the manifest's, once per name",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/home",
+          "title": "Home"
+        },
+        {
+          "path": "/notifications",
+          "title": "Notifications",
+          "elements": [
+            {
+              "id": "mark_all_read",
+              "label": "Mark all read",
+              "role": "button"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "shell",
+          "elements": [
+            {
+              "id": "account",
+              "label": "Account",
+              "role": "button",
+              "opens": "menu"
+            }
+          ]
+        },
+        {
+          "id": "menu",
+          "elements": [
+            {
+              "id": "log_out",
+              "label": "Log out",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "log_out",
+          "description": "Log out of your account",
+          "element": "log_out",
+          "run": "click"
+        },
+        {
+          "name": "mark_all_read",
+          "description": "Mark all notifications as read",
+          "page": "/notifications",
+          "element": "mark_all_read",
+          "run": "click"
+        },
+        {
+          "name": "gone",
+          "description": "Press a control that is gone",
+          "page": "/notifications",
+          "element": "nope",
+          "run": "click"
+        },
+        {
+          "name": "later",
+          "description": "A run kind this version does not know",
+          "element": "log_out",
+          "run": "submit"
+        }
+      ]
+    },
+    "url": "https://app.com/home",
+    "manifest": [
+      {
+        "name": "change",
+        "description": "Change it"
+      },
+      {
+        "name": "log_out",
+        "description": "Sign out"
+      }
+    ],
+    "expected": "User is on: /home \"Home\"\n\nPages:\n  - /home: \"Home\"\n  - /notifications: \"Notifications\"\n      controls: mark_all_read \"Mark all read\" (button)\n\nShared controls:\n  shell (every page):\n      controls: account \"Account\" (button, opens menu)\n  menu:\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  - change: Change it\n  - log_out: Log out of your account\n  - mark_all_read: Mark all notifications as read [in the UI: /notifications]"
+  },
+  {
+    "name": "a click action whose page is filtered out is left out",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/home",
+          "title": "Home"
+        },
+        {
+          "path": "/notifications",
+          "title": "Notifications",
+          "elements": [
+            {
+              "id": "mark_all_read",
+              "label": "Mark all read",
+              "role": "button"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "shell",
+          "elements": [
+            {
+              "id": "account",
+              "label": "Account",
+              "role": "button",
+              "opens": "menu"
+            }
+          ]
+        },
+        {
+          "id": "menu",
+          "elements": [
+            {
+              "id": "log_out",
+              "label": "Log out",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "log_out",
+          "description": "Log out of your account",
+          "element": "log_out",
+          "run": "click"
+        },
+        {
+          "name": "mark_all_read",
+          "description": "Mark all notifications as read",
+          "page": "/notifications",
+          "element": "mark_all_read",
+          "run": "click"
+        },
+        {
+          "name": "gone",
+          "description": "Press a control that is gone",
+          "page": "/notifications",
+          "element": "nope",
+          "run": "click"
+        },
+        {
+          "name": "later",
+          "description": "A run kind this version does not know",
+          "element": "log_out",
+          "run": "submit"
+        }
+      ]
+    },
+    "url": "https://app.com/home",
+    "deny": [
+      "/notifications"
+    ],
+    "expected": "User is on: /home \"Home\"\n\nPages:\n  - /home: \"Home\"\n\nShared controls:\n  shell (every page):\n      controls: account \"Account\" (button, opens menu)\n  menu:\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  - log_out: Log out of your account"
+  },
+  {
+    "name": "a surface click action whose id a page's own control shadows is left out",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/a",
+          "elements": [
+            {
+              "id": "log_out",
+              "label": "Log out of this page",
+              "role": "button"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "menu",
+          "elements": [
+            {
+              "id": "log_out",
+              "label": "Log out",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "log_out",
+          "description": "Log out of your account",
+          "element": "log_out",
+          "run": "click"
+        }
+      ]
+    },
+    "url": "https://app.com/a",
+    "expected": "User is on: /a \"A\"\n\nPages:\n  - /a: \"A\"\n      controls: log_out \"Log out of this page\" (button)\n\nShared controls:\n  menu (every page):\n      controls: log_out \"Log out\" (menuitem)\n\nActions:\n  (none)"
+  },
+  {
+    "name": "a surface click action whose id another surface also uses is left out",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/projects/:projectId",
+          "title": "Project",
+          "elements": [
+            {
+              "id": "project_actions",
+              "label": "Project actions",
+              "role": "button",
+              "opens": "proj_menu"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "app_shell",
+          "elements": [
+            {
+              "id": "account",
+              "label": "Account",
+              "role": "button",
+              "opens": "acct_menu"
+            }
+          ]
+        },
+        {
+          "id": "proj_menu",
+          "elements": [
+            {
+              "id": "remove",
+              "label": "Remove project",
+              "role": "menuitem"
+            }
+          ]
+        },
+        {
+          "id": "acct_menu",
+          "elements": [
+            {
+              "id": "remove",
+              "label": "Remove account",
+              "role": "menuitem"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "remove_account",
+          "description": "Remove your account",
+          "element": "remove",
+          "run": "click"
+        }
+      ]
+    },
+    "url": "https://app.com/projects/5",
+    "expected": "User is on: /projects/5 \"Project\"\n\nPages:\n  - /projects/5: \"Project\"\n      controls: project_actions \"Project actions\" (button, opens proj_menu)\n\nShared controls:\n  app_shell (every page):\n      controls: account \"Account\" (button, opens acct_menu)\n  proj_menu:\n      controls: remove \"Remove project\" (menuitem)\n  acct_menu:\n      controls: remove \"Remove account\" (menuitem)\n\nActions:\n  (none)"
   }
 ]

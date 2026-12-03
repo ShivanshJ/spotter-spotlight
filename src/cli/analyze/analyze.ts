@@ -1,17 +1,16 @@
 import path from 'path'
 import { detectAnalyzer } from './analyzers/registry'
 import { extractRoutes, type RouteFileSpec } from './analyzers/route-config'
-import { enrichRoutes, type EnrichOptions } from './enrich'
+import { enrichRoutes, enrichShell, type EnrichOptions } from './enrich'
 import { inspectApp, SourceReader, type InspectedRoute, type ShellScan } from './page-inspect'
 import { loadTranslations, type Translations } from './i18n'
 import { nameVerdict, ruleVerdict } from './navigable'
-import { SHELL_ID, writeGraph, type PageDraft } from './config-writer'
+import { SHELL_ID, writeGraph, type PageDraft, type ShellDraft, type WriteResult } from './config-writer'
 import { isGenerated } from './elements'
 import { listWithMore, plural, relativeTo } from '../util'
 import { displayPath } from '../command'
 import { DEFAULT_MODEL, type LLMConfig } from '../../llm/client'
 import type { DiscoveredRoute } from './analyzers/types'
-import type { Graph } from '../../graph/schema'
 
 export type AnalyzeOptions = {
   rootDir: string
@@ -137,19 +136,27 @@ class AnalyzeRun {
     console.log('\n(dry run: nothing written)')
   }
 
-  private async enrichAndWrite(pages: InspectedRoute[], shell: ShellScan | null): Promise<Graph> {
+  private async enrichAndWrite(pages: InspectedRoute[], shell: ShellScan | null): Promise<WriteResult> {
     const { llmConfig, rootDir, client, outputPath } = this.options
     if (llmConfig && pages.length) this.log(`  Reading pages with ${llmConfig.model ?? DEFAULT_MODEL}...`)
-    const { insights, failures } = await enrichRoutes(pages, llmConfig, { rootDir, reader: this.reader, client })
+    const { insights, failures, accessDenied } = await enrichRoutes(pages, llmConfig, { rootDir, reader: this.reader, client })
     if (failures.length) {
       this.log(`! The model failed on ${plural(failures.length, 'page')}: ${failures[0].error}`)
       this.log('  Those pages got placeholder descriptions. Check your key, SPOTTER_LLM_BASE_URL and SPOTTER_LLM_MODEL, then re-run.')
     }
     const drafts: PageDraft[] = pages.map(r => ({ ...r, ...insights.get(r.path)! }))
-    return writeGraph(drafts, { outputPath, rootDir, shell })
+    const shellDraft = shell && await this.enrichShell(shell, accessDenied ? null : llmConfig)
+    return writeGraph(drafts, { outputPath, rootDir, shell: shellDraft })
   }
 
-  private printSummary(graph: Graph): void {
+  private async enrichShell(shell: ShellScan, llmConfig: LLMConfig | null): Promise<ShellDraft> {
+    const { rootDir, client } = this.options
+    const { notes, error } = await enrichShell(shell, llmConfig, { rootDir, reader: this.reader, client })
+    if (error) this.log(`! The model failed on the app shell: ${error}`)
+    return { ...shell, ...notes }
+  }
+
+  private printSummary({ graph, newActions }: WriteResult): void {
     const hidden = graph.pages.filter(p => p.hidden === true)
     this.log(`✓ ${plural(graph.pages.length - hidden.length, 'page')}, ${hidden.length} hidden`)
     if (hidden.length) {
@@ -159,6 +166,8 @@ class AnalyzeRun {
     const onPages = graph.pages.reduce((n, p) => n + (p.elements?.length ?? 0), 0)
     const shared = graph.surfaces.find(s => s.id === SHELL_ID)?.elements.length ?? 0
     this.log(`✓ ${plural(onPages, 'control')} on pages, ${shared} shared (app shell)`)
+    const clicks = graph.actions.filter(a => a.run === 'click').length
+    this.log(`✓ ${plural(clicks, 'click action')} (${newActions} new): buttons Spotter presses when asked`)
     if (hidden.length) this.log('  Hidden pages stay in the config with "hidden": true. Set it to false to show one.')
     const rulesOnly = !this.options.llmConfig
     this.log(`✓ Written to ${displayPath(this.options.outputPath)}${rulesOnly ? ' (rules only)' : ''}`)

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fsp from 'fs/promises'
 import path from 'path'
 import os from 'os'
-import { hasReviewedPages, writeGraph, type PageDraft } from './config-writer'
+import { hasReviewedPages, writeGraph, type PageDraft, type ShellDraft } from './config-writer'
 import { parseGraph } from '../../graph/load'
 import type { Control } from './analyzers/extract'
 
@@ -22,6 +22,7 @@ function draft(routePath: string, extra: Partial<PageDraft> = {}): PageDraft {
     keywords: [],
     controlDescriptions: {},
     revealing: [],
+    doing: {},
     ...extra,
   }
 }
@@ -39,8 +40,10 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-const write = (drafts: PageDraft[], shell: { controls: Control[]; pages: string[] } | null = null) =>
-  writeGraph(drafts, { outputPath, rootDir: '/app', shell })
+type ShellInput = Pick<ShellDraft, 'controls' | 'pages'> & Partial<ShellDraft>
+
+const write = (drafts: PageDraft[], shell: ShellInput | null = null) =>
+  writeGraph(drafts, { outputPath, rootDir: '/app', shell: shell && { files: [], controlDescriptions: {}, revealing: [], doing: {}, ...shell } })
 
 async function readFile(): Promise<Record<string, unknown> & { pages: Record<string, unknown>[] }> {
   return JSON.parse(await fsp.readFile(outputPath, 'utf-8'))
@@ -233,6 +236,100 @@ describe('writeGraph', () => {
   it('lists the pages app_shell covers when it is not all of them', async () => {
     await write([draft('/'), draft('/login')], { controls: [menu], pages: ['/'] })
     expect(((await readFile()).surfaces as Record<string, unknown>[])[0].on).toEqual(['/'])
+  })
+})
+
+describe('writeGraph click actions', () => {
+  const logOut: Control = { key: 'logOut', selector: 'role=button[name="Log out"]', label: 'Log out', role: 'button' }
+  const markRead: Control = { key: 'markAllRead', selector: '#read', label: 'Mark all read', role: 'button' }
+  const remove: Control = { key: 'remove', selector: '#remove', label: 'Remove', role: 'button' }
+  const shell = { controls: [logOut], pages: ['/inbox'], doing: { log_out: 'Log out of your account' } }
+  const inbox = draft('/inbox', { controls: [markRead], doing: { mark_all_read: 'Mark all notifications as read' } })
+  const actions = async () => (await readFile()).actions as Record<string, unknown>[]
+
+  it('writes a click action for each page and shell control the model says completes a change', async () => {
+    await write([inbox], shell)
+    expect(await actions()).toEqual([
+      { name: 'log_out', description: 'Log out of your account', element: 'log_out', run: 'click' },
+      { name: 'mark_all_read', description: 'Mark all notifications as read', page: '/inbox', element: 'mark_all_read', run: 'click' },
+    ])
+  })
+
+  it('describes shell elements with the model, keeping a prior description', async () => {
+    await write([inbox], { ...shell, controlDescriptions: { log_out: 'Sign out' } })
+    await write([inbox], { ...shell, controlDescriptions: { log_out: 'Changed' } })
+    const [appShell] = (await readFile()).surfaces as { elements: Record<string, unknown>[] }[]
+    expect(appShell.elements[0].description).toBe('Sign out')
+  })
+
+  it('keeps a prior action exactly as written and adds new ones after the existing actions', async () => {
+    await write([inbox])
+    await editFile(raw => {
+      const [markAll] = raw.actions as Record<string, unknown>[]
+      delete markAll.run
+      markAll.description = 'Hand written'
+      ;(raw.actions as unknown[]).unshift({ name: 'invite', description: 'Invite a teammate' })
+    })
+    await write([inbox], shell)
+    expect((await actions()).map(a => [a.name, a.description, a.run])).toEqual([
+      ['invite', 'Invite a teammate', undefined],
+      ['mark_all_read', 'Hand written', undefined],
+      ['log_out', 'Log out of your account', 'click'],
+    ])
+  })
+
+  it('does not add an action whose control a renamed prior action already presses', async () => {
+    await write([inbox])
+    await editFile(raw => { (raw.actions as Record<string, unknown>[])[0].name = 'clear_unread' })
+    await write([inbox])
+    expect((await actions()).map(a => a.name)).toEqual(['clear_unread'])
+  })
+
+  it('does not add an action whose name a prior action already uses', async () => {
+    await write([draft('/')])
+    await editFile(raw => { raw.actions = [{ name: 'log_out', description: 'Registered in code' }] })
+    await write([draft('/')], shell)
+    expect(await actions()).toEqual([{ name: 'log_out', description: 'Registered in code' }])
+  })
+
+  it('suffixes the page to a name an earlier page already took', async () => {
+    const removing = (routePath: string) => draft(routePath, { controls: [remove], doing: { remove: `Remove on ${routePath}` } })
+    await write([removing('/projects/:id'), removing('/teams/:id')])
+    expect((await actions()).map(a => [a.name, a.page])).toEqual([['remove', '/projects/:id'], ['remove_teams_id', '/teams/:id']])
+  })
+
+  it('gives a control found on a later run a new name instead of losing it to a prior name', async () => {
+    const removing = (routePath: string) => draft(routePath, { controls: [remove], doing: { remove: `Remove on ${routePath}` } })
+    await write([draft('/projects/:id', { controls: [remove] }), removing('/teams/:id')])
+    await write([removing('/projects/:id'), removing('/teams/:id')])
+    expect((await actions()).map(a => [a.name, a.page])).toEqual([['remove', '/teams/:id'], ['remove_projects_id', '/projects/:id']])
+  })
+
+  it('numbers a shell action whose name a prior action for another control uses', async () => {
+    await write([draft('/')])
+    await editFile(raw => { raw.actions = [{ name: 'log_out', description: 'Other', page: '/', element: 'log_out' }] })
+    await write([draft('/')], shell)
+    expect((await actions()).map(a => a.name)).toEqual(['log_out', 'log_out_2'])
+  })
+
+  it('writes no click action for a hidden page', async () => {
+    await write([{ ...inbox, hidden: true, hiddenReason: 'Internal' }])
+    expect(await actions()).toEqual([])
+  })
+
+  it('counts the click actions this run added', async () => {
+    expect((await write([inbox], shell)).newActions).toBe(2)
+    expect((await write([inbox], shell)).newActions).toBe(0)
+  })
+
+  it('skips a shell action when another surface uses the same element id', async () => {
+    await write([inbox], shell)
+    await editFile(raw => {
+      raw.actions = []
+      ;(raw.surfaces as unknown[]).push({ id: 'help_menu', elements: [{ id: 'log_out', label: 'Log out' }] })
+    })
+    await write([inbox], shell)
+    expect((await actions()).map(a => a.name)).toEqual(['mark_all_read'])
   })
 })
 

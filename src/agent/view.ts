@@ -8,9 +8,18 @@ import type { Graph, GraphElement, Page } from '../graph/schema'
 // `opened` holds the ids of surfaces some element opens, worked out on the full graph, so a surface
 // whose opener sits on a page this user can't see is not mistaken for one shown on every page.
 //
+// `surfacesWith` maps an element id to the surfaces that hold it, also on the full graph: ids are
+// unique only within a page or surface, and the view drops some links, which could hide a repeat.
+//
 // `current` is the full-graph page the user is on, even when it is hidden or filtered out, because
 // navigation starts from it. Its links to pages the user can't see are cut like every other page's.
-export type View = { graph: Graph; patternOf: Map<string, string>; opened: Set<string>; current: { page: Page; pattern: string } }
+export type View = {
+  graph: Graph
+  patternOf: Map<string, string>
+  opened: Set<string>
+  surfacesWith: Map<string, string[]>
+  current: { page: Page; pattern: string }
+}
 export type ViewOptions = { url?: string; allow?: (page: Page) => boolean }
 
 type Concrete = (path: string) => string | null
@@ -87,6 +96,14 @@ function currentOf(graph: Graph, pathname: string, concrete: Concrete): View['cu
   return { page: concretePage(page, pathname, concrete), pattern: match.pattern }
 }
 
+function surfacesWithElements(graph: Graph): Map<string, string[]> {
+  const holders = new Map<string, string[]>()
+  for (const surface of graph.surfaces) {
+    for (const id of new Set(surface.elements.map(e => e.id))) holders.set(id, [...(holders.get(id) ?? []), surface.id])
+  }
+  return holders
+}
+
 export function buildView(graph: Graph, options: ViewOptions = {}): View {
   const pathname = currentPathname(options.url)
   const staticPaths = new Set(graph.pages.map(p => p.path).filter(p => !isDynamic(p)))
@@ -108,6 +125,7 @@ export function buildView(graph: Graph, options: ViewOptions = {}): View {
     graph: { ...graph, pages: withoutAbsentParents(collected), surfaces },
     patternOf,
     opened: openedSurfaces(graph),
+    surfacesWith: surfacesWithElements(graph),
     current: currentOf(trimmed, pathname, concrete),
   }
 }
@@ -127,4 +145,9 @@ export function currentPage(view: View): Page | undefined {
 
 export function pathOfPattern(view: View, pattern: string): string | undefined {
   return [...view.patternOf].find(([, candidate]) => candidate === pattern)?.[0]
+}
+
+export function pageOfPattern(view: View, pattern: string): Page | undefined {
+  const path = pathOfPattern(view, pattern)
+  return path === undefined ? undefined : view.graph.pages.find(p => p.path === path)
 }

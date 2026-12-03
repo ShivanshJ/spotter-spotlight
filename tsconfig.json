@@ -13,5 +13,5 @@
     "lib": ["esnext", "dom", "dom.iterable"]
   },
   "include": ["src"],
-  "exclude": ["node_modules", "dist", "**/__fixtures__/**", "**/*.test.ts"]
+  "exclude": ["node_modules", "dist", "**/__fixtures__/**", "src/simulation/demo-app/**", "**/*.test.ts"]
 }

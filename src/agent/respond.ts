@@ -3,9 +3,10 @@ import { findBySelector, findElement, selectorOf, titleOf, type Located } from '
 import type { GraphAction, GraphElement, Page, Param } from '../graph/schema'
 import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
 import type { ModelFailure } from './model'
-import { navigateReply } from './steps'
+import { clickTarget } from './actions'
+import { navigateReply, pressReply, type PressTarget } from './steps'
 import type { AgentResponse, NavigateReply, Offered, RunReply } from './types'
-import { currentContext, currentPage, pageContext, pathOfPattern, type View } from './view'
+import { currentContext, currentPage, pageContext, pageOfPattern, type View } from './view'
 
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
 export const MODEL_FAILED = "I can't answer right now. Please try again in a moment."
@@ -93,14 +94,41 @@ function resolveGo(decision: GoDecision, context: RespondContext): Outcome {
 // An action the app has not implemented is shown where the graph says it lives.
 function resolveWhereItLives(decision: DoDecision, context: RespondContext): Outcome {
   const file = context.fileActions.find(a => a.name === decision.action)
-  const path = file?.page ? pathOfPattern(context.view, file.page) : undefined
-  const page = path ? context.view.graph.pages.find(p => p.path === path) : undefined
+  const page = file?.page ? pageOfPattern(context.view, file.page) : undefined
   return page ? withLabel(goTo(context, page, file?.element), decision.label) : null
+}
+
+const ENDS_SENTENCE = /[.!?]$/
+
+function sentence(text: string): string {
+  return ENDS_SENTENCE.test(text) ? text : `${text}.`
+}
+
+// The page the press ends on, as written in the graph. None in place on a page outside the view.
+function pressRoute(view: View, target: PressTarget): string | undefined {
+  if (target.page) return view.patternOf.get(target.page.path) ?? target.page.path
+  return currentPage(view) ? view.current.pattern : undefined
+}
+
+// A click action takes no args: pressing the control is the whole action.
+function resolveClick(action: GraphAction, label: string | undefined, context: RespondContext): Outcome {
+  const { view } = context
+  const target = clickTarget(view, action)
+  if (!target) return null
+  const routePath = pressRoute(view, target)
+  return {
+    reply: pressReply(view, target, sentence(action.description)),
+    label: label ?? action.description,
+    ...(routePath ? { routePath } : {}),
+    action,
+    element: target.located.element.id,
+  }
 }
 
 function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
   const action = context.actions.find(a => a.name === decision.action)
   if (!action) return resolveWhereItLives(decision, context)
+  if (action.run === 'click') return resolveClick(action, decision.label, context)
   const checked = checkArgs(action, decision.args)
   if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
   return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, action }
@@ -120,9 +148,9 @@ function offeredOf(resolved: Resolved): Offered {
   return { ...(resolved.routePath ? { routePath: resolved.routePath } : {}), ...(resolved.action ? { actionName: resolved.action.name } : {}) }
 }
 
-function confirmOffer(action: GraphAction, run: RunReply): Responded {
+function confirmOffer(action: GraphAction, reply: NavigateReply | RunReply): Responded {
   return {
-    response: { type: 'offer', message: `${action.description}?`, choices: [{ label: 'Yes', reply: run }] },
+    response: { type: 'offer', message: `${action.description}?`, choices: [{ label: 'Yes', reply }] },
     offered: [{ actionName: action.name }],
   }
 }
@@ -132,15 +160,16 @@ function single(decision: ChoiceDecision, context: RespondContext): Responded {
   const outcome = resolve(decision, context)
   if (!outcome) return answer(NOT_FOUND)
   if ('message' in outcome) return answer(outcome.message)
-  if (outcome.action?.confirm && outcome.reply.type === 'run') return confirmOffer(outcome.action, outcome.reply)
+  if (outcome.action?.confirm) return confirmOffer(outcome.action, outcome.reply)
   return { response: outcome.reply, ...metaOf(outcome) }
 }
 
-// Two choices that do the same thing: the same page and control, or the same action with the same args.
+// Two choices that do the same thing: the same page and control (pressed by the same action, or
+// only reached), or the same action with the same args.
 function replyKey(resolved: Resolved): string {
   const { reply } = resolved
   return reply.type === 'navigate'
-    ? JSON.stringify(['navigate', reply.path, resolved.element ?? null])
+    ? JSON.stringify(['navigate', reply.path, resolved.element ?? null, resolved.action?.name ?? null])
     : JSON.stringify(['run', reply.action, reply.args])
 }
 

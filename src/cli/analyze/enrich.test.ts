@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { enrichRoutes, toInsight, buildPagePrompt } from './enrich'
+import { enrichRoutes, enrichShell, toInsight, buildPagePrompt, buildShellPrompt } from './enrich'
 import { SourceReader, type InspectedRoute } from './page-inspect'
 
 function route(path: string, extra: Partial<InspectedRoute> = {}): InspectedRoute {
@@ -52,6 +52,7 @@ describe('toInsight', () => {
       keywords: [],
       controlDescriptions: { upgrade_plan_button: 'Upgrade or downgrade' },
       revealing: [],
+      doing: {},
     })
   })
 
@@ -76,6 +77,61 @@ describe('toInsight', () => {
       revealing: ['add_rule', 'filters', 'more'],
       controlDescriptions: { filters: 'Filter the list', save: 'Save changes' },
     })
+  })
+
+  it('keeps what a click does, with or without a description', () => {
+    const controls = [
+      { key: 'logOut', selector: '#out', label: 'Log out', role: 'button' },
+      { key: 'markAllRead', selector: '#read', label: 'Mark all read', role: 'button' },
+    ]
+    const insight = toInsight({
+      navigable: true,
+      description: 'd',
+      controls: [
+        { id: 'log_out', does: '  Log out of\nyour account ' },
+        { id: 'mark_all_read', description: 'Clear the unread badge', does: 'Mark all notifications as read' },
+      ],
+    }, route('/inbox', { controls }))
+    expect(insight).toMatchObject({
+      doing: { log_out: 'Log out of your account', mark_all_read: 'Mark all notifications as read' },
+      controlDescriptions: { mark_all_read: 'Clear the unread badge' },
+    })
+  })
+
+  it('ignores a does that is not a non-empty string', () => {
+    const controls = ['a', 'b', 'c', 'd'].map(key => ({ key, selector: `#${key}`, label: key, role: 'button' }))
+    const insight = toInsight({
+      navigable: true,
+      description: 'd',
+      controls: [{ id: 'a', does: true }, { id: 'b', does: ' \n ' }, { id: 'c', does: ['x'] }, { id: 'd', description: 'D', does: null }],
+    }, route('/x', { controls }))
+    expect(insight).toMatchObject({ doing: {}, controlDescriptions: { d: 'D' } })
+  })
+
+  it('drops does from a control that reveals more UI', () => {
+    const controls = [{ key: 'menu', selector: '#menu', label: 'Menu', role: 'button' }]
+    const insight = toInsight({ navigable: true, description: 'd', controls: [{ id: 'menu', reveals: true, does: 'Open the menu' }] }, route('/x', { controls }))
+    expect(insight).toMatchObject({ revealing: ['menu'], doing: {} })
+  })
+
+  it('drops does from links and tabs', () => {
+    const controls = [
+      { key: 'teamLink', selector: '#team', label: 'Team', role: 'link', to: '/team' },
+      { key: 'plansTab', selector: '#plans', label: 'Plans', role: 'tab' },
+      { key: 'docs', selector: '#docs', label: 'Docs', role: 'button', to: '/docs' },
+    ]
+    const insight = toInsight({
+      navigable: true,
+      description: 'd',
+      controls: ['team_link', 'plans_tab', 'docs'].map(id => ({ id, does: 'Go' })),
+    }, route('/x', { controls }))
+    expect(insight.doing).toEqual({})
+  })
+
+  it('drops does from a control the code marks as revealing more UI', () => {
+    const controls = [{ key: 'menu', selector: '#menu', label: 'Menu', role: 'button', reveals: true }]
+    const insight = toInsight({ navigable: true, description: 'd', controls: [{ id: 'menu', does: 'Open the menu' }] }, route('/x', { controls }))
+    expect(insight.doing).toEqual({})
   })
 
   it('keeps at most 6 trimmed, unique keywords', () => {
@@ -141,7 +197,7 @@ describe('enrichRoutes', () => {
       null,
       options
     )
-    expect(insights.get('/billing')).toEqual({ hidden: false, description: 'Billing: Upgrade plan', keywords: [], controlDescriptions: {}, revealing: [] })
+    expect(insights.get('/billing')).toEqual({ hidden: false, description: 'Billing: Upgrade plan', keywords: [], controlDescriptions: {}, revealing: [], doing: {} })
     expect(insights.get('/paywall')?.hidden).toBe(true)
     expect(insights.get('/api/x')?.hiddenReason).toBe('API endpoint')
     expect(insights.get('/rules/:id')).toMatchObject({ hidden: false, description: 'Rules: Upgrade plan' })
@@ -178,6 +234,13 @@ describe('enrichRoutes', () => {
     expect(insights.get('/api/x')?.hiddenReason).toBe('API endpoint')
   })
 
+  it('says when the model refused access', async () => {
+    const authError = Object.assign(new Error('401'), { status: 401 })
+    const denied = await enrichRoutes([route('/a')], { apiKey: 'bad' }, { ...options, client: fakeClient(() => authError) as never })
+    const ok = await enrichRoutes([route('/a')], { apiKey: 'k' }, { ...options, client: fakeClient(() => ({ navigable: true, description: 'd' })) as never })
+    expect([denied.accessDenied, ok.accessDenied]).toEqual([true, false])
+  })
+
   it('falls back to placeholders and stops calling after an auth error', async () => {
     const authError = Object.assign(new Error('401 Incorrect API key'), { status: 401 })
     const client = fakeClient(() => authError)
@@ -187,6 +250,39 @@ describe('enrichRoutes', () => {
     expect(failures).toHaveLength(3)
     expect(failures[0].error).toBe('401 Incorrect API key')
     expect(insights.get('/b')?.description).toBe('B: Upgrade plan')
+  })
+})
+
+describe('enrichShell', () => {
+  const logOut = { key: 'logOut', selector: 'role=button[name="Log out"]', label: 'Log out', role: 'button' }
+  const shell = { controls: [logOut], pages: ['/a'], files: [] }
+
+  it('asks the model about the shell controls and keeps descriptions and what a click does', async () => {
+    const client = fakeClient(() => ({ controls: [{ id: 'log_out', description: 'Sign out', does: 'Log out of your account' }] }))
+    const { notes, error } = await enrichShell(shell, { apiKey: 'k' }, { ...options, client: client as never })
+    expect(error).toBeUndefined()
+    expect(client.prompts[0]).toContain('- log_out: button "Log out"')
+    expect(notes).toEqual({ controlDescriptions: { log_out: 'Sign out' }, doing: { log_out: 'Log out of your account' } })
+  })
+
+  it('without a key, asks nothing and notes nothing', async () => {
+    const client = fakeClient(() => ({}))
+    const { notes } = await enrichShell(shell, null, { ...options, client: client as never })
+    expect(client.prompts).toHaveLength(0)
+    expect(notes).toEqual({ controlDescriptions: {}, doing: {} })
+  })
+
+  it('reports a failed call and notes nothing', async () => {
+    const client = fakeClient(() => new Error('boom'))
+    const { notes, error } = await enrichShell(shell, { apiKey: 'k' }, { ...options, client: client as never })
+    expect(error).toBe('boom')
+    expect(notes.doing).toEqual({})
+  })
+
+  it('shows the shell code with its controls', () => {
+    const reader = { read: () => 'export function UserMenu() {}' } as never as SourceReader
+    const prompt = buildShellPrompt({ ...shell, files: ['/app/src/UserMenu.tsx'] }, { rootDir: '/app', reader })
+    expect(prompt).toContain('--- src/UserMenu.tsx\nexport function UserMenu() {}')
   })
 })
 

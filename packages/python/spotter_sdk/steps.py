@@ -2,6 +2,7 @@
 Spec: "Navigation steps" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
 """
 
+from dataclasses import dataclass
 from typing import Any
 
 from .graph import GraphElement, Page
@@ -21,6 +22,15 @@ _MAX_PARENTS = 3
 _MAX_CRUMB_PARENTS = 2
 
 Step = dict[str, Any]
+
+
+@dataclass
+class PressTarget:
+    """A control to press. ``page`` is the page to go to first; none when the control is reached from
+    the user's page."""
+
+    located: Located
+    page: Page | None = None
 
 
 def _link_step(page: Page) -> Step:
@@ -98,6 +108,25 @@ def breadcrumb(view: GraphView, page: Page) -> list[str]:
 
 def _message_on_page(crumbs: list[str], located: Located | None) -> str:
     return f"Here it is: {located.element.label}." if located else f"You're already on {crumbs[-1]}."
+
+
+def _press_through(context: PageContext, located: Located) -> list[Step]:
+    """The user asked for what the click does, so the control itself is pressed."""
+    steps = _steps_through(context, located)
+    return [*steps[:-1], {**steps[-1], "interactionType": "press"}]
+
+
+def press_reply(view: GraphView, target: PressTarget, message: str) -> dict[str, Any]:
+    page = target.page or view.current.page
+    context = page_context(view, target.page) if target.page else current_context(view)
+    to_page = _steps_to_page(view, target.page) if target.page else []
+    return {
+        "type": "navigate",
+        "message": message,
+        "steps": [*to_page, *_press_through(context, target.located)],
+        "path": page.path,
+        "breadcrumb": breadcrumb(view, page),
+    }
 
 
 def navigate_reply(view: GraphView, page: Page, element_id: str | None = None) -> dict[str, Any]:

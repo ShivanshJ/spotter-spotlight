@@ -147,7 +147,7 @@ Or with a script tag:
 <script>Spotter.init({ proxyUrl: '/api/spotter' })</script>
 ```
 
-Open your app, click **✦ Ask Spotter**, and ask for a page. Spotter clicks through the steps for you and points at the goal. Pass `mode: 'guided'` to highlight each step and wait for the user's click instead.
+Open your app, click **✦ Ask Spotter**, and ask for a page. Spotter clicks through the steps for you and points at the goal. Pass `mode: 'guided'` to highlight each step and wait for the user's click instead; the final press of an action (like **Log out**) is still clicked for them.
 
 Install `spotter-sdk` as a regular dependency (not `-D`) once the widget and endpoint import it.
 
@@ -296,6 +296,7 @@ Python: `LLMConfig(api_key=..., base_url=..., model=...)`. For the CLI, set `SPO
 - Shared UI (sidebar, user menu) lives under `surfaces`. The analyzer writes the `app_shell` surface; add menus and drawers with `opens`.
 - Re-runs keep reviewed descriptions, titles, `hidden`, element descriptions and a hand-set `reveals`, and rebuild elements from the scan. Elements the scan no longer finds are kept and listed so you can delete them.
 - If `analyze` marks a control `reveals` by mistake, set `"reveals": false` on it. Re-runs keep it.
+- `analyze` turns buttons whose click completes a change (Log out, Mark all read) into actions with `"run": "click"`, which Spotter presses when asked. To stop it pressing one, delete that action's `"run"`; re-runs keep the action as you left it.
 
 Full format: [docs/graph-format.md](docs/graph-format.md).
 
@@ -439,6 +440,16 @@ cd packages/python
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/ruff check . && .venv/bin/pytest
 ```
+
+`src/simulation/` runs the whole pipeline end to end in a test: `analyze` reads a small demo app with a scripted model, the proxy answers from the config it writes with a scripted agent, and the widget acts on the demo app's pages in happy-dom. To ask a real model the same questions (needs an LLM key, not run in CI):
+
+```bash
+npm run build
+node dist/cli/cli.js analyze --root src/simulation/demo-app --output /tmp/spotter-simulation.json
+node dist/cli/cli.js eval src/simulation/questions.csv --config /tmp/spotter-simulation.json
+```
+
+`eval` has no `routeFilter`, so the non-admin question stays in the test only.
 
 To try your local build in another project without publishing: `node /path/to/this/repo/dist/cli/cli.js analyze` (or `dev`), and `pip install -e "/path/to/this/repo/packages/python[fastapi]"`. In a pnpm project, use `pnpm add /path/to/this/repo`; npm can't install into a pnpm `node_modules`.
 

@@ -24,11 +24,14 @@ class GraphView:
     """``opened`` is worked out on the full graph, so a surface whose opener sits on a page this user
     can't see is not mistaken for one shown on every page. ``current`` is the full-graph page the user
     is on, even when it is hidden or filtered out, because navigation starts from it. Its links to
-    pages the user can't see are cut like every other page's."""
+    pages the user can't see are cut like every other page's. ``surfaces_with`` maps an element id to
+    the surfaces that hold it, also on the full graph: ids are unique only within a page or surface, and
+    the view drops some links, which could hide a repeat."""
 
     graph: Graph
     pattern_of: dict[str, str]
     opened: set[str]
+    surfaces_with: dict[str, list[str]]
     current: Current
 
 
@@ -101,6 +104,14 @@ def _current_of(graph: Graph, pathname: str, concrete: Concrete) -> Current:
     return Current(_concrete_page(page, pathname, concrete), match.pattern)
 
 
+def _surfaces_with_elements(graph: Graph) -> dict[str, list[str]]:
+    holders: dict[str, list[str]] = {}
+    for surface in graph.surfaces:
+        for element_id in dict.fromkeys(e.id for e in surface.elements):
+            holders.setdefault(element_id, []).append(surface.id)
+    return holders
+
+
 def build_view(graph: Graph, url: str | None = None, allow: Callable[[Page], bool] | None = None) -> GraphView:
     pathname = current_pathname(url)
     static_paths = {p.path for p in graph.pages if not is_dynamic(p.path)}
@@ -126,6 +137,7 @@ def build_view(graph: Graph, url: str | None = None, allow: Callable[[Page], boo
         graph=graph.model_copy(update={"pages": _without_absent_parents(collected), "surfaces": surfaces}),
         pattern_of=pattern_of,
         opened=opened_surfaces(graph),
+        surfaces_with=_surfaces_with_elements(graph),
         current=_current_of(trimmed, pathname, concrete),
     )
 
@@ -145,3 +157,8 @@ def current_page(view: GraphView) -> Page | None:
 
 def path_of_pattern(view: GraphView, pattern: str) -> str | None:
     return next((path for path, candidate in view.pattern_of.items() if candidate == pattern), None)
+
+
+def page_of_pattern(view: GraphView, pattern: str) -> Page | None:
+    path = path_of_pattern(view, pattern)
+    return None if path is None else next((p for p in view.graph.pages if p.path == path), None)

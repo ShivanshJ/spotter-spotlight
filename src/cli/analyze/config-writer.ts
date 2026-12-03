@@ -1,18 +1,23 @@
 import fsp from 'fs/promises'
 import path from 'path'
 import { loadGraph, parseGraph } from '../../graph/load'
-import { ElementSchema, PageSchema, SurfaceSchema, type Graph, type GraphElement, type Page, type Surface } from '../../graph/schema'
+import { ElementSchema, PageSchema, SurfaceSchema, type Graph, type GraphAction, type GraphElement, type Page, type Surface } from '../../graph/schema'
+import { claimId, snakeCase } from '../../graph/ids'
 import { errorMessage } from '../../errors'
 import { deriveReachableFrom } from './reachability'
 import { isGenerated, toElements } from './elements'
 import { displayPath } from '../command'
 import { plural, relativeTo } from '../util'
-import type { PageInsight } from './enrich'
+import type { PageInsight, ShellNotes } from './enrich'
 import type { InspectedRoute, ShellScan } from './page-inspect'
 
 export type PageDraft = InspectedRoute & PageInsight
 
-export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellScan | null }
+export type ShellDraft = ShellScan & ShellNotes
+
+export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellDraft | null }
+
+export type WriteResult = { graph: Graph; newActions: number }
 
 export const SHELL_ID = 'app_shell'
 const SHELL_DESCRIPTION = 'Shared navigation and menus'
@@ -114,9 +119,9 @@ function mergePage(draft: PageDraft, context: MergeContext): Page {
   })
 }
 
-function shellSurface(shell: ShellScan, prior: Surface | undefined, pagePaths: string[]): Surface {
+function shellSurface(shell: ShellDraft, prior: Surface | undefined, pagePaths: string[]): Surface {
   const everyPage = pagePaths.every(p => shell.pages.includes(p))
-  const elements = toElements(shell.controls, describedById(prior?.elements))
+  const elements = toElements(shell.controls, { ...shell.controlDescriptions, ...describedById(prior?.elements) })
   return clean({
     ...unknownFields(prior, SurfaceSchema),
     id: SHELL_ID,
@@ -126,10 +131,43 @@ function shellSurface(shell: ShellScan, prior: Surface | undefined, pagePaths: s
   })
 }
 
-function mergeSurfaces(prior: Graph | null, shell: ShellScan | null | undefined, pagePaths: string[]): Surface[] {
+function mergeSurfaces(prior: Graph | null, shell: ShellDraft | null | undefined, pagePaths: string[]): Surface[] {
   const priorShell = prior?.surfaces.find(s => s.id === SHELL_ID)
   const kept = prior?.surfaces.filter(s => s.id !== SHELL_ID) ?? []
   return shell ? [shellSurface(shell, priorShell, pagePaths), ...kept] : kept
+}
+
+type ClickControl = { element: string; description: string; page?: string }
+
+// A shell action is found by its element id, which must be one only a single surface uses.
+function usedByOtherSurface(id: string, surfaces: Surface[]): boolean {
+  return surfaces.some(s => s.id !== SHELL_ID && s.elements.some(e => e.id === id))
+}
+
+function clickControls(drafts: PageDraft[], shell: ShellDraft | null | undefined, surfaces: Surface[]): ClickControl[] {
+  const inShell = Object.entries(shell?.doing ?? {}).filter(([id]) => !usedByOtherSurface(id, surfaces))
+  return [
+    ...inShell.map(([element, description]) => ({ element, description })),
+    ...drafts.flatMap(d => Object.entries(d.doing).map(([element, description]) => ({ element, description, page: d.path }))),
+  ]
+}
+
+// The name is the element id. When it is taken, a page control gets its page added ("remove_teams_id") and a shell
+// control a number. Prior names are taken first, so a name never moves to another control between runs.
+function actionName(control: ClickControl, taken: Set<string>): string {
+  if (!taken.has(control.element) || !control.page) return claimId(control.element, taken)
+  return claimId(`${control.element}_${snakeCase(control.page) || 'home'}`, taken)
+}
+
+// Prior actions are kept as written, so removing `run` stops Spotter pressing a button. A control gets no new action
+// when a prior one already presses it (even renamed or edited) or when an action registered in code (no `element`) has its name.
+function newClickActions(prior: GraphAction[], controls: ClickControl[]): GraphAction[] {
+  const pressed = (c: ClickControl) => prior.some(p => p.element === c.element && p.page === c.page)
+  const registered = (c: ClickControl) => prior.some(p => p.name === c.element && !p.element)
+  const taken = new Set(prior.map(p => p.name))
+  return controls
+    .filter(c => !pressed(c) && !registered(c))
+    .map(c => clean({ name: actionName(c, taken), description: c.description, page: c.page, element: c.element, run: 'click' }))
 }
 
 export async function hasReviewedPages(outputPath: string): Promise<boolean> {
@@ -142,7 +180,7 @@ export async function hasReviewedPages(outputPath: string): Promise<boolean> {
 
 // The graph goes through `parseGraph` before it is saved: a file it rejects is an analyzer bug, never something to write.
 // The saved keys follow the schema's order, with unknown fields after the known ones.
-export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Promise<Graph> {
+export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Promise<WriteResult> {
   const prior = await readPrior(options.outputPath)
   const priorByPath = new Map(prior?.pages.map(p => [p.path, p]) ?? [])
   const paths = drafts.map(d => d.path)
@@ -152,15 +190,19 @@ export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Pr
     derivedParent: derivedParents.get(draft.path)?.[0],
     rootDir: options.rootDir,
   }))
+  const surfaces = mergeSurfaces(prior, options.shell, paths)
+  const shown = drafts.filter((_, n) => pages[n].hidden !== true)
+  const priorActions = prior?.actions ?? []
+  const added = newClickActions(priorActions, clickControls(shown, options.shell, surfaces))
   const graph = parseGraph({
     ...prior,
     version: '1',
     pages,
-    surfaces: mergeSurfaces(prior, options.shell, paths),
-    actions: prior?.actions ?? [],
+    surfaces,
+    actions: [...priorActions, ...added],
   })
   reportUnscanned(drafts, prior, options.shell)
   await fsp.mkdir(path.dirname(options.outputPath), { recursive: true })
   await fsp.writeFile(options.outputPath, JSON.stringify(graph, null, 2) + '\n', 'utf-8')
-  return graph
+  return { graph, newActions: added.length }
 }

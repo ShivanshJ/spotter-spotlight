@@ -6,7 +6,7 @@ Pages:
   - /settings: "Settings" Account settings hub
       controls: billing_tab "Billing" (tab → /settings/billing)
   - /settings/billing: "Billing" Manage subscription and payment (also: pay, upgrade) [in: /settings]
-      controls: change_plan "Change plan" (button): Upgrade or downgrade the subscription plan; cancel_subscription "Cancel subscription" (button)
+      controls: change_plan "Change plan" (button): Upgrade or downgrade the subscription plan; cancel_subscription "Cancel subscription" (button); download_invoices "Download invoices" (button)
   - /settings/appearance: "Appearance" Theme and display preferences [in: /settings]
       controls: theme_toggle "Dark mode" (switch)
   - /projects: "Projects" All your projects
@@ -24,3 +24,6 @@ Shared controls:
 
 Actions:
   - change_theme(theme: "light" | "dark"): Change the application theme [in the UI: /settings/appearance]
+  - log_out: Log out of your account
+  - download_invoices: Download all invoices [in the UI: /settings/billing]
+  - cancel_subscription: Cancel your subscription [in the UI: /settings/billing] [asks first]

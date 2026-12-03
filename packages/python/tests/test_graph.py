@@ -49,6 +49,18 @@ def test_rejects_a_parent_cycle():
     assert str(error.value) == "Parent cycle: /a → /b → /a"
 
 
+def test_rejects_a_click_action_without_an_element():
+    action = {"name": "log_out", "description": "Log out", "run": "click"}
+    with pytest.raises(ValueError) as error:
+        parse_graph({"version": "1", "pages": [], "actions": [action]})
+    assert str(error.value) == 'Action log_out: run "click" needs an element'
+
+
+def test_keeps_a_run_kind_it_does_not_know():
+    graph = parse_graph({"version": "1", "pages": [], "actions": [{"name": "a", "description": "A", "run": "submit"}]})
+    assert graph.actions[0].run == "submit"
+
+
 @pytest.mark.parametrize("bad", ["héllo", "a b", "a-b", "a\n"])
 def test_rejects_identifiers_outside_ascii_word_characters(bad):
     with pytest.raises(ValueError):

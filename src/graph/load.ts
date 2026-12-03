@@ -1,5 +1,5 @@
 import fs from 'fs/promises'
-import { GraphSchema, type Graph, type Page } from './schema'
+import { GraphSchema, type Graph, type GraphAction, type Page } from './schema'
 
 const OUTDATED = 'This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it.'
 
@@ -23,6 +23,11 @@ function rejectParentCycle(pages: Page[]): void {
   }
 }
 
+function rejectClickWithoutElement(actions: GraphAction[]): void {
+  const bad = actions.find(a => a.run === 'click' && !a.element)
+  if (bad) throw new Error(`Action ${bad.name}: run "click" needs an element`)
+}
+
 export function parseGraph(raw: unknown): Graph {
   if (raw && typeof raw === 'object' && 'routes' in raw) throw new Error(OUTDATED)
   if (raw && typeof raw === 'object' && (raw as { version?: unknown }).version !== '1') {
@@ -31,6 +36,7 @@ export function parseGraph(raw: unknown): Graph {
   }
   const graph = GraphSchema.parse(raw)
   rejectParentCycle(graph.pages)
+  rejectClickWithoutElement(graph.actions)
   return graph
 }
 

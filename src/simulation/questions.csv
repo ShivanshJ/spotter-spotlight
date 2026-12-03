@@ -1,0 +1,5 @@
+query,expect,action,url
+log out,/settings/billing,log_out_button,https://app.test/settings/billing
+add rule,/ultrawatch,add_rule_button,https://app.test/ultrawatch
+billing,/settings/billing,,https://app.test/metrics
+mark all as read,/notifications,mark_all_as_read_button,https://app.test/metrics
