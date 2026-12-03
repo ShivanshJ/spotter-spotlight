@@ -142,19 +142,21 @@ const SHELL_REPLY = {
   ],
 }
 
-const LEFT_NAV_CONTROLS = [
-  { id: 'add_rule_button', description: 'Create an alert rule', reveals: true },
-  { id: 'metrics_link', description: 'Open metrics' },
-]
+const LEFT_NAV_REPLY = {
+  controls: [
+    { id: 'add_rule_button', description: 'Create an alert rule', reveals: true },
+    { id: 'metrics_link', description: 'Open metrics' },
+  ],
+}
 
 const PAGE_REPLIES: Record<string, object> = {
   '/metrics': {
     navigable: true, title: 'Metrics', description: 'Charts of CPU, memory and requests for every service.',
-    keywords: ['graphs', 'dashboards'], controls: LEFT_NAV_CONTROLS,
+    keywords: ['graphs', 'dashboards'],
   },
   '/ultrawatch': {
     navigable: true, title: 'Ultrawatch', description: 'Alert rules and the incidents they raised.',
-    keywords: ['alerts', 'monitoring'], controls: LEFT_NAV_CONTROLS,
+    keywords: ['alerts', 'monitoring'],
   },
   '/notifications': {
     navigable: true, title: 'Notifications', description: 'Your notifications: read them or mark them all as read.',
@@ -169,15 +171,21 @@ const PAGE_REPLIES: Record<string, object> = {
   },
 }
 
-// What a model would answer `analyze`: the shell call is recognised by its prompt having no `Path:` line.
+// A surface call (the app shell, the left nav) is recognised by its `Shown on:` line and told apart by its code.
+function surfaceReply(prompt: string): object {
+  return prompt.includes('--- src/LeftNav.tsx') ? LEFT_NAV_REPLY : SHELL_REPLY
+}
+
+// What a model would answer `analyze`: one call per page, by its `Path:` line, and one per surface.
 export function scriptedEnricher(): ChatClient {
   return {
     chat: {
       completions: {
         create: async ({ messages }) => {
-          const path = /^Path: (\S+)/.exec(userText(messages))?.[1]
-          if (!path) return reply(SHELL_REPLY)
-          if (!PAGE_REPLIES[path]) throw new Error(`no scripted enrich reply for ${path}`)
+          const prompt = userText(messages)
+          if (prompt.startsWith('Shown on: ')) return reply(surfaceReply(prompt))
+          const path = /^Path: (\S+)/.exec(prompt)?.[1]
+          if (!path || !PAGE_REPLIES[path]) throw new Error(`no scripted enrich reply for ${path ?? prompt.slice(0, 40)}`)
           return reply(PAGE_REPLIES[path])
         },
       },

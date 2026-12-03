@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { enrichRoutes, enrichShell, toInsight, buildPagePrompt, buildShellPrompt } from './enrich'
+import { enrichRoutes, enrichSurface, toInsight, buildPagePrompt, buildSurfacePrompt } from './enrich'
 import { SourceReader, type InspectedRoute } from './page-inspect'
 
 function route(path: string, extra: Partial<InspectedRoute> = {}): InspectedRoute {
@@ -253,13 +253,13 @@ describe('enrichRoutes', () => {
   })
 })
 
-describe('enrichShell', () => {
+describe('enrichSurface', () => {
   const logOut = { key: 'logOut', selector: 'role=button[name="Log out"]', label: 'Log out', role: 'button' }
   const shell = { controls: [logOut], pages: ['/a'], files: [] }
 
   it('asks the model about the shell controls and keeps descriptions and what a click does', async () => {
     const client = fakeClient(() => ({ controls: [{ id: 'log_out', description: 'Sign out', does: 'Log out of your account' }] }))
-    const { notes, error } = await enrichShell(shell, { apiKey: 'k' }, { ...options, client: client as never })
+    const { notes, error } = await enrichSurface(shell, { apiKey: 'k' }, { ...options, client: client as never })
     expect(error).toBeUndefined()
     expect(client.prompts[0]).toContain('- log_out: button "Log out"')
     expect(notes).toEqual({ controlDescriptions: { log_out: 'Sign out' }, doing: { log_out: 'Log out of your account' } })
@@ -267,22 +267,28 @@ describe('enrichShell', () => {
 
   it('without a key, asks nothing and notes nothing', async () => {
     const client = fakeClient(() => ({}))
-    const { notes } = await enrichShell(shell, null, { ...options, client: client as never })
+    const { notes } = await enrichSurface(shell, null, { ...options, client: client as never })
     expect(client.prompts).toHaveLength(0)
     expect(notes).toEqual({ controlDescriptions: {}, doing: {} })
   })
 
   it('reports a failed call and notes nothing', async () => {
     const client = fakeClient(() => new Error('boom'))
-    const { notes, error } = await enrichShell(shell, { apiKey: 'k' }, { ...options, client: client as never })
+    const { notes, error } = await enrichSurface(shell, { apiKey: 'k' }, { ...options, client: client as never })
     expect(error).toBe('boom')
     expect(notes.doing).toEqual({})
   })
 
-  it('shows the shell code with its controls', () => {
+  it('shows the surface code with its controls', () => {
     const reader = { read: () => 'export function UserMenu() {}' } as never as SourceReader
-    const prompt = buildShellPrompt({ ...shell, files: ['/app/src/UserMenu.tsx'] }, { rootDir: '/app', reader })
+    const prompt = buildSurfacePrompt({ ...shell, files: ['/app/src/UserMenu.tsx'] }, { rootDir: '/app', reader })
     expect(prompt).toContain('--- src/UserMenu.tsx\nexport function UserMenu() {}')
+  })
+
+  it('names the pages that show the surface', () => {
+    const reader = { read: () => '' } as never as SourceReader
+    const prompt = buildSurfacePrompt({ ...shell, pages: ['/metrics', '/ultrawatch'] }, { rootDir: '/app', reader })
+    expect(prompt).toMatch(/^Shown on: \/metrics, \/ultrawatch\n/)
   })
 })
 

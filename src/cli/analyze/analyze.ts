@@ -1,16 +1,17 @@
 import path from 'path'
 import { detectAnalyzer } from './analyzers/registry'
 import { extractRoutes, type RouteFileSpec } from './analyzers/route-config'
-import { enrichRoutes, enrichShell, type EnrichOptions } from './enrich'
-import { inspectApp, SourceReader, type InspectedRoute, type ShellScan } from './page-inspect'
+import { enrichRoutes, enrichSurface, type EnrichOptions, type SurfaceNotes } from './enrich'
+import { inspectApp, SourceReader, surfaceSelectorsOn, type AppScan, type InspectedRoute, type SurfaceScan } from './page-inspect'
 import { loadTranslations, type Translations } from './i18n'
 import { nameVerdict, ruleVerdict } from './navigable'
-import { SHELL_ID, writeGraph, type PageDraft, type ShellDraft, type WriteResult } from './config-writer'
+import { isSharedSurface, SHELL_ID, writeGraph, type PageDraft, type WriteResult } from './config-writer'
 import { isGenerated } from './elements'
 import { listWithMore, plural, relativeTo } from '../util'
 import { displayPath } from '../command'
 import { DEFAULT_MODEL, type LLMConfig } from '../../llm/client'
 import type { DiscoveredRoute } from './analyzers/types'
+import type { Graph } from '../../graph/schema'
 
 export type AnalyzeOptions = {
   rootDir: string
@@ -36,11 +37,25 @@ function isExcluded(routePath: string, exclude: string[]): boolean {
   })
 }
 
-// The shell surface already offers its controls on every page it covers, so a page's copy is dropped.
-export function withoutShellControls(pages: InspectedRoute[], shell: ShellScan | null): InspectedRoute[] {
-  if (!shell) return pages
-  const shared = new Set(shell.controls.map(c => c.selector))
-  return pages.map(p => ({ ...p, controls: p.controls.filter(c => !shared.has(c.selector)) }))
+// A surface (the shell, a shared side nav) already offers its controls on every page it covers, so a page's copy is dropped.
+export function withoutSurfaceControls(pages: InspectedRoute[], surfaces: SurfaceScan[]): InspectedRoute[] {
+  if (surfaces.length === 0) return pages
+  return pages.map(p => {
+    const offered = surfaceSelectorsOn(p.path, surfaces)
+    return { ...p, controls: p.controls.filter(c => !offered.has(c.selector)) }
+  })
+}
+
+function surfacesOf(scan: AppScan): SurfaceScan[] {
+  return [...(scan.shell ? [scan.shell] : []), ...scan.shared]
+}
+
+// The surfaces made from components a few pages share, as the summary names them: ", 3 in 1 shared surface (left_nav)".
+function sharedSurfacesNote(graph: Graph): string {
+  const shared = graph.surfaces.filter(isSharedSurface)
+  if (shared.length === 0) return ''
+  const controls = shared.reduce((n, s) => n + s.elements.length, 0)
+  return `, ${controls} in ${plural(shared.length, 'shared surface')} (${listWithMore(shared.map(s => s.id), 3)})`
 }
 
 function hiddenReason(route: InspectedRoute): string | undefined {
@@ -56,12 +71,12 @@ class AnalyzeRun {
     const { framework, routes } = this.excludeRoutes(await this.discover())
     const translations = this.readTranslations()
     const scan = inspectApp(routes, this.options.rootDir, { reader: this.reader, translations })
-    const pages = withoutShellControls(scan.pages, scan.shell)
+    const pages = withoutSurfaceControls(scan.pages, surfacesOf(scan))
     if (this.options.dryRun) {
-      this.printDryRun(framework, { pages, shell: scan.shell }, translations)
+      this.printDryRun(framework, { ...scan, pages }, translations)
       return pages
     }
-    this.printSummary(await this.enrichAndWrite(pages, scan.shell))
+    this.printSummary(await this.enrichAndWrite({ ...scan, pages }))
     return pages
   }
 
@@ -111,8 +126,8 @@ class AnalyzeRun {
     return translations
   }
 
-  private printDryRun(framework: string | null, scan: { pages: InspectedRoute[]; shell: ShellScan | null }, translations: Translations | null): void {
-    const { pages, shell } = scan
+  private printDryRun(framework: string | null, scan: AppScan, translations: Translations | null): void {
+    const { pages, shell, shared } = scan
     if (this.options.json) {
       console.log(JSON.stringify({
         framework,
@@ -126,6 +141,7 @@ class AnalyzeRun {
           controls: r.controls,
         })),
         shell: shell ? { pages: shell.pages, controls: shell.controls } : null,
+        shared: shared.map(s => ({ main: this.rel(s.main), pages: s.pages, controls: s.controls })),
       }, null, 2))
       return
     }
@@ -136,8 +152,9 @@ class AnalyzeRun {
     console.log('\n(dry run: nothing written)')
   }
 
-  private async enrichAndWrite(pages: InspectedRoute[], shell: ShellScan | null): Promise<WriteResult> {
+  private async enrichAndWrite(scan: AppScan): Promise<WriteResult> {
     const { llmConfig, rootDir, client, outputPath } = this.options
+    const { pages, shell, shared } = scan
     if (llmConfig && pages.length) this.log(`  Reading pages with ${llmConfig.model ?? DEFAULT_MODEL}...`)
     const { insights, failures, accessDenied } = await enrichRoutes(pages, llmConfig, { rootDir, reader: this.reader, client })
     if (failures.length) {
@@ -145,15 +162,19 @@ class AnalyzeRun {
       this.log('  Those pages got placeholder descriptions. Check your key, SPOTTER_LLM_BASE_URL and SPOTTER_LLM_MODEL, then re-run.')
     }
     const drafts: PageDraft[] = pages.map(r => ({ ...r, ...insights.get(r.path)! }))
-    const shellDraft = shell && await this.enrichShell(shell, accessDenied ? null : llmConfig)
-    return writeGraph(drafts, { outputPath, rootDir, shell: shellDraft })
+    const surfaceConfig = accessDenied ? null : llmConfig
+    const shellDraft = shell && { ...shell, ...await this.enrichSurface(shell, { name: 'the app shell', llmConfig: surfaceConfig }) }
+    const sharedDrafts = await Promise.all(shared.map(async s =>
+      ({ ...s, ...await this.enrichSurface(s, { name: this.rel(s.main), llmConfig: surfaceConfig }) })))
+    return writeGraph(drafts, { outputPath, rootDir, shell: shellDraft, shared: sharedDrafts })
   }
 
-  private async enrichShell(shell: ShellScan, llmConfig: LLMConfig | null): Promise<ShellDraft> {
+  // `name` says which surface failed, in the warning.
+  private async enrichSurface(surface: SurfaceScan, call: { name: string; llmConfig: LLMConfig | null }): Promise<SurfaceNotes> {
     const { rootDir, client } = this.options
-    const { notes, error } = await enrichShell(shell, llmConfig, { rootDir, reader: this.reader, client })
-    if (error) this.log(`! The model failed on the app shell: ${error}`)
-    return { ...shell, ...notes }
+    const { notes, error } = await enrichSurface(surface, call.llmConfig, { rootDir, reader: this.reader, client })
+    if (error) this.log(`! The model failed on ${call.name}: ${error}`)
+    return notes
   }
 
   private printSummary({ graph, newActions }: WriteResult): void {
@@ -164,8 +185,8 @@ class AnalyzeRun {
       for (const p of hidden) this.log(`    ${p.path.padEnd(width)}  ${p.hiddenReason ?? ''}`)
     }
     const onPages = graph.pages.reduce((n, p) => n + (p.elements?.length ?? 0), 0)
-    const shared = graph.surfaces.find(s => s.id === SHELL_ID)?.elements.length ?? 0
-    this.log(`✓ ${plural(onPages, 'control')} on pages, ${shared} shared (app shell)`)
+    const inShell = graph.surfaces.find(s => s.id === SHELL_ID)?.elements.length ?? 0
+    this.log(`✓ ${plural(onPages, 'control')} on pages, ${inShell} shared (app shell)${sharedSurfacesNote(graph)}`)
     const clicks = graph.actions.filter(a => a.run === 'click').length
     this.log(`✓ ${plural(clicks, 'click action')} (${newActions} new): buttons Spotter presses when asked`)
     if (hidden.length) this.log('  Hidden pages stay in the config with "hidden": true. Set it to false to show one.')

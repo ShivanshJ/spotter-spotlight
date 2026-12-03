@@ -37,6 +37,7 @@ const surfaceFields = {
   id: IdentifierSchema,
   description: z.string().optional(),
   on: z.array(PathSchema).optional(),
+  source: z.object({ file: z.string() }).optional(),
 }
 
 const actionFields = {
@@ -60,7 +61,9 @@ export const ElementSchema = z.object(elementFields).passthrough()
 export const PageSchema = z
   .object({ ...pageFields, source: pageFields.source.unwrap().passthrough().optional(), elements: z.array(ElementSchema).optional() })
   .passthrough()
-export const SurfaceSchema = z.object({ ...surfaceFields, elements: z.array(ElementSchema) }).passthrough()
+export const SurfaceSchema = z
+  .object({ ...surfaceFields, source: surfaceFields.source.unwrap().passthrough().optional(), elements: z.array(ElementSchema) })
+  .passthrough()
 export const GraphActionSchema = z.object({ ...actionFields, params: z.record(IdentifierSchema, ParamSchema).optional() }).passthrough()
 export const GraphSchema = z
   .object({

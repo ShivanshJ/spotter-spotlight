@@ -129,11 +129,20 @@ UI that many pages share: the app shell, a user menu, a drawer.
 | `id` | yes | Identifier |
 | `description` | no | Where it appears and what it holds |
 | `on` | no | Pages where it is present. An entry matches a page whose pattern equals it, or a page under a splat entry (`/settings/*`). When `on` is set, it alone decides |
+| `source` | no | `{ "file": "<path relative to the project>" }`: the component the analyzer made it from. Informational, except that `analyze` manages a surface that has it (see below) |
 | `elements` | yes | Controls, as above |
 
 Without `on`, a surface is present on every page, except a surface that some element in the graph `opens`. That one is present only where its opener is, even when the opener sits on a page this user can't see.
 
 An element is looked up by `id` among the target page's elements first, then among the elements of the surfaces present on that page.
+
+`analyze` writes two kinds of surface. `app_shell` holds the components most pages import. A component that 2 or more pages import, but too few for the shell, becomes a surface of its own, named after its file (`LeftNav.tsx` is `left_nav`), with `on` listing those pages and `source.file` naming the file:
+
+```json
+{ "id": "left_nav", "on": ["/metrics", "/ultrawatch"], "source": { "file": "src/LeftNav.tsx" }, "elements": [ ... ] }
+```
+
+On a re-run, `analyze` updates `on` and the elements of the surfaces it wrote (`app_shell`, and those with `source.file`), keeps their description and hand-set fields, and drops one whose component no longer forms a group. A surface without `source.file` (other than `app_shell`) is kept exactly as written.
 
 ## Action
 

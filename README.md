@@ -44,14 +44,14 @@ npx spotter-sdk analyze
     /paywall      Interstitial shown when a plan is required
     /api/health   API endpoint
     ...
-✓ 58 controls on pages, 9 shared (app shell)
+✓ 58 controls on pages, 9 shared (app shell), 4 in 1 shared surface (left_nav)
 ✓ Written to spotter.config.json
 ```
 
 This writes `spotter.config.json`, a readable graph of your pages and their controls. Commit it.
 
 - **Route paths come from your code, never from a model.** `analyze` parses your route definitions without running the app. It follows routes across files: nested `children`, imported and spread route arrays, React Router `routes.ts` (`route`/`index`/`layout`/`prefix`/`flatRoutes`), `<Route>` trees, nested `<Routes>` under `path="x/*"`, and the Next.js `app/` and `pages/` folders (also under `src/`).
-- **Controls come from your code too:** buttons, tabs, menu items and links in each page and in the components it imports, found by test id, `aria-label` or visible text. Links with a static path (`<Link to="/settings">`, `navigate('/settings')`) become navigation edges. Dialog and menu triggers are marked as revealing more UI. Components most pages import (sidebar, header) go into one shared `app_shell` surface instead of repeating on every page. Labels written as `t('billing.changePlan')` are looked up in your translation files (i18next, next-intl, react-intl, vue-i18n). English is read by default; pass `--locale de` for another.
+- **Controls come from your code too:** buttons, tabs, menu items and links in each page and in the components it imports, found by test id, `aria-label` or visible text. Links with a static path (`<Link to="/settings">`, `navigate('/settings')`) become navigation edges. Dialog and menu triggers are marked as revealing more UI. Components most pages import (sidebar, header) go into one shared `app_shell` surface instead of repeating on every page, and a component a few pages share (a section's side nav) becomes a surface of its own, on those pages. Labels written as `t('billing.changePlan')` are looked up in your translation files (i18next, next-intl, react-intl, vue-i18n). English is read by default; pass `--locale de` for another.
 - **Pages for one record work too.** A route like `/projects/:projectId/settings` is offered when the user is already on that project, e.g. on `/projects/42`. "Settings for this project" then goes to `/projects/42/settings`.
 - **A small model does the judgment calls.** It reads each page and writes a description in the words users type. It hides routes nobody asks for (paywalls, loading screens, test pages), and it describes the key controls on each page ("Upgrade or downgrade the subscription plan"). It uses your own LLM key: `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, from your shell or a `.env` file up to the repo root. If there is none, `analyze` asks for one, works out the provider from it, and offers to save it to `.env.local` (and adds that file to `.gitignore` if it isn't already ignored). That's one small request per page.
 - **Without a key** (`--no-llm`, or no terminal to ask in), you still get every route and control, and API, resource and catch-all routes are hidden by rule. Descriptions are placeholders until you add a key and re-run. In CI, `analyze` fails with a one-line error if it finds no key, unless you pass `--no-llm`.
@@ -293,8 +293,8 @@ Python: `LLMConfig(api_key=..., base_url=..., model=...)`. For the CLI, set `SPO
 
 - To hide a page, set `"hidden": true`. To show one that `analyze` hid, set `"hidden": false`.
 - `description` and `keywords` are what the model matches against. Write them in your users' words.
-- Shared UI (sidebar, user menu) lives under `surfaces`. The analyzer writes the `app_shell` surface; add menus and drawers with `opens`.
-- Re-runs keep reviewed descriptions, titles, `hidden`, element descriptions and a hand-set `reveals`, and rebuild elements from the scan. Elements the scan no longer finds are kept and listed so you can delete them.
+- Shared UI (sidebar, user menu) lives under `surfaces`. The analyzer writes the `app_shell` surface and one surface per component a few pages share (marked by `source.file`); add menus and drawers with `opens`.
+- Re-runs keep reviewed descriptions, titles, `hidden`, element descriptions and a hand-set `reveals`, and rebuild elements from the scan. Elements the scan no longer finds are kept and listed so you can delete them. The analyzer's surfaces get their pages and controls from the scan and keep your edits; one whose component is no longer shared is dropped. Surfaces you write yourself (no `source.file`) are kept as written.
 - If `analyze` marks a control `reveals` by mistake, set `"reveals": false` on it. Re-runs keep it.
 - `analyze` turns buttons whose click completes a change (Log out, Mark all read) into actions with `"run": "click"`, which Spotter presses when asked. To stop it pressing one, delete that action's `"run"`; re-runs keep the action as you left it.
 

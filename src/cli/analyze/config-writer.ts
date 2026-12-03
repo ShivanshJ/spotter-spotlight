@@ -3,28 +3,34 @@ import path from 'path'
 import { loadGraph, parseGraph } from '../../graph/load'
 import { ElementSchema, PageSchema, SurfaceSchema, type Graph, type GraphAction, type GraphElement, type Page, type Surface } from '../../graph/schema'
 import { claimId, snakeCase } from '../../graph/ids'
+import { surfacesOn } from '../../graph/lookup'
 import { errorMessage } from '../../errors'
 import { deriveReachableFrom } from './reachability'
 import { isGenerated, toElements } from './elements'
 import { displayPath } from '../command'
-import { plural, relativeTo } from '../util'
-import type { PageInsight, ShellNotes } from './enrich'
-import type { InspectedRoute, ShellScan } from './page-inspect'
+import { listWithMore, plural, relativeTo } from '../util'
+import { surfaceSelectorsOn, type InspectedRoute, type SharedScan, type SurfaceScan } from './page-inspect'
+import type { Control } from './analyzers/extract'
+import type { PageInsight, SurfaceNotes } from './enrich'
 
 export type PageDraft = InspectedRoute & PageInsight
 
-export type ShellDraft = ShellScan & ShellNotes
+export type ShellDraft = SurfaceScan & SurfaceNotes
 
-export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellDraft | null }
+export type SharedDraft = SharedScan & SurfaceNotes
+
+export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellDraft | null; shared?: SharedDraft[] }
 
 export type WriteResult = { graph: Graph; newActions: number }
 
 export const SHELL_ID = 'app_shell'
 const SHELL_DESCRIPTION = 'Shared navigation and menus'
-// The shell keeps its prior description as written, so its elements' prior `reveals` are kept the same way.
-const SHELL_REVIEWED = true
+const SHARED_FALLBACK_ID = 'shared'
+// A surface the analyzer writes keeps its prior description as written, so its elements' prior `reveals` are kept the same way.
+const SURFACES_REVIEWED = true
 
-type MergeContext = { prior: Page | undefined; derivedParent: string | undefined; rootDir: string }
+// `moved`: selectors of controls a surface on this page now offers, whose prior copies on the page are dropped.
+type MergeContext = { prior: Page | undefined; derivedParent: string | undefined; rootDir: string; moved: Set<string> }
 
 type Fields = Record<string, unknown>
 
@@ -57,22 +63,42 @@ function describedById(elements: GraphElement[] | undefined): Record<string, str
 
 const MAX_LISTED = 10
 
-function unscannedIds(controls: ShellScan['controls'], prior: GraphElement[] | undefined): string[] {
+// What a page or surface was scanned from, and what the prior file held for it.
+type ScannedHolder = { name: string; controls: Control[]; prior: GraphElement[] | undefined }
+
+function unscannedIds({ controls, prior }: ScannedHolder): string[] {
   const scannedIds = new Set(toElements(controls).map(e => e.id))
   return (prior ?? []).map(e => e.id).filter(id => !scannedIds.has(id))
 }
 
 // Without a base file, an element the scan no longer finds may be a hand edit or a removed control, so it is kept and reported.
-function reportUnscanned(drafts: PageDraft[], prior: Graph | null, shell: ShellScan | null | undefined): void {
-  const priorByPath = new Map(prior?.pages.map(p => [p.path, p]) ?? [])
-  const priorShell = prior?.surfaces.find(s => s.id === SHELL_ID)
-  const kept = [
-    ...drafts.flatMap(d => unscannedIds(d.controls, priorByPath.get(d.path)?.elements).map(id => `${d.path} ${id}`)),
-    ...(shell ? unscannedIds(shell.controls, priorShell?.elements).map(id => `${SHELL_ID} ${id}`) : []),
-  ]
+function reportUnscanned(holders: ScannedHolder[]): void {
+  const kept = holders.flatMap(h => unscannedIds(h).map(id => `${h.name} ${id}`))
   if (kept.length === 0) return
   const more = kept.length > MAX_LISTED ? ` +${kept.length - MAX_LISTED} more` : ''
   console.log(`! Kept ${plural(kept.length, 'element')} not found in the code: ${kept.slice(0, MAX_LISTED).join(', ')}${more}`)
+}
+
+// A page action written before its control moved into a surface still finds it there (a page's lookup reaches its
+// surfaces), so it is kept as written, and listed: the surface's own action may now repeat it.
+function reportMovedActions(graph: Graph): void {
+  const moved = graph.actions.filter(a => a.run === 'click' && a.page && a.element && pressesSurfaceControl(graph, a))
+  if (moved.length === 0) return
+  const listed = listWithMore(moved.map(a => `${a.name} (${a.page})`), MAX_LISTED)
+  const verb = moved.length === 1 ? 'names' : 'name'
+  console.log(`! ${plural(moved.length, 'click action')} ${verb} a page for a control in a surface: ${listed}. ` +
+    "They still work; delete them if the surface's own action repeats them.")
+}
+
+function pressesSurfaceControl(graph: Graph, action: GraphAction): boolean {
+  const page = graph.pages.find(p => p.path === action.page)
+  if (!page || page.elements?.some(e => e.id === action.element)) return false
+  return surfacesOn({ graph, page }).some(s => s.elements.some(e => e.id === action.element))
+}
+
+// Prior page elements that a surface shown on that page now offers (the same selector) moved there, so they are dropped.
+function withoutMoved(elements: GraphElement[] | undefined, moved: Set<string>): GraphElement[] | undefined {
+  return elements?.filter(e => !e.selector || !moved.has(e.selector))
 }
 
 // A prior `reveals: false` always wins: it is how a developer undoes a wrong mark. A prior `true` wins only
@@ -96,13 +122,14 @@ function mergeElements(scanned: GraphElement[], prior: GraphElement[] | undefine
 }
 
 function mergePage(draft: PageDraft, context: MergeContext): Page {
-  const { prior, derivedParent, rootDir } = context
+  const { prior, derivedParent, rootDir, moved } = context
   const reviewed = !!prior && !isGenerated(prior)
+  const priorElements = withoutMoved(prior?.elements, moved)
   const keepHidden = prior?.hidden === false || (reviewed && prior?.hidden === true)
   const hidden = keepHidden ? prior!.hidden : draft.hidden ? true : undefined
   const hiddenReason = hidden === true ? (keepHidden ? prior!.hiddenReason : draft.hiddenReason) : undefined
-  const descriptions = { ...draft.controlDescriptions, ...describedById(prior?.elements) }
-  const elements = mergeElements(toElements(draft.controls, descriptions, draft.revealing), prior?.elements, reviewed)
+  const descriptions = { ...draft.controlDescriptions, ...describedById(priorElements) }
+  const elements = mergeElements(toElements(draft.controls, descriptions, draft.revealing), priorElements, reviewed)
   const title = reviewed ? prior!.title ?? draft.title : draft.title ?? prior?.title
   const keywords = reviewed ? prior!.keywords ?? draft.keywords : draft.keywords
   return clean({
@@ -119,40 +146,100 @@ function mergePage(draft: PageDraft, context: MergeContext): Page {
   })
 }
 
+function surfaceElements(draft: ShellDraft, prior: Surface | undefined): GraphElement[] {
+  const elements = toElements(draft.controls, { ...draft.controlDescriptions, ...describedById(prior?.elements) })
+  return mergeElements(elements, prior?.elements, SURFACES_REVIEWED)
+}
+
 function shellSurface(shell: ShellDraft, prior: Surface | undefined, pagePaths: string[]): Surface {
   const everyPage = pagePaths.every(p => shell.pages.includes(p))
-  const elements = toElements(shell.controls, { ...shell.controlDescriptions, ...describedById(prior?.elements) })
   return clean({
     ...unknownFields(prior, SurfaceSchema),
     id: SHELL_ID,
     description: prior?.description ?? SHELL_DESCRIPTION,
     on: everyPage ? undefined : shell.pages,
-    elements: mergeElements(elements, prior?.elements, SHELL_REVIEWED),
+    elements: surfaceElements(shell, prior),
   })
 }
 
-function mergeSurfaces(prior: Graph | null, shell: ShellDraft | null | undefined, pagePaths: string[]): Surface[] {
-  const priorShell = prior?.surfaces.find(s => s.id === SHELL_ID)
-  const kept = prior?.surfaces.filter(s => s.id !== SHELL_ID) ?? []
-  return shell ? [shellSurface(shell, priorShell, pagePaths), ...kept] : kept
+// A surface the analyzer made from shared components names its main file in `source`; any other surface but
+// app_shell was written by hand.
+export function isSharedSurface(surface: Surface): boolean {
+  return surface.id !== SHELL_ID && !!surface.source?.file
+}
+
+// The main file's name, or its folder's for an index file: src/LeftNav/index.tsx is left_nav.
+function defaultSharedId(draft: SharedDraft): string {
+  const name = path.basename(draft.main, path.extname(draft.main))
+  return snakeCase(name === 'index' ? path.basename(path.dirname(draft.main)) : name) || SHARED_FALLBACK_ID
+}
+
+type SharedMatch = { draft: SharedDraft; prior: Surface | undefined; id: string }
+
+// A group keeps the surface it had: the prior shared surface with the same main file, else the one with its default id.
+// A new id is claimed after the kept ones, so it never takes app_shell's, a hand-written surface's or a kept one's.
+function matchShared(priorSurfaces: Surface[], drafts: SharedDraft[], rootDir: string): SharedMatch[] {
+  const unmatched = new Set(priorSurfaces.filter(isSharedSurface))
+  const take = (found: Surface | undefined) => (found && unmatched.delete(found) ? found : undefined)
+  const byFile = drafts.map(d => take([...unmatched].find(s => s.source!.file === relativeTo(rootDir, d.main))))
+  const priors = drafts.map((d, n) => byFile[n] ?? take([...unmatched].find(s => s.id === defaultSharedId(d))))
+  const taken = new Set([SHELL_ID, ...priorSurfaces.filter(s => !unmatched.has(s)).map(s => s.id)])
+  return drafts.map((draft, n) => ({ draft, prior: priors[n], id: priors[n]?.id ?? claimId(defaultSharedId(draft), taken) }))
+}
+
+function sharedSurface({ draft, prior, id }: SharedMatch, rootDir: string): Surface {
+  return clean({
+    ...unknownFields(prior, SurfaceSchema),
+    id,
+    description: prior?.description,
+    on: draft.pages,
+    source: { file: relativeTo(rootDir, draft.main) },
+    elements: surfaceElements(draft, prior),
+  })
+}
+
+type SurfacePlan = { shell: ShellDraft | null | undefined; shared: SharedMatch[]; rootDir: string }
+
+// app_shell first, then the shared surfaces in scan order, then hand-written surfaces as written. A shared surface
+// whose components no longer form a group is dropped, as app_shell is when nothing is shared by most pages.
+function mergeSurfaces(prior: Graph | null, plan: SurfacePlan, pagePaths: string[]): Surface[] {
+  const priorSurfaces = prior?.surfaces ?? []
+  const priorShell = priorSurfaces.find(s => s.id === SHELL_ID)
+  const handWritten = priorSurfaces.filter(s => s.id !== SHELL_ID && !isSharedSurface(s))
+  return [
+    ...(plan.shell ? [shellSurface(plan.shell, priorShell, pagePaths)] : []),
+    ...plan.shared.map(match => sharedSurface(match, plan.rootDir)),
+    ...handWritten,
+  ]
 }
 
 type ClickControl = { element: string; description: string; page?: string }
 
-// A shell action is found by its element id, which must be one only a single surface uses.
-function usedByOtherSurface(id: string, surfaces: Surface[]): boolean {
-  return surfaces.some(s => s.id !== SHELL_ID && s.elements.some(e => e.id === id))
+type SurfaceClicks = { id: string; doing: Record<string, string> }
+
+// A surface action is found by its element id, which must be one only a single surface uses.
+function usedByOtherSurface(elementId: string, surfaceId: string, surfaces: Surface[]): boolean {
+  return surfaces.some(s => s.id !== surfaceId && s.elements.some(e => e.id === elementId))
 }
 
-function clickControls(drafts: PageDraft[], shell: ShellDraft | null | undefined, surfaces: Surface[]): ClickControl[] {
-  const inShell = Object.entries(shell?.doing ?? {}).filter(([id]) => !usedByOtherSurface(id, surfaces))
+function surfaceClickControls(sources: SurfaceClicks[], surfaces: Surface[]): ClickControl[] {
+  return sources.flatMap(({ id, doing }) => Object.entries(doing)
+    .filter(([element]) => !usedByOtherSurface(element, id, surfaces))
+    .map(([element, description]) => ({ element, description })))
+}
+
+function clickControls(drafts: PageDraft[], plan: SurfacePlan, surfaces: Surface[]): ClickControl[] {
+  const sources = [
+    ...(plan.shell ? [{ id: SHELL_ID, doing: plan.shell.doing }] : []),
+    ...plan.shared.map(m => ({ id: m.id, doing: m.draft.doing })),
+  ]
   return [
-    ...inShell.map(([element, description]) => ({ element, description })),
+    ...surfaceClickControls(sources, surfaces),
     ...drafts.flatMap(d => Object.entries(d.doing).map(([element, description]) => ({ element, description, page: d.path }))),
   ]
 }
 
-// The name is the element id. When it is taken, a page control gets its page added ("remove_teams_id") and a shell
+// The name is the element id. When it is taken, a page control gets its page added ("remove_teams_id") and a surface
 // control a number. Prior names are taken first, so a name never moves to another control between runs.
 function actionName(control: ClickControl, taken: Set<string>): string {
   if (!taken.has(control.element) || !control.page) return claimId(control.element, taken)
@@ -161,6 +248,7 @@ function actionName(control: ClickControl, taken: Set<string>): string {
 
 // Prior actions are kept as written, so removing `run` stops Spotter pressing a button. A control gets no new action
 // when a prior one already presses it (even renamed or edited) or when an action registered in code (no `element`) has its name.
+// A prior action with a `page` never blocks a surface control's action, even for the same element id.
 function newClickActions(prior: GraphAction[], controls: ClickControl[]): GraphAction[] {
   const pressed = (c: ClickControl) => prior.some(p => p.element === c.element && p.page === c.page)
   const registered = (c: ClickControl) => prior.some(p => p.name === c.element && !p.element)
@@ -178,22 +266,44 @@ export async function hasReviewedPages(outputPath: string): Promise<boolean> {
   }
 }
 
+type PageMerge = { pages: Page[]; holders: ScannedHolder[] }
+
+// `holders` pair each page's scanned controls with its prior elements, less the ones that moved into a surface.
+function mergePages(drafts: PageDraft[], prior: Graph | null, plan: SurfacePlan): PageMerge {
+  const scans = [...(plan.shell ? [plan.shell] : []), ...plan.shared.map(m => m.draft)]
+  const priorByPath = new Map(prior?.pages.map(p => [p.path, p]) ?? [])
+  const derivedParents = deriveReachableFrom(drafts.map(d => d.path))
+  const contexts = drafts.map(draft => ({
+    prior: priorByPath.get(draft.path),
+    derivedParent: derivedParents.get(draft.path)?.[0],
+    rootDir: plan.rootDir,
+    moved: surfaceSelectorsOn(draft.path, scans),
+  }))
+  return {
+    pages: drafts.map((draft, n) => mergePage(draft, contexts[n])),
+    holders: drafts.map((d, n) => ({ name: d.path, controls: d.controls, prior: withoutMoved(contexts[n].prior?.elements, contexts[n].moved) })),
+  }
+}
+
+function surfaceHolders(plan: SurfacePlan, prior: Graph | null): ScannedHolder[] {
+  const priorShell = prior?.surfaces.find(s => s.id === SHELL_ID)
+  return [
+    ...(plan.shell ? [{ name: SHELL_ID, controls: plan.shell.controls, prior: priorShell?.elements }] : []),
+    ...plan.shared.map(m => ({ name: m.id, controls: m.draft.controls, prior: m.prior?.elements })),
+  ]
+}
+
 // The graph goes through `parseGraph` before it is saved: a file it rejects is an analyzer bug, never something to write.
 // The saved keys follow the schema's order, with unknown fields after the known ones.
 export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Promise<WriteResult> {
   const prior = await readPrior(options.outputPath)
-  const priorByPath = new Map(prior?.pages.map(p => [p.path, p]) ?? [])
-  const paths = drafts.map(d => d.path)
-  const derivedParents = deriveReachableFrom(paths)
-  const pages = drafts.map(draft => mergePage(draft, {
-    prior: priorByPath.get(draft.path),
-    derivedParent: derivedParents.get(draft.path)?.[0],
-    rootDir: options.rootDir,
-  }))
-  const surfaces = mergeSurfaces(prior, options.shell, paths)
+  const { rootDir, shell } = options
+  const plan: SurfacePlan = { shell, shared: matchShared(prior?.surfaces ?? [], options.shared ?? [], rootDir), rootDir }
+  const { pages, holders } = mergePages(drafts, prior, plan)
+  const surfaces = mergeSurfaces(prior, plan, drafts.map(d => d.path))
   const shown = drafts.filter((_, n) => pages[n].hidden !== true)
   const priorActions = prior?.actions ?? []
-  const added = newClickActions(priorActions, clickControls(shown, options.shell, surfaces))
+  const added = newClickActions(priorActions, clickControls(shown, plan, surfaces))
   const graph = parseGraph({
     ...prior,
     version: '1',
@@ -201,7 +311,8 @@ export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Pr
     surfaces,
     actions: [...priorActions, ...added],
   })
-  reportUnscanned(drafts, prior, options.shell)
+  reportUnscanned([...holders, ...surfaceHolders(plan, prior)])
+  reportMovedActions(graph)
   await fsp.mkdir(path.dirname(options.outputPath), { recursive: true })
   await fsp.writeFile(options.outputPath, JSON.stringify(graph, null, 2) + '\n', 'utf-8')
   return { graph, newActions: added.length }
