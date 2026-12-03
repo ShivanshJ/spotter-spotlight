@@ -6,7 +6,7 @@ import noCommentsInFunctions from './eslint-rules/no-comments-in-functions.js'
 const spotterPlugin = { rules: { 'no-comments-in-functions': noCommentsInFunctions } }
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules', 'packages', '.vitest', '**/__fixtures__/**'] },
+  { ignores: ['dist', 'node_modules', 'packages', '.vitest', '**/__fixtures__/**', 'src/simulation/demo-app/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

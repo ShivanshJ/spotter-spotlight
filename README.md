@@ -441,6 +441,16 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/ruff check . && .venv/bin/pytest
 ```
 
+`src/simulation/` runs the whole pipeline end to end in a test: `analyze` reads a small demo app with a scripted model, the proxy answers from the config it writes with a scripted agent, and the widget acts on the demo app's pages in happy-dom. To ask a real model the same questions (needs an LLM key, not run in CI):
+
+```bash
+npm run build
+node dist/cli/cli.js analyze --root src/simulation/demo-app --output /tmp/spotter-simulation.json
+node dist/cli/cli.js eval src/simulation/questions.csv --config /tmp/spotter-simulation.json
+```
+
+`eval` has no `routeFilter`, so the non-admin question stays in the test only.
+
 To try your local build in another project without publishing: `node /path/to/this/repo/dist/cli/cli.js analyze` (or `dev`), and `pip install -e "/path/to/this/repo/packages/python[fastapi]"`. In a pnpm project, use `pnpm add /path/to/this/repo`; npm can't install into a pnpm `node_modules`.
 
 ## License
