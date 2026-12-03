@@ -247,8 +247,9 @@ To reach page P from the current page C, optionally revealing element E:
 3. **Parent chain.** Otherwise, the steps to reach P's `parent` (when it is a page in the view), then a link step to P. The chain stops after 3 parents.
 4. A link step is `a[href="<path>"]`. Steps that lead to a page carry that page's `path`: link steps, controls with `to`, and the openers in front of such a control. If a step's element isn't on the page, the widget changes the URL to `path` directly, but only when `path` passes the path rule. A step whose `path` is the current page is skipped.
 5. **Reveal E.** If E is in a surface, click its opener chain first, outermost first, as in step 2. E itself is clicked when it is clickable (see [Element](#element)), otherwise highlighted. Reveal steps carry no `path`, even when E has `to`. An element with no selector and no role can't be located, so it is treated as unknown.
+6. **No repeated click.** When E has the same selector as the last page step (E is the control that leads to P), the page steps already clicked it, so E's own steps (its openers and E) are left out. The last page step stays, with its `path`.
 
-**Press steps.** The control of a click action is pressed: its step has `"interactionType": "press"`, which the widget clicks in every mode, because the user asked for the action. Opener steps keep their type.
+**Press steps.** The control of a click action is pressed: its step has `"interactionType": "press"`, which the widget clicks in every mode, because the user asked for the action. Opener steps keep their type. When the control is the last step to its page (as in step 6), that step becomes the press step and keeps its `path`.
 
 The message is "Taking you to <breadcrumb>.", or on C itself "Here it is: <label>." (or "You're already on <title>." with no E). The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
 

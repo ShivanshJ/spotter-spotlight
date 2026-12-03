@@ -1853,7 +1853,7 @@
     }
   },
   {
-    "name": "go to a control that leads to another page navigates, even when it is on the user's page",
+    "name": "go to a control that leads to another page navigates, even when it is on the user's page, and clicks it once",
     "url": "https://app.com/settings",
     "query": "projects",
     "decision": {
@@ -1873,11 +1873,6 @@
             "description": "Projects",
             "interactionType": "click",
             "path": "/projects"
-          },
-          {
-            "selector": "role=link[name=\"Projects\"]",
-            "description": "Projects",
-            "interactionType": "click"
           }
         ],
         "path": "/projects",
@@ -2624,6 +2619,111 @@
       "response": {
         "type": "answer",
         "message": "I couldn't find that in this app."
+      }
+    }
+  },
+  {
+    "name": "go whose element is the menu item that leads to that page opens the menu and clicks it once",
+    "url": "https://app.com/projects",
+    "query": "billing",
+    "decision": {
+      "type": "go",
+      "page": "/settings/billing",
+      "element": "billing_item"
+    },
+    "expected": {
+      "routePath": "/settings/billing",
+      "element": "billing_item",
+      "response": {
+        "type": "navigate",
+        "message": "Taking you to Settings → Billing.",
+        "path": "/settings/billing",
+        "breadcrumb": [
+          "Settings",
+          "Billing"
+        ],
+        "steps": [
+          {
+            "selector": "role=button[name=\"Account\"]",
+            "description": "Account",
+            "interactionType": "click",
+            "path": "/settings/billing"
+          },
+          {
+            "selector": "role=menuitem[name=\"Billing\"]",
+            "description": "Billing",
+            "interactionType": "click",
+            "path": "/settings/billing"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "a click action whose control is also the last step to its page is pressed once, with the path",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/",
+          "title": "Home",
+          "elements": [
+            {
+              "id": "billing",
+              "label": "Billing",
+              "role": "link",
+              "to": "/billing"
+            }
+          ]
+        },
+        {
+          "path": "/billing",
+          "title": "Billing",
+          "elements": [
+            {
+              "id": "billing",
+              "label": "Billing",
+              "role": "link",
+              "to": "/billing"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "open_billing",
+          "description": "Open billing",
+          "page": "/billing",
+          "element": "billing",
+          "run": "click"
+        }
+      ]
+    },
+    "url": "https://app.com/",
+    "query": "open billing",
+    "decision": {
+      "type": "do",
+      "action": "open_billing"
+    },
+    "expected": {
+      "routePath": "/billing",
+      "actionName": "open_billing",
+      "element": "billing",
+      "response": {
+        "type": "navigate",
+        "message": "Open billing.",
+        "steps": [
+          {
+            "selector": "role=link[name=\"Billing\"]",
+            "description": "Billing",
+            "interactionType": "press",
+            "path": "/billing"
+          }
+        ],
+        "path": "/billing",
+        "breadcrumb": [
+          "Billing"
+        ]
       }
     }
   }

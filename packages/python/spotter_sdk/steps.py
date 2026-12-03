@@ -110,6 +110,18 @@ def _message_on_page(crumbs: list[str], located: Located | None) -> str:
     return f"Here it is: {located.element.label}." if located else f"You're already on {crumbs[-1]}."
 
 
+def _join_steps(page_steps: list[Step], goal_steps: list[Step]) -> list[Step]:
+    """The goal can be the very control that leads to its page: a link to the page, or a click action's
+    control that navigates. The page steps already clicked it, so its own chain (openers, then the
+    control again) is dropped. The last page step stays for its path, and becomes a press when the
+    goal is one, because the user asked for the action."""
+    if not page_steps or not goal_steps or page_steps[-1]["selector"] != goal_steps[-1]["selector"]:
+        return [*page_steps, *goal_steps]
+    last = page_steps[-1]
+    reached = {**last, "interactionType": "press"} if goal_steps[-1]["interactionType"] == "press" else last
+    return [*page_steps[:-1], reached]
+
+
 def _press_through(context: PageContext, located: Located) -> list[Step]:
     """The user asked for what the click does, so the control itself is pressed."""
     steps = _steps_through(context, located)
@@ -123,7 +135,7 @@ def press_reply(view: GraphView, target: PressTarget, message: str) -> dict[str,
     return {
         "type": "navigate",
         "message": message,
-        "steps": [*to_page, *_press_through(context, target.located)],
+        "steps": _join_steps(to_page, _press_through(context, target.located)),
         "path": page.path,
         "breadcrumb": breadcrumb(view, page),
     }
@@ -137,7 +149,7 @@ def navigate_reply(view: GraphView, page: Page, element_id: str | None = None) -
     return {
         "type": "navigate",
         "message": _message_on_page(crumbs, located) if on_page else f"Taking you to {' → '.join(crumbs)}.",
-        "steps": [*_steps_to_page(view, page), *(_steps_through(context, located) if located else [])],
+        "steps": _join_steps(_steps_to_page(view, page), _steps_through(context, located) if located else []),
         "path": page.path,
         "breadcrumb": crumbs,
     }

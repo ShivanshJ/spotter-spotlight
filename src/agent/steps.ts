@@ -77,6 +77,18 @@ function messageOnPage(crumbs: string[], located: Located | null): string {
   return located ? `Here it is: ${located.element.label}.` : `You're already on ${crumbs[crumbs.length - 1]}.`
 }
 
+// The goal can be the very control that leads to its page: a link to the page, or a click action's
+// control that navigates. The page steps already clicked it, so its own chain (openers, then the
+// control again) is dropped. The last page step stays for its path, and becomes a press when the
+// goal is one, because the user asked for the action.
+function joinSteps(pageSteps: NavigateStep[], goalSteps: NavigateStep[]): NavigateStep[] {
+  const last = pageSteps[pageSteps.length - 1]
+  const goal = goalSteps[goalSteps.length - 1]
+  if (!last || !goal || last.selector !== goal.selector) return [...pageSteps, ...goalSteps]
+  const reached: NavigateStep = goal.interactionType === 'press' ? { ...last, interactionType: 'press' } : last
+  return [...pageSteps.slice(0, -1), reached]
+}
+
 // The user asked for what the click does, so the control itself is pressed.
 function pressThrough(context: PageContext, located: Located): NavigateStep[] {
   const steps = stepsThrough(context, located)
@@ -89,7 +101,7 @@ export function pressReply(view: View, target: PressTarget, message: string): Na
   return {
     type: 'navigate',
     message,
-    steps: [...(target.page ? stepsToPage(view, target.page) : []), ...pressThrough(context, target.located)],
+    steps: joinSteps(target.page ? stepsToPage(view, target.page) : [], pressThrough(context, target.located)),
     path: page.path,
     breadcrumb: breadcrumb(view, page),
   }
@@ -103,7 +115,7 @@ export function navigateReply(view: View, target: StepTarget): NavigateReply {
   return {
     type: 'navigate',
     message: onPage ? messageOnPage(crumbs, located) : `Taking you to ${crumbs.join(' → ')}.`,
-    steps: [...stepsToPage(view, target.page), ...(located ? stepsThrough(context, located) : [])],
+    steps: joinSteps(stepsToPage(view, target.page), located ? stepsThrough(context, located) : []),
     path: target.page.path,
     breadcrumb: crumbs,
   }
