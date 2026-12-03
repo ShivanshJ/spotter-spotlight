@@ -8,20 +8,37 @@ const ROLE_ELEMENTS: Record<string, string> = {
   tab: '[role="tab"]',
   checkbox: 'input[type="checkbox"], [role="checkbox"]',
   switch: '[role="switch"]',
+  textbox: 'input:not([type]), input[type="text"], input[type="email"], input[type="search"], input[type="tel"], input[type="url"], textarea, [role="textbox"]',
+  combobox: 'select, [role="combobox"]',
+  spinbutton: 'input[type="number"], [role="spinbutton"]',
 }
+
+const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select'
 
 function normalize(text: string | null | undefined): string {
   return inline(text ?? '').toLowerCase()
 }
 
+// A wrapping label's text leaves out the field inside it, so a select's options aren't part of its name.
+function labelText(field: HTMLInputElement): string {
+  return [...(field.labels ?? [])].map((label) => {
+    const copy = label.cloneNode(true) as HTMLElement
+    copy.querySelectorAll(FIELD).forEach((nested) => nested.remove())
+    return copy.textContent ?? ''
+  }).join(' ')
+}
+
+// A field is named by its label, then its placeholder, in the order the analyzer writes field labels;
+// never by its value or options, which change as the user types.
 function accessibleName(el: HTMLElement): string {
   const labelledBy = el.getAttribute('aria-labelledby')
   const labelledText = labelledBy
     ? labelledBy.split(/[ \t\r\n]+/).map((id) => el.ownerDocument.getElementById(id)?.textContent ?? '').join(' ')
     : ''
-  return normalize(
-    el.getAttribute('aria-label') || labelledText || el.textContent || (el as HTMLInputElement).value || el.title
-  )
+  const shown = el.matches(FIELD)
+    ? labelText(el as HTMLInputElement) || el.getAttribute('placeholder')
+    : el.textContent || (el as HTMLInputElement).value
+  return normalize(el.getAttribute('aria-label') || labelledText || shown || el.title)
 }
 
 // Exact names only: auto mode clicks what this returns, so "Plan" must never press "Delete plan".

@@ -114,7 +114,7 @@ A control the user can see, on a page or in a surface.
 | `opens` | no | Id of the surface the control opens (a menu, a drawer) |
 | `reveals` | no | `true` when clicking it shows more UI (a dialog, a panel) rather than changing data |
 
-A role selector matches an element with that ARIA role, implicit (`<button>` is a button) or explicit (`role="button"`), whose accessible name equals the name exactly. There is no prefix or substring fallback.
+A role selector matches an element with that ARIA role, implicit (`<button>` is a button) or explicit (`role="button"`), whose accessible name equals the name exactly. There is no prefix or substring fallback. A field (`<input>`, `<textarea>`, `<select>`) is named by its `aria-label`, `aria-labelledby`, its `<label>` (wrapping it, or pointing at it with `for`, without the text of the field inside it), then its `placeholder`; never by its value. `<input>` (text, email, search, tel, url) and `<textarea>` are `textbox`, `<select>` is `combobox`, a number input is `spinbutton`.
 
 ### Which elements Spotter clicks
 
