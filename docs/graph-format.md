@@ -81,7 +81,7 @@ Two errors are fixed:
 
 These fields are paths: page `path` and `parent`, element `to`, action `page`, and `on` entries. So `//host`, `/\host` and `javascript:` are rejected, because a browser reads the first two as another site. Paths filled from the current URL are checked against the same rule, and a page or `to` whose filled path fails it is left out.
 
-A `parent` cycle fails with `Parent cycle: /a → /b → /a`. An action with `"run": "click"` and no `element` fails with `Action <name>: run "click" needs an element`.
+A `parent` cycle fails with `Parent cycle: /a → /b → /a`. An action with `"run": "click"` and no `element` fails with `Action <name>: run "click" needs an element` (`run "form"` for a form action). A form action param with no `element` fails with `Action <name>: param <param> needs an element`.
 
 Everything else is free text.
 
@@ -107,7 +107,7 @@ A control the user can see, on a page or in a surface.
 |---|---|---|
 | `id` | yes | Identifier, unique within its page or surface |
 | `label` | yes | Visible text or accessible name. What the model sees |
-| `role` | no | `button`, `link`, `menuitem`, `tab`, `switch`, `checkbox`, `textbox`, `combobox`, or any ARIA role |
+| `role` | no | `button`, `link`, `menuitem`, `tab`, `switch`, `checkbox`, `textbox`, `combobox`, `spinbutton`, or any ARIA role |
 | `selector` | no | CSS (`[data-testid="x"]`, `#x`) or a role selector `role=<role>[name="<label>"]`. Default: `role=<role>[name="<label>"]`. With no selector and no role, the element can't be located |
 | `description` | no | What the control lets the user do ("Upgrade or downgrade the subscription plan") |
 | `to` | no | Path the control navigates to. A navigation edge |
@@ -153,21 +153,32 @@ Something that can be done without visiting a page.
 | `name` | yes | Identifier, unique |
 | `description` | yes | What it does |
 | `keywords` | no | As for pages |
-| `params` | no | `{ "<name>": { "type"?: "string" \| "number" \| "boolean", "enum"?: [...], "description"?: "..." } }` |
+| `params` | no | `{ "<name>": { "type"?: "string" \| "number" \| "boolean", "enum"?: [...], "description"?: "...", "element"?: "<field id>" } }`. `element` is the field a form action fills |
 | `required` | no | Param names that must be given |
-| `page` | no | Where the same thing is done in the UI. For a click action, the page its `element` is on; left out when the element is in a surface |
+| `page` | no | Where the same thing is done in the UI. For a click or form action, the page its `element` is on; left out when the element is in a surface |
 | `element` | no | The control on `page` (or in a surface) that does it |
 | `confirm` | no | Ask before running |
-| `run` | no | How the file alone runs it. `"click"`: pressing `element` is the action, and `element` is then required. Other values are kept but not run |
+| `run` | no | How the file alone runs it. `"click"`: pressing `element` is the action, and `element` is then required. `"form"`: filling each param's `element` and then pressing `element` (the submit control) is the action; `element` and every param's `element` are then required. Other values are kept but not run |
 
 ```json
 { "name": "log_out", "description": "Log out of your account", "element": "log_out", "run": "click" }
 { "name": "mark_all_read", "description": "Mark all notifications as read", "page": "/notifications", "element": "mark_all_read", "run": "click" }
+{
+  "name": "add_rule", "description": "Add an alert rule", "page": "/alerts", "element": "create_rule", "run": "form",
+  "params": {
+    "name": { "type": "string", "description": "Rule name", "element": "name_input" },
+    "metric": { "type": "string", "enum": ["CPU", "Memory"], "element": "metric_select" },
+    "threshold": { "type": "number", "element": "threshold_input" }
+  },
+  "required": ["name", "metric", "threshold"]
+}
 ```
 
-**Implementations.** An action runs when the page registers a browser implementation with the same name (`Spotter.action`), or when it is a click action whose control the user can reach. A registered implementation wins over the click. Otherwise a file action is never offered as something to run. It still lets the agent take the user to its `page` and `element`.
+**Implementations.** An action runs when the page registers a browser implementation with the same name (`Spotter.action`), or when it is a click or form action whose control the user can reach. A registered implementation wins over the click. Otherwise a file action is never offered as something to run. It still lets the agent take the user to its `page` and `element`.
 
 **Click actions.** A click action without `page` names a control in a surface, so its `element` must be an id only one surface uses (ids are unique only within a page or surface). It is runnable when that id, looked up from the user's page, finds the control in that surface, present there; when the page's own control has the same id, or another surface uses it too, it is not. A click action with `page` names that page's control. It is runnable when the page is in the view and the element is found there. It is pressed in place when the user's page finds the same control (the same surface, or the user is on that page), and otherwise after going to the page; a control with the same id on the user's page is never pressed for it. An action that isn't runnable is left out, so the model never sees it. Doing it presses the real control, so the app's own code, session and confirm dialogs do the work. It takes no params.
+
+**Form actions.** A form action is a click action whose press is preceded by filling fields. `element` is the submit control, and each param's `element` is the field it fills, in the same place as the submit (one page, or one surface). It is runnable, and pressed in place or after going to `page`, by the same rules as a click action. A form in a dialog lives in a surface with no `on`, and its opener has `opens: "<surface id>"`, so the opener chain opens the dialog first. Fields have the roles `textbox`, `combobox`, `checkbox` or `spinbutton`; a `"boolean"` param checks or unchecks a checkbox. Filling and submitting the real form means the app's own validation and API calls do the work.
 
 **Merging with a registered action.** The widget sends a manifest of its registered actions with each message (see [Conversation protocol](#conversation-protocol)). When a registered action has the same name as a file action:
 
@@ -233,10 +244,10 @@ Only what the user can reach is listed:
 - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. A surface with no `on` that some element opens has no header note: it is shown where its opener is.
 - `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.
 - `User is on:` opens the map (after the `App:` line, when there is one) with the current page's concrete path and, when that page is in the view, its title. A hidden, filtered or unknown page shows the path only. With no URL, the line is left out.
-- `Actions:` lists only runnable actions: those registered in the browser, in manifest order, then the click actions the user can reach, in file order. A name in both is listed once, as the registered action. With none, it reads `Actions:` then `  (none)`.
+- `Actions:` lists only runnable actions: those registered in the browser, in manifest order, then the click and form actions the user can reach, in file order. A name in both is listed once, as the registered action. With none, it reads `Actions:` then `  (none)`.
 - A param that isn't required is written `name?`.
 
-The prompt tells the model to use `do` when the user asks for the change itself and the action is listed ("log out", "mark everything read"), even when its control is on their page. A question about where something is means `go`, and a bare setting name ("dark mode") is ambiguous: `choose`.
+The prompt tells the model to use `do` when the user asks for the change itself and the action is listed ("log out", "mark everything read"), even when its control is on their page. A question about where something is means `go`, and a bare setting name ("dark mode") is ambiguous: `choose`. When the user gives values for an action's params ("add a rule for CPU above 80 called High CPU"), the model uses `do` with only the values given, and Spotter asks for any missing required one. A request with no values for a form ("add rule") stays a `go` to the control that opens it.
 
 Free text is made safe. Titles, labels, descriptions, keywords and messages have runs of spaces, tabs and newlines collapsed to one space. Titles and labels are written as JSON strings (`"Say \"hi\""`).
 
@@ -269,6 +280,7 @@ What the endpoint sends the widget:
 - A `do` on an action with `confirm` becomes an `offer` with one choice, labeled "Yes", and the message `<description>?`. A confirm action picked inside a `choose` runs directly: choosing is the confirmation.
 - A `do` on an action that isn't runnable becomes a `navigate` to its `page` and `element` when those are set. Otherwise it is "I couldn't find that in this app."
 - A `do` on a click action (with no registered action of that name) becomes a `navigate` that presses its control. When the control is pressed in place (see [Click actions](#action)), the steps are its opener chain, then the control, on the current page. Otherwise they go to `page` (see [Navigation steps](#navigation-steps)), then the opener chain and the control. The control's step is a press step (`"interactionType": "press"`). The message is the action's `description` followed by a full stop, unless it already ends with `.`, `!` or `?`: "Log out of your account." Any args are ignored. `actionName` and `element` name the action and its control; `routePath` is the page the steps end on (the current page's pattern when pressed in place, and left out when that page isn't in the view). With `confirm`, it is offered first like any confirm action, and the Yes choice carries the `navigate`. Inside a `choose` it resolves the same way.
+- A `do` on a form action resolves like a click action, after its args are checked (a missing required arg is asked for, as below). Between the opener chain and the press of the submit control come fill steps (`"interactionType": "fill"`), one per given arg in `params` order, each with the field's selector and the checked `value` (a string, number or boolean; an enum value is the matching option as written in `params`). A field not found where the submit is makes the action "I couldn't find that in this app."
 - A `go` with an `element` is shown in place when the same control is on the user's page: if a control with the same selector is found on the current page (its own elements, then the surfaces present on it), and that page is in the view, the `go` targets the current page and reveals that control there. A control with `to`, on either page, is never shown in place (clicking it leaves the page), nor is one whose id finds a different control on the current page. The message is "Here it is: <label>.", the steps only reveal the control, `routePath` and `element` name the current page and its control, and a choice without a label is labeled with the control's label. So a control copied onto several pages never sends the user away from the copy on screen.
 - Args are checked against `params`. Unknown names are dropped, enum values must match, and numbers and booleans are coerced from strings. A missing required arg becomes an `answer`: "What <param> should I use?"
 - `error` carries only a generic message. The detail goes to the server log and the event log.
@@ -295,11 +307,13 @@ To reach page P from the current page C, optionally revealing element E:
 
 **Press steps.** A click action's control is pressed, not only revealed: its step has `"interactionType": "press"`, and the widget clicks it in every mode, because the user asked for the action. The opener steps before it keep their usual type. When the control is the last step to its page (as in step 6), that step becomes the press step and keeps its `path`.
 
+**Fill steps.** A form action's fields are filled just before its submit control is pressed: `{ "selector", "description", "interactionType": "fill", "value" }`, with no `path`. For a text, number or textarea field, the widget sets the value through the native value setter and dispatches `input` and `change`, so frameworks like React and Vue see it. For a select, it picks the option whose text or value matches, ignoring case. For a checkbox (a boolean value), it clicks only when the checked state differs. A missing field fails the flow, as a missing element does.
+
 The message is "Taking you to <breadcrumb>.", or on C itself "Here it is: <label>." (or "You're already on <title>." with no E). The breadcrumb is the titles of up to 2 parents, then P's title, joined with " → ".
 
 In hash-routed apps, a direct URL change sets the fragment (`#/settings/billing`).
 
-**Widget modes.** In `auto` (the default), Spotter clicks the steps for the user. In `guided`, it highlights each step and waits for the user's click. A press step (the control a click action presses) is always clicked by Spotter, in either mode. In both modes, a highlight-only goal ends the flow with the highlight showing.
+**Widget modes.** In `auto` (the default), Spotter clicks the steps for the user. In `guided`, it highlights each step and waits for the user's click. A press step (the control a click action presses) is always clicked by Spotter, and a fill step always filled by Spotter, in either mode. In both modes, a highlight-only goal ends the flow with the highlight showing.
 
 ## Conversation protocol
 

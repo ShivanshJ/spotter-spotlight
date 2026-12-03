@@ -1,6 +1,6 @@
 import { PATH } from '../graph/ids'
 import { currentPathname } from '../graph/paths'
-import type { NavigateStep } from '../agent/types'
+import type { FieldValue, NavigateStep } from '../agent/types'
 import type { FlowStore } from './flow-store'
 
 export type FlowMode = 'guided' | 'auto'
@@ -58,9 +58,42 @@ interface Run {
 
 const MAX_FLOW_AGE_MS = 5 * 60 * 1000
 
-// A press is the action the user asked for, so Spotter clicks it even in guided mode.
-function spotterClicks(mode: FlowMode, step: NavigateStep): boolean {
-  return mode === 'auto' || step.interactionType === 'press'
+// A press or a fill is part of the action the user asked for, so Spotter does it even in guided mode.
+function spotterActs(mode: FlowMode, step: NavigateStep): boolean {
+  return mode === 'auto' || step.interactionType === 'press' || step.interactionType === 'fill'
+}
+
+// The native setter goes past the value property frameworks like React wrap, and the events tell
+// them the value changed.
+function typeInto(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set?.call(field, value)
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  field.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function matchingOption(select: HTMLSelectElement, text: string): HTMLOptionElement | undefined {
+  const wanted = text.toLowerCase()
+  return [...select.options].find(option => option.text.toLowerCase() === wanted || option.value.toLowerCase() === wanted)
+}
+
+function isChecked(element: HTMLElement): boolean {
+  return element instanceof HTMLInputElement ? element.checked : element.getAttribute('aria-checked') === 'true'
+}
+
+// A boolean checks or unchecks a checkbox, which is clicked only when its state differs. A select
+// takes the option whose label or value matches; no match leaves it as it was.
+function fill(element: HTMLElement, value: FieldValue): void {
+  if (typeof value === 'boolean') {
+    if (isChecked(element) !== value) element.click()
+    return
+  }
+  const text = String(value)
+  if (element instanceof HTMLSelectElement) {
+    const option = matchingOption(element, text)
+    if (option) typeInto(element, option.value)
+    return
+  }
+  typeInto(element as HTMLInputElement | HTMLTextAreaElement, text)
 }
 
 export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
@@ -92,9 +125,10 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
     finish(run)
   }
 
-  function clickForUser(run: Run, element: HTMLElement): Promise<void> {
+  function actForUser(run: Run, step: NavigateStep, element: HTMLElement): Promise<void> {
     persist(run, run.index + 1)
-    element.click()
+    if (step.interactionType === 'fill') fill(element, step.value!)
+    else element.click()
     return Promise.resolve()
   }
 
@@ -112,7 +146,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
   }
 
   function interact(run: Run, step: NavigateStep, element: HTMLElement): Promise<void> {
-    return spotterClicks(deps.mode, step) ? clickForUser(run, element) : waitForUserClick(run, step, element)
+    return spotterActs(deps.mode, step) ? actForUser(run, step, element) : waitForUserClick(run, step, element)
   }
 
   async function runStep(run: Run, step: NavigateStep): Promise<boolean> {

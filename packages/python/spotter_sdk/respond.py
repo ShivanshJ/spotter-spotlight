@@ -11,8 +11,8 @@ from .actions import click_target
 from .decide import NOT_FOUND, Decision
 from .graph import GraphAction, GraphElement, Page, Param
 from .js_json import js_number, js_stringify
-from .lookup import Located, find_by_selector, find_element, selector_of, title_of
-from .steps import PressTarget, navigate_reply, press_reply
+from .lookup import Located, PageContext, find_by_selector, find_element, selector_of, title_of
+from .steps import Fill, PressTarget, navigate_reply, press_context, press_reply
 from .view import GraphView, current_context, current_page, page_context, page_of_pattern
 
 OFF_TOPIC = "I can help you find your way around this app and get things done in it."
@@ -211,15 +211,29 @@ def _press_route(view: GraphView, target: PressTarget) -> str | None:
     return view.current.pattern if current_page(view) is not None else None
 
 
-def _resolve_click(action: GraphAction, label: str | None, context: RespondContext) -> _Outcome:
-    """A click action takes no args: pressing the control is the whole action."""
+def _fills_of(context: PageContext, action: GraphAction, args: dict[str, Any]) -> list[Fill] | None:
+    """A form action fills one field per checked arg, in params order, in the place its submit control is
+    pressed from. A click action has no params, so it fills nothing. None when a field is not there."""
+    fills = []
+    for name, value in args.items():
+        param = (action.params or {}).get(name)
+        found = find_element(context, param.element) if param and param.element else None
+        if found is None:
+            return None
+        fills.append(Fill(found.element, value))
+    return fills
+
+
+def _resolve_press(action: GraphAction, args: dict[str, Any], context: RespondContext) -> _Resolved | None:
+    """Pressing the control is the whole action, after filling a form's fields with the checked args."""
     view = context.view
     target = click_target(view, action)
-    if target is None:
+    fills = _fills_of(press_context(view, target), action, args) if target else None
+    if target is None or fills is None:
         return None
     return _Resolved(
-        reply=press_reply(view, target, _sentence(action.description)),
-        label=label or action.description,
+        reply=press_reply(view, replace(target, fills=fills), _sentence(action.description)),
+        label=action.description,
         route_path=_press_route(view, target),
         action=action,
         element=target.located.element.id,
@@ -230,11 +244,12 @@ def _resolve_do(decision: Decision, context: RespondContext) -> _Outcome:
     action = next((a for a in context.actions if a.name == decision["action"]), None)
     if action is None:
         return _resolve_where_it_lives(decision, context)
-    if action.run == "click":
-        return _resolve_click(action, decision.get("label"), context)
     checked = check_args(action, decision["args"])
     if checked.missing:
         return _Ask(f"What {checked.missing} should I use?")
+    if action.run in ("click", "form"):
+        pressed = _resolve_press(action, checked.args, context)
+        return _with_label(pressed, decision.get("label")) if pressed else None
     reply = {"type": "run", "action": action.name, "args": checked.args}
     return _Resolved(reply=reply, label=decision.get("label") or action.description, action=action)
 

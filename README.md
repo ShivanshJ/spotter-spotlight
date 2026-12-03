@@ -147,7 +147,7 @@ Or with a script tag:
 <script>Spotter.init({ proxyUrl: '/api/spotter' })</script>
 ```
 
-Open your app, click **✦ Ask Spotter**, and ask for a page. Spotter clicks through the steps for you and points at the goal. Pass `mode: 'guided'` to highlight each step and wait for the user's click instead; the final press of an action (like **Log out**) is still clicked for them.
+Open your app, click **✦ Ask Spotter**, and ask for a page. Spotter clicks through the steps for you and points at the goal. Pass `mode: 'guided'` to highlight each step and wait for the user's click instead; the final press of an action (like **Log out**) and the fields of a form it fills are still done for them.
 
 Install `spotter-sdk` as a regular dependency (not `-D`) once the widget and endpoint import it.
 
@@ -156,7 +156,7 @@ Install `spotter-sdk` as a regular dependency (not `-D`) once the widget and end
 Each message gets one model call, given your graph and the last 6 turns. The agent answers in one of these ways:
 
 - **Go:** "Taking you to Settings → Billing." It navigates, opens the tab, menu or dialog that holds the goal, and highlights the control. Links, tabs and controls that open menus or dialogs are clicked. Anything else, such as a "Delete" button, is only highlighted, never pressed.
-- **Do:** runs an action you registered with [`Spotter.action`](#let-it-act-spotteraction) and shows its result.
+- **Do:** runs an action you registered with [`Spotter.action`](#let-it-act-spotteraction) and shows its result, presses the control of a click action, or fills and submits a form action.
 - **Choose:** numbered choices when the question is ambiguous. The user clicks one, or types its number or label. "yes" picks the only choice, and "no" or "cancel" drops the offer. These replies are handled in the browser, without another model call.
 - **Say:** "This app doesn't have a dark mode setting." It names the closest thing it does have.
 - **Off topic:** questions that aren't about using your app go to `onUnhandled` if you set it.
@@ -297,6 +297,7 @@ Python: `LLMConfig(api_key=..., base_url=..., model=...)`. For the CLI, set `SPO
 - Re-runs keep reviewed descriptions, titles, `hidden`, element descriptions and a hand-set `reveals`, and rebuild elements from the scan. Elements the scan no longer finds are kept and listed so you can delete them. The analyzer's surfaces get their pages and controls from the scan and keep your edits; one whose component is no longer shared is dropped. Surfaces you write yourself (no `source.file`) are kept as written.
 - If `analyze` marks a control `reveals` by mistake, set `"reveals": false` on it. Re-runs keep it.
 - `analyze` turns buttons whose click completes a change (Log out, Mark all read) into actions with `"run": "click"`, which Spotter presses when asked. To stop it pressing one, delete that action's `"run"`; re-runs keep the action as you left it.
+- An action with `"run": "form"` fills a form and submits it: `element` is the submit button, and each param's `element` is the field it fills. "Add a rule for CPU above 80 called High CPU" types into the real fields and presses the real submit, so your validation and API calls do the work. Spotter asks for a required value the user left out.
 
 Full format: [docs/graph-format.md](docs/graph-format.md).
 

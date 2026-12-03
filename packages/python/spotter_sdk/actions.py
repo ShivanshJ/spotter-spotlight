@@ -34,13 +34,14 @@ def _same_location(here: Located, intended: Located) -> bool:
 
 
 def click_target(view: GraphView, action: GraphAction) -> PressTarget | None:
-    """Where a click action's control can be pressed for this request. With no ``page`` the control is in a
-    surface, pressed from the user's page when present there; its id must be one only that surface uses.
+    """Where a click action's control (or a form action's submit control) can be pressed for this request.
+    With no ``page`` the control is in a surface, pressed from the user's page when present there; its id
+    must be one only that surface uses.
     With a ``page`` it is that page's control: pressed in place when the user's page finds the same
     control, else after going to the page.
     An id that finds another control (a page's own control shadowing a surface's, or a different
     page's control with the same id) is never pressed."""
-    if action.run != "click" or not action.element:
+    if action.run not in ("click", "form") or not action.element:
         return None
     here = find_element(current_context(view), action.element)
     if not action.page:
@@ -61,7 +62,7 @@ def runnable_actions(view: GraphView, manifest: list[ActionManifest] | None = No
     """Only the manifest's declared fields are read, so nothing else a page registers can leak through.
     A browser action takes its wording and UI location from the file action of the same name.
     A repeated name replaces the earlier registration, which keeps its position.
-    Click actions the user can reach follow, in file order; a registered action of the same name wins."""
+    Click and form actions the user can reach follow, in file order; a registered action of the same name wins."""
     file_actions = view.graph.actions
     by_name = {m.name: m for m in manifest or []}
     registered = [_merge(m, next((a for a in file_actions if a.name == m.name), None)) for m in by_name.values()]

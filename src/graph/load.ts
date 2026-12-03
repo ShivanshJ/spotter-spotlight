@@ -23,9 +23,15 @@ function rejectParentCycle(pages: Page[]): void {
   }
 }
 
-function rejectClickWithoutElement(actions: GraphAction[]): void {
-  const bad = actions.find(a => a.run === 'click' && !a.element)
-  if (bad) throw new Error(`Action ${bad.name}: run "click" needs an element`)
+// A click or form action presses its element, and a form action fills each param's element.
+function rejectMissingElements(actions: GraphAction[]): void {
+  for (const action of actions) {
+    const presses = action.run === 'click' || action.run === 'form'
+    if (presses && !action.element) throw new Error(`Action ${action.name}: run "${action.run}" needs an element`)
+    const params = action.run === 'form' ? Object.entries(action.params ?? {}) : []
+    const fieldless = params.find(([, param]) => !param.element)
+    if (fieldless) throw new Error(`Action ${action.name}: param ${fieldless[0]} needs an element`)
+  }
 }
 
 export function parseGraph(raw: unknown): Graph {
@@ -36,7 +42,7 @@ export function parseGraph(raw: unknown): Graph {
   }
   const graph = GraphSchema.parse(raw)
   rejectParentCycle(graph.pages)
-  rejectClickWithoutElement(graph.actions)
+  rejectMissingElements(graph.actions)
   return graph
 }
 

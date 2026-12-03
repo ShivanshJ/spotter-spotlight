@@ -25,13 +25,14 @@ function sameLocation(here: Located, intended: Located): boolean {
   return here.surface?.id === intended.surface?.id
 }
 
-// Where a click action's control can be pressed for this request. With no `page` the control is in a
-// surface, pressed from the user's page when present there; its id must be one only that surface uses. With a `page` it is that page's control:
-// pressed in place when the user's page finds the same control, else after going to the page.
+// Where a click action's control (or a form action's submit control) can be pressed for this request.
+// With no `page` the control is in a surface, pressed from the user's page when present there; its id
+// must be one only that surface uses. With a `page` it is that page's control: pressed in place when
+// the user's page finds the same control, else after going to the page.
 // An id that finds another control (a page's own control shadowing a surface's, or a different
 // page's control with the same id) is never pressed.
 export function clickTarget(view: View, action: GraphAction): PressTarget | null {
-  if (action.run !== 'click' || !action.element) return null
+  if ((action.run !== 'click' && action.run !== 'form') || !action.element) return null
   const here = findElement(currentContext(view), action.element)
   if (!action.page) {
     const holders = view.surfacesWith.get(action.element) ?? []
@@ -48,7 +49,7 @@ export function clickTarget(view: View, action: GraphAction): PressTarget | null
 // Only the manifest's declared fields are read, so nothing else a page registers can leak through.
 // A browser action takes its wording and UI location from the file action of the same name.
 // A repeated name replaces the earlier registration, which keeps its position.
-// Click actions the user can reach follow, in file order; a registered action of the same name wins.
+// Click and form actions the user can reach follow, in file order; a registered action of the same name wins.
 export function runnableActions(view: View, manifest: ActionManifest[] = []): GraphAction[] {
   const fileActions = view.graph.actions
   const byName = new Map(manifest.map(m => [m.name, m]))

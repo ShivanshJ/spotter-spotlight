@@ -58,6 +58,8 @@ class Param(StrictModel):
     type: Literal["string", "number", "boolean"] | None = None
     enum: list[StrictStr | StrictInt | StrictFloat] | None = Field(default=None, min_length=1)
     description: str | None = None
+    # The field a form action fills with this param.
+    element: Identifier | None = None
 
 
 class GraphElement(StrictModel):
@@ -104,7 +106,7 @@ class GraphAction(StrictModel):
     page: PathPattern | None = None
     element: Identifier | None = None
     confirm: bool | None = None
-    # Kept as any string so a newer file still parses; only "click" is run.
+    # Kept as any string so a newer file still parses; only "click" and "form" are run.
     run: str | None = None
 
 
@@ -149,10 +151,15 @@ def _reject_parent_cycle(pages: list[Page]) -> None:
             raise ValueError(f"Parent cycle: {' → '.join(cycle)}")
 
 
-def _reject_click_without_element(actions: list[GraphAction]) -> None:
-    bad = next((a for a in actions if a.run == "click" and not a.element), None)
-    if bad:
-        raise ValueError(f'Action {bad.name}: run "click" needs an element')
+def _reject_missing_elements(actions: list[GraphAction]) -> None:
+    """A click or form action presses its element, and a form action fills each param's element."""
+    for action in actions:
+        if action.run in ("click", "form") and not action.element:
+            raise ValueError(f'Action {action.name}: run "{action.run}" needs an element')
+        params = (action.params or {}).items() if action.run == "form" else []
+        fieldless = next((name for name, param in params if not param.element), None)
+        if fieldless:
+            raise ValueError(f"Action {action.name}: param {fieldless} needs an element")
 
 
 def _version_text(raw: dict[str, Any] | list[Any]) -> str:
@@ -172,7 +179,7 @@ def parse_graph(raw: Any) -> Graph:
         raw = {**raw, "surfaces": raw.get("surfaces", []), "actions": raw.get("actions", [])}
     graph = Graph.model_validate(raw)
     _reject_parent_cycle(graph.pages)
-    _reject_click_without_element(graph.actions)
+    _reject_missing_elements(graph.actions)
     return graph
 
 

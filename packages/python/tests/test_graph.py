@@ -56,6 +56,18 @@ def test_rejects_a_click_action_without_an_element():
     assert str(error.value) == 'Action log_out: run "click" needs an element'
 
 
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [({"params": {}}, 'Action add_rule: run "form" needs an element'),
+     ({"element": "save", "params": {"name": {"type": "string"}}}, "Action add_rule: param name needs an element")],
+)
+def test_rejects_a_form_action_without_its_submit_or_field_element(fields, message):
+    action = {"name": "add_rule", "description": "Add a rule", "run": "form", **fields}
+    with pytest.raises(ValueError) as error:
+        parse_graph({"version": "1", "pages": [], "actions": [action]})
+    assert str(error.value) == message
+
+
 def test_keeps_a_run_kind_it_does_not_know():
     graph = parse_graph({"version": "1", "pages": [], "actions": [{"name": "a", "description": "A", "run": "submit"}]})
     assert graph.actions[0].run == "submit"

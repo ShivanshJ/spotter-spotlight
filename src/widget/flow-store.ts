@@ -13,7 +13,8 @@ export interface FlowStore {
 
 type FlowStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-const INTERACTION_TYPES = ['click', 'none', 'press']
+const INTERACTION_TYPES = ['click', 'none', 'press', 'fill']
+const FIELD_VALUE_TYPES = ['string', 'number', 'boolean']
 
 function isStep(value: unknown): value is NavigateStep {
   if (typeof value !== 'object' || value === null) return false
@@ -23,7 +24,8 @@ function isStep(value: unknown): value is NavigateStep {
     typeof step.description === 'string' &&
     (step.path === undefined || (typeof step.path === 'string' && PATH.test(step.path))) &&
     typeof step.interactionType === 'string' &&
-    INTERACTION_TYPES.includes(step.interactionType)
+    INTERACTION_TYPES.includes(step.interactionType) &&
+    (step.interactionType !== 'fill' || FIELD_VALUE_TYPES.includes(typeof step.value))
   )
 }
 

@@ -1597,5 +1597,102 @@
     },
     "url": "https://app.com/a",
     "expected": "User is on: /a \"A\"\n\nPages:\n  - /a: \"A\"\n      controls: c42 \"C42\" (button); c0 \"C0\" (button); c1 \"C1\" (button); c2 \"C2\" (button); c3 \"C3\" (button); c4 \"C4\" (button); c5 \"C5\" (button); c6 \"C6\" (button); c7 \"C7\" (button); c8 \"C8\" (button); c9 \"C9\" (button); c10 \"C10\" (button); c11 \"C11\" (button); c12 \"C12\" (button); c13 \"C13\" (button); c14 \"C14\" (button); c15 \"C15\" (button); c16 \"C16\" (button); c17 \"C17\" (button); c18 \"C18\" (button); c19 \"C19\" (button); c20 \"C20\" (button); c21 \"C21\" (button); c22 \"C22\" (button); c23 \"C23\" (button); c24 \"C24\" (button); c25 \"C25\" (button); c26 \"C26\" (button); c27 \"C27\" (button); c28 \"C28\" (button); c29 \"C29\" (button); c30 \"C30\" (button); c31 \"C31\" (button); c32 \"C32\" (button); c33 \"C33\" (button); c34 \"C34\" (button); c35 \"C35\" (button); c36 \"C36\" (button); c37 \"C37\" (button); c38 \"C38\" (button); +5 more\n\nShared controls:\n  toolbar (every page): Toolbar\n      controls: t41 \"T41\" (button); t0 \"T0\" (button); t1 \"T1\" (button); t2 \"T2\" (button); t3 \"T3\" (button); t4 \"T4\" (button); t5 \"T5\" (button); t6 \"T6\" (button); t7 \"T7\" (button); t8 \"T8\" (button); t9 \"T9\" (button); t10 \"T10\" (button); t11 \"T11\" (button); t12 \"T12\" (button); t13 \"T13\" (button); t14 \"T14\" (button); t15 \"T15\" (button); t16 \"T16\" (button); t17 \"T17\" (button); t18 \"T18\" (button); t19 \"T19\" (button); t20 \"T20\" (button); t21 \"T21\" (button); t22 \"T22\" (button); t23 \"T23\" (button); t24 \"T24\" (button); t25 \"T25\" (button); t26 \"T26\" (button); t27 \"T27\" (button); t28 \"T28\" (button); t29 \"T29\" (button); t30 \"T30\" (button); t31 \"T31\" (button); t32 \"T32\" (button); t33 \"T33\" (button); t34 \"T34\" (button); t35 \"T35\" (button); t36 \"T36\" (button); t37 \"T37\" (button); t38 \"T38\" (button); +2 more\n\nActions:\n  - press_c42: Press C42 [in the UI: /a]\n  - press_t41: Press T41"
+  },
+  {
+    "name": "a form action is listed with its params signature",
+    "graph": {
+      "version": "1",
+      "pages": [
+        {
+          "path": "/projects",
+          "title": "Projects"
+        },
+        {
+          "path": "/alerts",
+          "title": "Alerts",
+          "elements": [
+            {
+              "id": "add_rule_button",
+              "label": "Add rule",
+              "role": "button",
+              "opens": "rule_dialog"
+            }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "app_shell",
+          "elements": [
+            {
+              "id": "alerts_link",
+              "label": "Alerts",
+              "role": "link",
+              "to": "/alerts"
+            }
+          ]
+        },
+        {
+          "id": "rule_dialog",
+          "elements": [
+            {
+              "id": "name_input",
+              "label": "Name",
+              "role": "textbox"
+            },
+            {
+              "id": "metric_select",
+              "label": "Metric",
+              "role": "combobox"
+            },
+            {
+              "id": "threshold_input",
+              "label": "Threshold",
+              "role": "spinbutton"
+            },
+            {
+              "id": "create_rule",
+              "label": "Create rule",
+              "role": "button"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "add_rule",
+          "description": "Add an alert rule",
+          "page": "/alerts",
+          "element": "create_rule",
+          "run": "form",
+          "params": {
+            "name": {
+              "type": "string",
+              "description": "Rule name",
+              "element": "name_input"
+            },
+            "metric": {
+              "type": "string",
+              "enum": [
+                "CPU",
+                "Memory"
+              ],
+              "element": "metric_select"
+            },
+            "threshold": {
+              "type": "number",
+              "element": "threshold_input"
+            }
+          },
+          "required": [
+            "name",
+            "metric",
+            "threshold"
+          ]
+        }
+      ]
+    },
+    "url": "https://app.com/alerts",
+    "expected": "User is on: /alerts \"Alerts\"\n\nPages:\n  - /projects: \"Projects\"\n  - /alerts: \"Alerts\"\n      controls: add_rule_button \"Add rule\" (button, opens rule_dialog)\n\nShared controls:\n  app_shell (every page):\n      controls: alerts_link \"Alerts\" (link → /alerts)\n  rule_dialog:\n      controls: name_input \"Name\" (textbox); metric_select \"Metric\" (combobox); threshold_input \"Threshold\" (spinbutton); create_rule \"Create rule\" (button)\n\nActions:\n  - add_rule(name: string, metric: \"CPU\" | \"Memory\", threshold: number): Add an alert rule [in the UI: /alerts]"
   }
 ]

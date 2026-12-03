@@ -9,6 +9,8 @@ const paramFields = {
   type: z.enum(['string', 'number', 'boolean']).optional(),
   enum: z.array(z.union([z.string(), z.number()])).min(1).optional(),
   description: z.string().optional(),
+  // The field a form action fills with this param.
+  element: IdentifierSchema.optional(),
 }
 
 const elementFields = {
@@ -48,7 +50,7 @@ const actionFields = {
   page: PathSchema.optional(),
   element: IdentifierSchema.optional(),
   confirm: z.boolean().optional(),
-  // Kept as any string so a newer file still parses; only "click" is run.
+  // Kept as any string so a newer file still parses; only "click" and "form" are run.
   run: z.string().optional(),
 }
 
