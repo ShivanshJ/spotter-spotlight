@@ -11,7 +11,7 @@ export type StepTarget = { page: Page; elementId?: string }
 export type Fill = { element: GraphElement; value: FieldValue }
 // A control to press. `page` is the page to go to first; none when the control is reached from the user's page.
 // `fills` are the fields a form action fills, in order, before its submit control is pressed.
-export type PressTarget = { located: Located; page?: Page; fills?: Fill[] }
+export type PressTarget = { located: Located; page?: Page; fills: Fill[] }
 
 function linkStep(page: Page): NavigateStep {
   return { selector: `a[href="${page.path}"]`, description: `Go to ${titleOf(page)}`, interactionType: 'click', path: page.path }
@@ -99,7 +99,7 @@ function fillStep(fill: Fill): NavigateStep {
 // so a form's fields are open when they are filled.
 function pressThrough(context: PageContext, target: PressTarget): NavigateStep[] {
   const steps = stepsThrough(context, target.located)
-  const fills = (target.fills ?? []).map(fillStep)
+  const fills = target.fills.map(fillStep)
   return [...steps.slice(0, -1), ...fills, { ...steps[steps.length - 1], interactionType: 'press' }]
 }
 

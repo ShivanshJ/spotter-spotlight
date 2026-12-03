@@ -82,6 +82,11 @@ export type GraphElement = z.infer<z.ZodObject<typeof elementFields>>
 export type Page = z.infer<z.ZodObject<typeof pageFields>> & { elements?: GraphElement[] }
 export type Surface = z.infer<z.ZodObject<typeof surfaceFields>> & { elements: GraphElement[] }
 export type GraphAction = z.infer<z.ZodObject<typeof actionFields>> & { params?: Record<string, Param> }
+// A click action presses its element; a form action fills its params' elements first, then presses it.
+export function pressesElement(action: GraphAction): boolean {
+  return action.run === 'click' || action.run === 'form'
+}
+
 export type Graph = {
   version: '1'
   app?: z.infer<z.ZodObject<typeof appFields>>

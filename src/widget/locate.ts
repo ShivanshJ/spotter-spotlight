@@ -35,10 +35,12 @@ function accessibleName(el: HTMLElement): string {
   const labelledText = labelledBy
     ? labelledBy.split(/[ \t\r\n]+/).map((id) => el.ownerDocument.getElementById(id)?.textContent ?? '').join(' ')
     : ''
+  const named = el.getAttribute('aria-label') || labelledText
+  if (named) return normalize(named)
   const shown = el.matches(FIELD)
     ? labelText(el as HTMLInputElement) || el.getAttribute('placeholder')
     : el.textContent || (el as HTMLInputElement).value
-  return normalize(el.getAttribute('aria-label') || labelledText || shown || el.title)
+  return normalize(shown || el.title)
 }
 
 // Exact names only: auto mode clicks what this returns, so "Plan" must never press "Delete plan".

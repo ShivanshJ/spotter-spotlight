@@ -7,9 +7,9 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .actions import click_target
+from .actions import press_target
 from .decide import NOT_FOUND, Decision
-from .graph import GraphAction, GraphElement, Page, Param
+from .graph import GraphAction, GraphElement, Page, Param, presses_element
 from .js_json import js_number, js_stringify
 from .lookup import Located, PageContext, find_by_selector, find_element, selector_of, title_of
 from .steps import Fill, PressTarget, navigate_reply, press_context, press_reply
@@ -227,7 +227,7 @@ def _fills_of(context: PageContext, action: GraphAction, args: dict[str, Any]) -
 def _resolve_press(action: GraphAction, args: dict[str, Any], context: RespondContext) -> _Resolved | None:
     """Pressing the control is the whole action, after filling a form's fields with the checked args."""
     view = context.view
-    target = click_target(view, action)
+    target = press_target(view, action)
     fills = _fills_of(press_context(view, target), action, args) if target else None
     if target is None or fills is None:
         return None
@@ -247,7 +247,7 @@ def _resolve_do(decision: Decision, context: RespondContext) -> _Outcome:
     checked = check_args(action, decision["args"])
     if checked.missing:
         return _Ask(f"What {checked.missing} should I use?")
-    if action.run in ("click", "form"):
+    if presses_element(action):
         pressed = _resolve_press(action, checked.args, context)
         return _with_label(pressed, decision.get("label")) if pressed else None
     reply = {"type": "run", "action": action.name, "args": checked.args}

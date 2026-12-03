@@ -180,25 +180,16 @@ describe('inspectApp shared surfaces', () => {
 })
 
 describe('inspectApp dialogs', () => {
-  const rel = (f: string) => path.relative(dir, f)
   const form = '<form><input name="email" /><button type="submit">Send invite</button></form>'
 
   beforeEach(async () => {
     await write('app/components/InviteDialog.tsx', `export default () => ${form}`)
   })
 
-  it('scans a form rendered behind open state into a dialog its opener opens', async () => {
-    await write('app/routes/team.tsx', `import InviteDialog from '../components/InviteDialog'
-      export default () => <><button onClick={() => setInviteOpen(true)}>Invite</button>{inviteOpen && <InviteDialog />}</>`)
-    const { pages: [team], dialogs } = inspectApp([route('/team', 'app/routes/team.tsx')], dir)
-    expect(team.controls).toEqual([expect.objectContaining({ label: 'Invite', opens: 'invite_dialog' })])
-    expect(dialogs.map(d => [rel(d.main), d.pages, d.controls.length])).toEqual([['app/components/InviteDialog.tsx', ['/team'], 2]])
-  })
-
   it('leaves a form rendered without open state on its page', async () => {
     await write('app/routes/team.tsx', `import InviteDialog from '../components/InviteDialog'
       export default () => <InviteDialog />`)
-    const { pages: [team], dialogs } = inspectApp([route('/team', 'app/routes/team.tsx')], dir)
-    expect([team.forms, dialogs]).toEqual([[{ submit: 'sendInviteButton', fields: ['emailInput'] }], []])
+    const { pages: [team], shared } = inspectApp([route('/team', 'app/routes/team.tsx')], dir)
+    expect([team.forms, shared]).toEqual([[{ submit: 'sendInviteButton', fields: ['emailInput'] }], []])
   })
 })

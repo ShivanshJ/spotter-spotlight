@@ -5,6 +5,7 @@
 // that opens more UI (a dialog, menu or panel) instead of doing the job itself, and `opens` names the
 // dialog surface it opens. Fields (`textbox`, `combobox`, `spinbutton`, `checkbox`) carry what a form
 // action needs: `required`, and a select's `options`. `submit` marks the button that submits its form.
+import { inline } from '../../../agent/text'
 import { PATH } from '../../../graph/ids'
 import { roleSelector } from '../../../graph/selector'
 
@@ -51,8 +52,12 @@ const LINK_TAG = /^(a|Link|NavLink|RouterLink|router-link)$/
 const TRIGGER_TAG = /(Dialog|Modal|Sheet|Popover|Drawer|Menu)Trigger$/
 // Router navigation only: `items.push('/tmp')` is an array, not a route change.
 const NAVIGATE_CALL = /(?:\bnavigate|\brouter\.push|\bhistory\.push|(?<![\w.])push)\(\s*['"`](\/[^'"`]*)['"`]/
-// `setInviteOpen(true)`, `setShowFilters(!showFilters)`, `setOpen(o => !o)`; not `setOpenedAt(true)`.
-const OPEN_SETTER = /\bset(?:Is)?(?:\w*(?:Open|Show|Visible|Expanded)|Show\w*)\(\s*(?:true\b|!|\w+\s*=>\s*!)/
+// A call that sets (or toggles) the named state to true: `setInviteOpen(true)`, `setShowFilters(!showFilters)`, `setOpen(o => !o)`.
+function openSetter(name: string): RegExp {
+  return new RegExp(String.raw`\bset${name}\(\s*(?:true\b|!|\w+\s*=>\s*!)`)
+}
+// Any open, show or visible state; not `setOpenedAt(true)`.
+const OPEN_SETTER = openSetter(String.raw`(?:Is)?(?:\w*(?:Open|Show|Visible|Expanded)|Show\w*)`)
 const TEMPLATE_HOLE = '${'
 const MAX_LABEL = 40
 const CSS_ID = /^[A-Za-z][\w-]*$/
@@ -146,9 +151,14 @@ function readAttributes(src: string, start: number): Attributes {
   return { attrs, keys, source: inner, end: i, selfClosing: src[i - 1] === '/' }
 }
 
+// The text of some JSX with its tags taken out.
+function stripTags(jsx: string): string {
+  return inline(jsx.replace(/<[^>]*>/g, ' '))
+}
+
 function textKeyOf(inner: string): string | undefined {
   const component = MESSAGE_COMPONENT.exec(inner)
-  if (component && inner.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().length <= 40) return component[3]
+  if (component && stripTags(inner).length <= 40) return component[3]
   const bare = inner.replace(/<[^>{}]*\/>/g, ' ').replace(/<\/?[A-Za-z][^>{}]*>/g, ' ').trim()
   return (JSX_T.exec(bare) ?? VUE_T.exec(bare))?.[2] ?? FORMAT_MESSAGE.exec(bare)?.[2]
 }
@@ -158,7 +168,7 @@ function innerText(src: string, from: number, tag: string): { text: string; key?
   if (close === -1 || close - from > 400) return { text: '' }
   const inner = src.slice(from, close)
   if (inner.includes('{') || /<(FormattedMessage|Trans)\b/.test(inner)) return { text: '', key: textKeyOf(inner) }
-  return { text: inner.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() }
+  return { text: stripTags(inner) }
 }
 
 function jsxElements(src: string): JsxElement[] {
@@ -225,7 +235,7 @@ function fieldRole(el: JsxElement): string | undefined {
 }
 
 function plainText(jsx: string): string | undefined {
-  const text = jsx.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+  const text = stripTags(jsx)
   return text && text.length <= MAX_LABEL && !/[{}<>]/.test(text) ? text : undefined
 }
 
@@ -267,13 +277,9 @@ function fieldLabel(el: JsxElement, context: FieldContext): string | undefined {
 
 // A role selector on the label, unless a test id, aria-label or id names the field; with no label, the name attribute finds it.
 function fieldSelector(el: JsxElement, role: string, label: string | undefined): string | undefined {
-  const testId = testIdOf(el)
-  const ariaLabel = el.attrs.get('aria-label')
-  const id = el.attrs.get('id')
+  const named = namedSelector(el)
   const name = el.attrs.get('name')
-  if (testId) return `[${testId.attr}="${cssString(testId.value)}"]`
-  if (ariaLabel) return `[aria-label="${cssString(ariaLabel)}"]`
-  if (id && CSS_ID.test(id)) return `#${id}`
+  if (named) return named.selector
   if (label) return roleSelector(role, label)
   return name ? `[name="${cssString(name)}"]` : undefined
 }
@@ -295,18 +301,26 @@ function fieldOf(el: JsxElement, role: string, context: FieldContext): Control |
 }
 
 // A link's role selector survives a router basename and hash routing; its raw href is the last resort.
-function handleOf(el: JsxElement, nav: Navigation): Control | null {
-  const role = roleOf(el, nav)
+// The handles that name a control whatever its text: a test id, then aria-label, then an id that is safe in CSS.
+function namedSelector(el: JsxElement): { handle: string; selector: string } | undefined {
   const testId = testIdOf(el)
   const ariaLabel = el.attrs.get('aria-label')
   const id = el.attrs.get('id')
+  if (testId) return { handle: testId.value, selector: `[${testId.attr}="${cssString(testId.value)}"]` }
+  if (ariaLabel) return { handle: ariaLabel, selector: `[aria-label="${cssString(ariaLabel)}"]` }
+  if (id && CSS_ID.test(id)) return { handle: id, selector: `#${id}` }
+  return undefined
+}
+
+// An id alone names a control only when it has a role or text the user can see.
+function handleOf(el: JsxElement, nav: Navigation): Control | null {
+  const role = roleOf(el, nav)
+  const named = namedSelector(el)
   const text = el.text.length <= MAX_LABEL && /[A-Za-z]/.test(el.text) ? el.text : ''
-  const label = ariaLabel || text || testId?.value || id || ''
+  const label = el.attrs.get('aria-label') || text || testIdOf(el)?.value || el.attrs.get('id') || ''
   const base = { label, ...(role ? { role } : {}) }
 
-  if (testId) return { key: toCamelCase(testId.value), selector: `[${testId.attr}="${cssString(testId.value)}"]`, ...base }
-  if (ariaLabel) return { key: toCamelCase(ariaLabel), selector: `[aria-label="${cssString(ariaLabel)}"]`, ...base }
-  if (id && CSS_ID.test(id) && (role || text)) return { key: toCamelCase(id), selector: `#${id}`, ...base }
+  if (named && (!named.selector.startsWith('#') || role || text)) return { key: toCamelCase(named.handle), selector: named.selector, ...base }
   if (role && text) return { key: toCamelCase(`${text} ${role}`), selector: roleSelector(role, text), ...base }
   if (nav.href && nav.to) return { key: toCamelCase(`${nav.to} link`), selector: `a[href="${cssString(nav.href)}"]`, label: nav.to, role: 'link' }
   return null
@@ -340,8 +354,8 @@ export function dialogOpener(content: string, component: string, translate?: Tra
   const prop = new RegExp(String.raw`<${component}\b[^>]*?\b(?:open|isOpen|show|visible)=\{\s*(\w+)\s*\}`).exec(content)
   const state = (guard ?? prop)?.[1]
   if (!state) return undefined
-  const setsTrue = new RegExp(String.raw`\bset${state.charAt(0).toUpperCase()}${state.slice(1)}\(\s*true\b`)
-  const opener = jsxElements(content).find(el => setsTrue.test(el.source))
+  const setter = openSetter(state.charAt(0).toUpperCase() + state.slice(1))
+  const opener = jsxElements(content).find(el => setter.test(el.source))
   return opener ? controlOf(translated(opener, translate), false)?.key : undefined
 }
 

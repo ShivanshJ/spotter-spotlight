@@ -336,13 +336,13 @@ describe('writeGraph click actions', () => {
 })
 
 describe('writeGraph form actions', () => {
-  const invite: Control = { key: 'invite', selector: '#invite', label: 'Invite', role: 'button', opens: 'invite_dialog' }
   const email: Control = { key: 'emailInput', selector: '[name="email"]', label: 'Email', role: 'textbox' }
   const send: Control = { key: 'sendButton', selector: '#send', label: 'Send', role: 'button', submit: true }
   const inviteDialog: SharedDraft = {
     controls: [email, send],
     forms: [{ submit: 'sendButton', fields: ['emailInput'] }],
     pages: ['/team'],
+    on: undefined,
     files: ['/app/src/InviteDialog.tsx'],
     main: '/app/src/InviteDialog.tsx',
     controlDescriptions: {},
@@ -352,19 +352,8 @@ describe('writeGraph form actions', () => {
       params: { email: { type: 'string', element: 'email_input' } }, required: ['email'],
     }],
   }
-  const run = () => writeGraph([draft('/projects'), draft('/team', { controls: [invite] })], { outputPath, rootDir: '/app', dialogs: [inviteDialog] })
+  const run = () => write([draft('/team')], null, [inviteDialog])
   const actions = async () => (await readFile()).actions as Record<string, unknown>[]
-
-  it("writes a dialog's form action on its opener's page, and the dialog with no on", async () => {
-    await run()
-    expect(await actions()).toEqual([{
-      name: 'invite_member', description: 'Invite a teammate', required: ['email'], page: '/team', element: 'send_button', run: 'form',
-      params: { email: { type: 'string', element: 'email_input' } },
-    }])
-    const [dialog] = (await readFile()).surfaces as Record<string, unknown>[]
-    expect(dialog).toMatchObject({ id: 'invite_dialog', source: { file: 'src/InviteDialog.tsx' } })
-    expect(dialog).not.toHaveProperty('on')
-  })
 
   it('does not add a form action whose submit a renamed prior action already presses', async () => {
     await run()
@@ -380,6 +369,7 @@ describe('writeGraph shared surfaces', () => {
   const leftNav = (extra: Partial<SharedDraft> = {}): SharedDraft => ({
     controls: [addRule, archive],
     pages: ['/metrics', '/ultrawatch'],
+    on: ['/metrics', '/ultrawatch'],
     files: ['/app/src/LeftNav.tsx'],
     main: '/app/src/LeftNav.tsx',
     forms: [],
@@ -450,7 +440,7 @@ describe('writeGraph shared surfaces', () => {
       nav.elements[0].reveals = false
       nav.elements[1].description = 'Reviewed'
     })
-    await write(pages(), null, [leftNav({ pages: ['/metrics', '/ultrawatch', '/billing'], controlDescriptions: { archive_all: 'Model' } })])
+    await write(pages(), null, [leftNav({ on: ['/metrics', '/ultrawatch', '/billing'], controlDescriptions: { archive_all: 'Model' } })])
     const [nav] = await surfaces()
     expect(nav).toMatchObject({ description: 'Alerting side nav', 'x-owner': 'ops', on: ['/metrics', '/ultrawatch', '/billing'] })
     expect(nav.elements.map(e => [e.reveals, e.description])).toEqual([[false, undefined], [undefined, 'Reviewed']])

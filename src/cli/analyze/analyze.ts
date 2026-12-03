@@ -2,7 +2,7 @@ import path from 'path'
 import { detectAnalyzer } from './analyzers/registry'
 import { extractRoutes, type RouteFileSpec } from './analyzers/route-config'
 import { enrichRoutes, enrichSurface, type EnrichOptions, type SurfaceNotes } from './enrich'
-import { inspectApp, SourceReader, surfaceSelectorsOn, type AppScan, type InspectedRoute, type SharedScan, type SurfaceScan } from './page-inspect'
+import { inspectApp, SourceReader, surfaceSelectorsOn, type AppScan, type InspectedRoute, type SurfaceScan } from './page-inspect'
 import { loadTranslations, type Translations } from './i18n'
 import { nameVerdict, ruleVerdict } from './navigable'
 import { isSharedSurface, SHELL_ID, writeGraph, type PageDraft, type WriteResult } from './config-writer'
@@ -46,8 +46,9 @@ export function withoutSurfaceControls(pages: InspectedRoute[], surfaces: Surfac
   })
 }
 
+// The surfaces on pages; a dialog is shown only through its opener.
 function surfacesOf(scan: AppScan): SurfaceScan[] {
-  return [...(scan.shell ? [scan.shell] : []), ...scan.shared]
+  return [...(scan.shell ? [scan.shell] : []), ...scan.shared.filter(s => s.on)]
 }
 
 // The surfaces made from components a few pages share, as the summary names them: ", 3 in 1 shared surface (left_nav)".
@@ -127,7 +128,7 @@ class AnalyzeRun {
   }
 
   private printDryRun(framework: string | null, scan: AppScan, translations: Translations | null): void {
-    const { pages, shell, shared, dialogs } = scan
+    const { pages, shell, shared } = scan
     if (this.options.json) {
       console.log(JSON.stringify({
         framework,
@@ -142,7 +143,6 @@ class AnalyzeRun {
         })),
         shell: shell ? { pages: shell.pages, controls: shell.controls } : null,
         shared: shared.map(s => ({ main: this.rel(s.main), pages: s.pages, controls: s.controls })),
-        dialogs: dialogs.map(d => ({ main: this.rel(d.main), pages: d.pages, controls: d.controls })),
       }, null, 2))
       return
     }
@@ -155,7 +155,7 @@ class AnalyzeRun {
 
   private async enrichAndWrite(scan: AppScan): Promise<WriteResult> {
     const { llmConfig, rootDir, client, outputPath } = this.options
-    const { pages, shell, shared, dialogs } = scan
+    const { pages, shell, shared } = scan
     if (llmConfig && pages.length) this.log(`  Reading pages with ${llmConfig.model ?? DEFAULT_MODEL}...`)
     const { insights, failures, accessDenied } = await enrichRoutes(pages, llmConfig, { rootDir, reader: this.reader, client })
     if (failures.length) {
@@ -164,10 +164,13 @@ class AnalyzeRun {
     }
     const drafts: PageDraft[] = pages.map(r => ({ ...r, ...insights.get(r.path)! }))
     const surfaceConfig = accessDenied ? null : llmConfig
-    const shellDraft = shell && { ...shell, ...await this.enrichSurface(shell, { name: 'the app shell', llmConfig: surfaceConfig }) }
-    const enrichShared = (scans: SharedScan[]) => Promise.all(scans.map(async s =>
-      ({ ...s, ...await this.enrichSurface(s, { name: this.rel(s.main), llmConfig: surfaceConfig }) })))
-    return writeGraph(drafts, { outputPath, rootDir, shell: shellDraft, shared: await enrichShared(shared), dialogs: await enrichShared(dialogs) })
+    const [shellNotes, ...sharedNotes] = await Promise.all([
+      shell && this.enrichSurface(shell, { name: 'the app shell', llmConfig: surfaceConfig }),
+      ...shared.map(s => this.enrichSurface(s, { name: this.rel(s.main), llmConfig: surfaceConfig })),
+    ])
+    const shellDraft = shell && { ...shell, ...shellNotes! }
+    const sharedDrafts = shared.map((s, n) => ({ ...s, ...sharedNotes[n]! }))
+    return writeGraph(drafts, { outputPath, rootDir, shell: shellDraft, shared: sharedDrafts })
   }
 
   // `name` says which surface failed, in the warning.

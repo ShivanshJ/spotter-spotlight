@@ -1,9 +1,9 @@
 // From decision to response. Spec: "Responses" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
 import { findBySelector, findElement, selectorOf, titleOf, type Located, type PageContext } from '../graph/lookup'
-import type { GraphAction, GraphElement, Page, Param } from '../graph/schema'
+import { pressesElement, type GraphAction, type GraphElement, type Page, type Param } from '../graph/schema'
 import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
 import type { ModelFailure } from './model'
-import { clickTarget } from './actions'
+import { pressTarget } from './actions'
 import { navigateReply, pressContext, pressReply, type Fill, type PressTarget } from './steps'
 import type { AgentResponse, FieldValue, NavigateReply, Offered, RunReply } from './types'
 import { currentContext, currentPage, pageContext, pageOfPattern, type View } from './view'
@@ -115,10 +115,10 @@ function pressRoute(view: View, target: PressTarget): string | undefined {
 function fillsOf(context: PageContext, action: GraphAction, args: Record<string, FieldValue>): Fill[] | null {
   const fills: Fill[] = []
   for (const [name, value] of Object.entries(args)) {
-    const id = action.params?.[name]?.element
-    const field = id ? findElement(context, id) : null
-    if (!field) return null
-    fills.push({ element: field.element, value })
+    const param = action.params?.[name]
+    const found = param?.element ? findElement(context, param.element) : null
+    if (!found) return null
+    fills.push({ element: found.element, value })
   }
   return fills
 }
@@ -126,7 +126,7 @@ function fillsOf(context: PageContext, action: GraphAction, args: Record<string,
 // Pressing the control is the whole action, after filling a form's fields with the checked args.
 function resolvePress(action: GraphAction, args: Record<string, FieldValue>, context: RespondContext): Resolved | null {
   const { view } = context
-  const target = clickTarget(view, action)
+  const target = pressTarget(view, action)
   const fills = target ? fillsOf(pressContext(view, target), action, args) : null
   if (!target || !fills) return null
   const routePath = pressRoute(view, target)
@@ -144,7 +144,7 @@ function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
   if (!action) return resolveWhereItLives(decision, context)
   const checked = checkArgs(action, decision.args)
   if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
-  if (action.run === 'click' || action.run === 'form') {
+  if (pressesElement(action)) {
     const pressed = resolvePress(action, checked.args, context)
     return pressed && withLabel(pressed, decision.label)
   }

@@ -11,7 +11,7 @@ import { mapLimit, relativeTo } from '../util'
 import { labelSummary, toElements } from './elements'
 
 // A form the model named as something users ask for: its submit control and its params, each filling a field.
-export type FormAction = { submit: string; name: string; description: string; params: Record<string, Param>; required: string[] }
+export type FormAction = { submit: string; name: string; description: string; params: Record<string, Param>; required?: string[] }
 
 // `doing` maps a control id to what clicking it does, as a command, for controls whose click completes a change.
 export type ControlNotes = {
@@ -198,14 +198,19 @@ function isUnpressable(element: GraphElement): boolean {
   return !!element.reveals || !!element.to || element.role === 'link' || element.role === 'tab'
 }
 
-// A form's submit control is pressed by its form action, after its fields are filled, never as a click action.
-function controlNotes(entries: unknown[], scanned: Scanned): Omit<ControlNotes, 'formActions'> {
+type ModelNotes = { controls?: unknown[] | null; forms?: unknown[] | null }
+
+// The model's notes on the controls and forms of a page or surface; entries the scan doesn't back are dropped. A form's
+// submit control is pressed by its form action, after its fields are filled, never as a click action.
+function controlNotes(reply: ModelNotes, scanned: Scanned): ControlNotes {
   const elements = toElements(scanned.controls)
+  const forms = scannedForms(scanned)
   const known = new Set(elements.map(e => e.id))
-  const unpressable = new Set([...elements.filter(isUnpressable).map(e => e.id), ...scannedForms(scanned).map(f => f.submit)])
+  const unpressable = new Set([...elements.filter(isUnpressable).map(e => e.id), ...forms.map(f => f.submit)])
   const noted = new Set<string>()
   const notes = emptyNotes()
-  for (const entry of entries) {
+  notes.formActions = formActions(reply.forms ?? [], forms)
+  for (const entry of reply.controls ?? []) {
     const parsed = ControlSchema.safeParse(entry)
     if (!parsed.success) continue
     const { id } = parsed.data
@@ -246,12 +251,12 @@ function formAction(entry: z.infer<typeof FormSchema>, form: ScannedForm): FormA
   }
   const name = snakeCase(entry.name)
   const description = inline(entry.description)
-  return name && description && Object.keys(params).length ? { submit: form.submit, name, description, params, required } : null
+  if (!name || !description || Object.keys(params).length === 0) return null
+  return { submit: form.submit, name, description, params, ...(required.length ? { required } : {}) }
 }
 
 // Each entry is checked on its own, and only forms the scan found count, once each.
-function formActions(entries: unknown[], scanned: Scanned): FormAction[] {
-  const forms = scannedForms(scanned)
+function formActions(entries: unknown[], forms: ScannedForm[]): FormAction[] {
   const actions: FormAction[] = []
   for (const entry of entries) {
     const parsed = FormSchema.safeParse(entry)
@@ -273,8 +278,7 @@ export function toInsight(raw: unknown, route: InspectedRoute): PageInsight {
     ...(title ? { title } : {}),
     description: inline(parsed.description),
     keywords: keywordsOf(parsed.keywords ?? []),
-    ...controlNotes(parsed.controls ?? [], route),
-    formActions: formActions(parsed.forms ?? [], route),
+    ...controlNotes(parsed, route),
   }
 }
 
@@ -332,10 +336,15 @@ export async function enrichRoutes(
   return { insights, failures, accessDenied: !!accessError }
 }
 
+// A surface keeps no `revealing` (see SurfaceNotes).
+function surfaceNotes({ controlDescriptions, doing, formActions }: ControlNotes): SurfaceNotes {
+  return { controlDescriptions, doing, formActions }
+}
+
 // Each surface the analyzer finds (the app shell, a shared side nav) gets one call of its own, so controls in shared
 // UI (Log out in the user menu) are described and classified too.
 export async function enrichSurface(surface: SurfaceScan, llmConfig: LLMConfig | null, options: EnrichOptions): Promise<SurfaceEnrichResult> {
-  const none = { controlDescriptions: {}, doing: {}, formActions: [] }
+  const none = surfaceNotes(emptyNotes())
   if (!llmConfig) return { notes: none }
   try {
     const reply = await completeJson(options.client ?? createLLMClient(llmConfig), {
@@ -346,10 +355,8 @@ export async function enrichSurface(surface: SurfaceScan, llmConfig: LLMConfig |
       ],
     })
     const parsed = SurfaceInsightSchema.parse(reply)
-    const { controlDescriptions, doing } = controlNotes(parsed.controls ?? [], surface)
     const description = typeof parsed.description === 'string' ? inline(parsed.description) : ''
-    const forms = formActions(parsed.forms ?? [], surface)
-    return { notes: { controlDescriptions, doing, formActions: forms, ...(description ? { description } : {}) } }
+    return { notes: { ...surfaceNotes(controlNotes(parsed, surface)), ...(description ? { description } : {}) } }
   } catch (err) {
     return { notes: none, error: errorMessage(err) }
   }

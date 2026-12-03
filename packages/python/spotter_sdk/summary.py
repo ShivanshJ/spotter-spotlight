@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from .actions import click_target
+from .actions import press_target
 from .graph import GraphAction, GraphElement, Page, Param, Surface
 from .js_json import js_stringify
 from .lookup import surfaces_on, title_of
@@ -52,7 +52,7 @@ def _pressed_controls(view: GraphView, actions: list[GraphAction]) -> dict[str, 
     it goes to first, or on the user's page."""
     pressed: dict[str, set[str]] = {}
     for action in actions:
-        target = click_target(view, action)
+        target = press_target(view, action)
         if target is None:
             continue
         surface = target.located.surface

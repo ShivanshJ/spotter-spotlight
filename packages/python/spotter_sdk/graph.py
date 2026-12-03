@@ -110,6 +110,11 @@ class GraphAction(StrictModel):
     run: str | None = None
 
 
+def presses_element(action: GraphAction) -> bool:
+    """A click action presses its element; a form action fills its params' elements first, then presses it."""
+    return action.run in ("click", "form")
+
+
 class App(StrictModel):
     name: str | None = None
     description: str | None = None
@@ -154,7 +159,7 @@ def _reject_parent_cycle(pages: list[Page]) -> None:
 def _reject_missing_elements(actions: list[GraphAction]) -> None:
     """A click or form action presses its element, and a form action fills each param's element."""
     for action in actions:
-        if action.run in ("click", "form") and not action.element:
+        if presses_element(action) and not action.element:
             raise ValueError(f'Action {action.name}: run "{action.run}" needs an element')
         params = (action.params or {}).items() if action.run == "form" else []
         fieldless = next((name for name, param in params if not param.element), None)

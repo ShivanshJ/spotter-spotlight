@@ -1,5 +1,5 @@
 import fs from 'fs/promises'
-import { GraphSchema, type Graph, type GraphAction, type Page } from './schema'
+import { GraphSchema, pressesElement, type Graph, type GraphAction, type Page } from './schema'
 
 const OUTDATED = 'This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it.'
 
@@ -26,8 +26,7 @@ function rejectParentCycle(pages: Page[]): void {
 // A click or form action presses its element, and a form action fills each param's element.
 function rejectMissingElements(actions: GraphAction[]): void {
   for (const action of actions) {
-    const presses = action.run === 'click' || action.run === 'form'
-    if (presses && !action.element) throw new Error(`Action ${action.name}: run "${action.run}" needs an element`)
+    if (pressesElement(action) && !action.element) throw new Error(`Action ${action.name}: run "${action.run}" needs an element`)
     const params = action.run === 'form' ? Object.entries(action.params ?? {}) : []
     const fieldless = params.find(([, param]) => !param.element)
     if (fieldless) throw new Error(`Action ${action.name}: param ${fieldless[0]} needs an element`)

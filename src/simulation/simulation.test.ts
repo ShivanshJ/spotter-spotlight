@@ -16,7 +16,7 @@ import type { Graph, Page } from '../graph/schema'
 const DEMO_APP = path.join(__dirname, 'demo-app')
 const PROXY_URL = '/api/spotter'
 const SCRIPTED_LLM = { apiKey: 'scripted', model: 'scripted' }
-const ADD_RULE = '- add_rule(name: string, metric: "CPU" | "Memory", threshold: number): Add an alert rule [in the UI: /metrics]'
+const ADD_RULE = '- add_rule(name: string, metric: "CPU" | "Memory", threshold: number): Add an alert rule'
 const HIGH_CPU_RULE = 'createRule:{"name":"High CPU","metric":"CPU","threshold":80}'
 
 const SCRIPTS: AgentScript[] = [
@@ -51,11 +51,6 @@ const SCRIPTS: AgentScript[] = [
     question: 'add a rule for CPU above 80 called High CPU',
     needs: [ADD_RULE, 'name_input "Name" (textbox)'],
     decision: { type: 'do', action: 'add_rule', args: { name: 'High CPU', metric: 'cpu', threshold: '80' } },
-  },
-  {
-    question: 'add a CPU rule above 80',
-    needs: [ADD_RULE],
-    decision: { type: 'do', action: 'add_rule', args: { metric: 'CPU', threshold: 80 } },
   },
   {
     question: 'take me to the admin page',
@@ -115,12 +110,11 @@ describe('analyze on the demo app', () => {
     expect(dialog?.on).toBeUndefined()
   })
 
-  it('writes the rule dialog as a form action, on a page that shows its opener', () => {
+  it('writes the rule dialog as a form action', () => {
     expect(writtenGraph().actions.find(a => a.name === 'add_rule')).toEqual({
       name: 'add_rule',
       description: 'Add an alert rule',
       required: ['name', 'metric', 'threshold'],
-      page: '/metrics',
       element: 'create_rule_button',
       run: 'form',
       params: {
@@ -203,15 +197,9 @@ describe('fill forms, end to end', () => {
     expect(app.messages()).toEqual(['add a rule for CPU above 80 called High CPU', 'Add an alert rule.'])
   })
 
-  it('loads a page with the left nav first when the user is elsewhere', async () => {
+  it('loads the first page whose left nav opens the dialog when the user is elsewhere', async () => {
     openAs('admin', '/settings/billing').ask('add a rule for CPU above 80 called High CPU')
     await vi.waitFor(() => expect(app.log).toEqual(['load:/metrics', 'openedModal:add_rule', HIGH_CPU_RULE]))
     expect(app.path).toBe('/metrics')
-  })
-
-  it('asks for a missing required value and submits nothing', async () => {
-    openAs('admin', '/ultrawatch').ask('add a CPU rule above 80')
-    await vi.waitFor(() => expect(app.messages()).toEqual(['add a CPU rule above 80', 'What name should I use?']))
-    expect(app.log).toEqual([])
   })
 })

@@ -16,11 +16,11 @@ export type InspectOptions = { reader?: SourceReader; translations?: Translation
 // UI several pages show, scanned once: `files` are the components its controls come from, `pages` the pages that import them.
 export type SurfaceScan = { controls: Control[]; forms: Form[]; pages: string[]; files: string[] }
 
-// Components imported by the same pages, too few for the shell, or a dialog (`pages` then shows its opener). `main` is the
-// file with the most controls, which names the surface.
-export type SharedScan = SurfaceScan & { main: string }
+// Components imported by the same pages, too few for the shell, `on` those pages; or a dialog, with no `on` (it is shown
+// through its opener) and `pages` the pages that show the opener. `main` is the file with the most controls, which names the surface.
+export type SharedScan = SurfaceScan & { main: string; on: string[] | undefined }
 
-export type AppScan = { pages: InspectedRoute[]; shell: SurfaceScan | null; shared: SharedScan[]; dialogs: SharedScan[] }
+export type AppScan = { pages: InspectedRoute[]; shell: SurfaceScan | null; shared: SharedScan[] }
 
 export type InspectedRoute = DiscoveredRoute & {
   files: string[]
@@ -145,15 +145,25 @@ export function surfaceIdOf(file: string): string {
 // `opener` is the key of the control in `parent` that opens the dialog `file` defines.
 type Dialog = { file: string; parent: string; opener: string }
 
-type ScanContext = { routes: DiscoveredRoute[]; reader: SourceReader; translations: Translations | null; dialogs: Dialog[] }
+// `extracted` caches each file's controls, so a file is parsed once however many walks and scans reach it.
+type FileReading = { reader: SourceReader; translations: Translations | null; extracted: Map<string, Control[]> }
+
+type ScanContext = FileReading & { routes: DiscoveredRoute[]; dialogs: Dialog[] }
 
 type FileScan = { controls: Control[]; forms: Form[] }
 
+function extractedControls(file: string, reading: FileReading): Control[] {
+  if (!reading.extracted.has(file)) {
+    const content = reading.reader.read(file)
+    reading.extracted.set(file, extractControls(content, translatorFor(reading.translations, content)))
+  }
+  return reading.extracted.get(file)!
+}
+
 // A file's controls, with `opens` on a control that opens a dialog the file renders.
 function fileControls(file: string, context: ScanContext): Control[] {
-  const content = context.reader.read(file)
   const opened = (c: Control) => context.dialogs.find(d => d.parent === file && d.opener === c.key)
-  return extractControls(content, translatorFor(context.translations, content)).map(c => {
+  return extractedControls(file, context).map(c => {
     const dialog = opened(c)
     return dialog ? { ...c, opens: surfaceIdOf(dialog.file) } : c
   })
@@ -172,11 +182,11 @@ function scanFiles(files: Iterable<string>, context: ScanContext): FileScan {
 }
 
 // The form components the walked files render as dialogs. The rendered tag is matched to the imported file's component name.
-function dialogsIn(walks: string[][], walk: FileWalk, context: ScanContext): Dialog[] {
+function dialogsIn(walks: string[][], walk: FileWalk, reading: FileReading): Dialog[] {
   return [...new Set(walks.flat())].flatMap(parent => localImports(parent, walk).flatMap(file => {
-    if (!formOf(fileControls(file, context))) return []
-    const content = context.reader.read(parent)
-    const opener = dialogOpener(content, componentName(file), translatorFor(context.translations, content))
+    if (!formOf(extractedControls(file, reading))) return []
+    const content = reading.reader.read(parent)
+    const opener = dialogOpener(content, componentName(file), translatorFor(reading.translations, content))
     return opener ? [{ file, parent, opener }] : []
   }))
 }
@@ -186,8 +196,8 @@ function dialogsIn(walks: string[][], walk: FileWalk, context: ScanContext): Dia
 export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: InspectOptions = {}): AppScan {
   const reader = options.reader ?? new SourceReader()
   const firstWalks = routes.map(r => pageFiles(r.componentFile, { rootDir, reader }))
-  const found = { routes, reader, translations: options.translations ?? null, dialogs: [] }
-  const context = { ...found, dialogs: dialogsIn(firstWalks, { rootDir, reader }, found) }
+  const reading = { reader, translations: options.translations ?? null, extracted: new Map<string, Control[]>() }
+  const context = { ...reading, routes, dialogs: dialogsIn(firstWalks, { rootDir, reader }, reading) }
   const dialogFiles = new Set(context.dialogs.map(d => d.file))
   const walks = firstWalks.map(files => files.filter(f => !dialogFiles.has(f)))
   const importers = importersOf(walks)
@@ -198,8 +208,7 @@ export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: 
   return {
     pages,
     shell: shellOf({ walks, shellFiles }, context),
-    shared: groups.flatMap(g => sharedOf(g, context) ?? []),
-    dialogs: [...dialogFiles].map(file => dialogOf(file, walks, context)),
+    shared: [...groups.flatMap(g => sharedOf(g, context) ?? []), ...[...dialogFiles].map(file => dialogOf(file, walks, context))],
   }
 }
 
@@ -227,14 +236,14 @@ function sharedOf(group: FileGroup, context: ScanContext): SharedScan | null {
   const scanned = scanFiles(group.files, context)
   if (scanned.controls.length === 0) return null
   const pages = group.pages.map(n => context.routes[n].path)
-  return { ...scanned, pages, files: group.files, main: mainFile(group.files, context) }
+  return { ...scanned, pages, files: group.files, main: mainFile(group.files, context), on: pages }
 }
 
 // A dialog shows on the pages that render a file that opens it.
 function dialogOf(file: string, walks: string[][], context: ScanContext): SharedScan {
   const parents = context.dialogs.filter(d => d.file === file).map(d => d.parent)
   const pages = context.routes.filter((_, n) => walks[n].some(f => parents.includes(f))).map(r => r.path)
-  return { ...scanFiles([file], context), pages, files: [file], main: file }
+  return { ...scanFiles([file], context), pages, files: [file], main: file, on: undefined }
 }
 
 // Ties go to the first path in sort order, so the surface keeps its name whatever order the files were found in.
