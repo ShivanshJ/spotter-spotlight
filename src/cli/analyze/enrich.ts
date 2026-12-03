@@ -25,7 +25,8 @@ export type PageInsight = ControlNotes & {
 }
 
 // A surface's `reveals` marks aren't written (its prior marks always win), so its notes leave them out.
-export type SurfaceNotes = Pick<ControlNotes, 'controlDescriptions' | 'doing'>
+// `description` says what the shared area is, when the model gave one.
+export type SurfaceNotes = Pick<ControlNotes, 'controlDescriptions' | 'doing'> & { description?: string }
 
 export type SurfaceEnrichResult = { notes: SurfaceNotes; error?: string }
 
@@ -57,7 +58,7 @@ const InsightSchema = z.object({
   controls: z.array(z.unknown()).optional().nullable(),
 })
 
-const SurfaceInsightSchema = z.object({ controls: z.array(z.unknown()).optional().nullable() })
+const SurfaceInsightSchema = z.object({ description: z.unknown(), controls: z.array(z.unknown()).optional().nullable() })
 
 // Each keyword and control entry is checked on its own, so one bad entry doesn't cost the page its insight.
 // `reveals` counts only as `true`, so a model's "yes" or `false` never marks a control; `does` only as text.
@@ -86,8 +87,9 @@ const SURFACE_PROMPT = `You map UI that several pages of a web app share (the ap
 
 You get the pages that show it, the controls found in its code, and the code itself.
 
-Return JSON: {"controls": [{"id": "<control id>", "description": "..."}]}
+Return JSON: {"description": "...", "controls": [{"id": "<control id>", "description": "..."}]}
 
+- description: a few words on what this shared area is, e.g. "Left navigation for metrics and alert rules".
 ${CONTROL_RULES}`
 
 function sourceExcerpt(files: string[], options: EnrichOptions): string {
@@ -252,8 +254,10 @@ export async function enrichSurface(surface: SurfaceScan, llmConfig: LLMConfig |
         { role: 'user', content: buildSurfacePrompt(surface, options) },
       ],
     })
-    const { controlDescriptions, doing } = controlNotes(SurfaceInsightSchema.parse(reply).controls ?? [], surface.controls)
-    return { notes: { controlDescriptions, doing } }
+    const parsed = SurfaceInsightSchema.parse(reply)
+    const { controlDescriptions, doing } = controlNotes(parsed.controls ?? [], surface.controls)
+    const description = typeof parsed.description === 'string' ? inline(parsed.description) : ''
+    return { notes: { controlDescriptions, doing, ...(description ? { description } : {}) } }
   } catch (err) {
     return { notes: none, error: errorMessage(err) }
   }

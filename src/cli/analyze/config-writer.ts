@@ -26,6 +26,7 @@ export type WriteResult = { graph: Graph; newActions: number }
 export const SHELL_ID = 'app_shell'
 const SHELL_DESCRIPTION = 'Shared navigation and menus'
 const SHARED_FALLBACK_ID = 'shared'
+const SHARED_DESCRIPTION = 'Shared controls'
 // A surface the analyzer writes keeps its prior description as written, so its elements' prior `reveals` are kept the same way.
 const SURFACES_REVIEWED = true
 
@@ -151,12 +152,13 @@ function surfaceElements(draft: ShellDraft, prior: Surface | undefined): GraphEl
   return mergeElements(elements, prior?.elements, SURFACES_REVIEWED)
 }
 
+// A surface's prior description wins, as it may be reviewed; else the model's; else a fallback.
 function shellSurface(shell: ShellDraft, prior: Surface | undefined, pagePaths: string[]): Surface {
   const everyPage = pagePaths.every(p => shell.pages.includes(p))
   return clean({
     ...unknownFields(prior, SurfaceSchema),
     id: SHELL_ID,
-    description: prior?.description ?? SHELL_DESCRIPTION,
+    description: prior?.description ?? shell.description ?? SHELL_DESCRIPTION,
     on: everyPage ? undefined : shell.pages,
     elements: surfaceElements(shell, prior),
   })
@@ -191,7 +193,7 @@ function sharedSurface({ draft, prior, id }: SharedMatch, rootDir: string): Surf
   return clean({
     ...unknownFields(prior, SurfaceSchema),
     id,
-    description: prior?.description,
+    description: prior?.description ?? draft.description ?? SHARED_DESCRIPTION,
     on: draft.pages,
     source: { file: relativeTo(rootDir, draft.main) },
     elements: surfaceElements(draft, prior),

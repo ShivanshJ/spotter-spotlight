@@ -123,3 +123,15 @@ def test_keeps_unknown_fields_set_to_null():
 def test_cut_text_counts_code_points():
     assert cut_text("a😀b", 2) == "a😀"
     assert cut_text("ab", 0) == ""
+
+
+def test_parses_a_surface_source_file():
+    surface = {"id": "left_nav", "on": ["/metrics"], "source": {"file": "src/LeftNav.tsx"}, "elements": []}
+    graph = parse_graph({"version": "1", "pages": [], "surfaces": [surface]})
+    assert graph.surfaces[0].source is not None and graph.surfaces[0].source.file == "src/LeftNav.tsx"
+
+
+def test_rejects_a_surface_source_that_is_not_an_object():
+    surface = {"id": "left_nav", "source": "src/LeftNav.tsx", "elements": []}
+    with pytest.raises(ValueError):
+        parse_graph({"version": "1", "pages": [], "surfaces": [surface]})

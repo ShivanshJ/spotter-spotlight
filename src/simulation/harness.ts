@@ -143,6 +143,7 @@ const SHELL_REPLY = {
 }
 
 const LEFT_NAV_REPLY = {
+  description: 'Left navigation for metrics and alert rules',
   controls: [
     { id: 'add_rule_button', description: 'Create an alert rule', reveals: true },
     { id: 'metrics_link', description: 'Open metrics' },

@@ -26,12 +26,12 @@ const SCRIPTS: AgentScript[] = [
   {
     // The left nav is one surface on /metrics and /ultrawatch: the model names the control from the page the user is on.
     question: 'add rule',
-    needs: ['User is on: /ultrawatch', 'left_nav (on /metrics, /ultrawatch):', 'add_rule_button "Add Rule"'],
+    needs: ['User is on: /ultrawatch', 'left_nav (on /metrics, /ultrawatch): Left navigation for metrics and alert rules', 'add_rule_button "Add Rule"'],
     decision: { type: 'go', page: '/ultrawatch', element: 'add_rule_button' },
   },
   {
     question: 'create an alert rule',
-    needs: ['User is on: /settings/billing', 'left_nav (on /metrics, /ultrawatch):', 'add_rule_button "Add Rule"'],
+    needs: ['User is on: /settings/billing', 'left_nav (on /metrics, /ultrawatch): Left navigation for metrics and alert rules', 'add_rule_button "Add Rule"'],
     decision: { type: 'go', page: '/ultrawatch', element: 'add_rule_button' },
   },
   {

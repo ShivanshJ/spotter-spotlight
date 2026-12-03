@@ -354,6 +354,7 @@ describe('writeGraph shared surfaces', () => {
     await write(pages(), null, [leftNav({ controlDescriptions: { add_rule: 'Create an alert rule' } })])
     expect(await surfaces()).toEqual([{
       id: 'left_nav',
+      description: 'Shared controls',
       on: ['/metrics', '/ultrawatch'],
       source: { file: 'src/LeftNav.tsx' },
       elements: [
@@ -361,6 +362,17 @@ describe('writeGraph shared surfaces', () => {
         { id: 'archive_all', label: 'Archive all', role: 'button', selector: '#archive' },
       ],
     }])
+  })
+
+  it("describes a surface with the model's description, keeping a prior one", async () => {
+    await write(pages(), null, [leftNav({ description: 'Left navigation for alerts' })])
+    await write(pages(), null, [leftNav({ description: 'Changed' })])
+    expect((await surfaces())[0].description).toBe('Left navigation for alerts')
+  })
+
+  it("describes app_shell with the model's description, falling back to the default", async () => {
+    await write(pages(), { controls: [menu], pages: ['/metrics'], description: 'Top bar and user menu' })
+    expect((await surfaces())[0].description).toBe('Top bar and user menu')
   })
 
   it('names a surface from an index file after its folder', async () => {

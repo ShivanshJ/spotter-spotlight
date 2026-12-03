@@ -136,10 +136,10 @@ Without `on`, a surface is present on every page, except a surface that some ele
 
 An element is looked up by `id` among the target page's elements first, then among the elements of the surfaces present on that page.
 
-`analyze` writes two kinds of surface. `app_shell` holds the components most pages import. A component that 2 or more pages import, but too few for the shell, becomes a surface of its own, named after its file (`LeftNav.tsx` is `left_nav`), with `on` listing those pages and `source.file` naming the file:
+`analyze` writes two kinds of surface. `app_shell` holds the components most pages import. A component that 2 or more pages import, but too few for the shell, becomes a surface of its own, named after its file (`LeftNav.tsx` is `left_nav`), with `on` listing those pages, `source.file` naming the file, and a short `description` the model writes ("Shared controls" without one):
 
 ```json
-{ "id": "left_nav", "on": ["/metrics", "/ultrawatch"], "source": { "file": "src/LeftNav.tsx" }, "elements": [ ... ] }
+{ "id": "left_nav", "description": "Left navigation for metrics and alert rules", "on": ["/metrics", "/ultrawatch"], "source": { "file": "src/LeftNav.tsx" }, "elements": [ ... ] }
 ```
 
 On a re-run, `analyze` updates `on` and the elements of the surfaces it wrote (`app_shell`, and those with `source.file`), keeps their description and hand-set fields, and drops one whose component no longer forms a group. A surface without `source.file` (other than `app_shell`) is kept exactly as written.

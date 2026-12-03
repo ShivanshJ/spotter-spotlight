@@ -265,6 +265,12 @@ describe('enrichSurface', () => {
     expect(notes).toEqual({ controlDescriptions: { log_out: 'Sign out' }, doing: { log_out: 'Log out of your account' } })
   })
 
+  it('keeps a non-empty description of the surface', async () => {
+    const answer = (description: unknown) => enrichSurface(shell, { apiKey: 'k' }, { ...options, client: fakeClient(() => ({ description, controls: [] })) as never })
+    const notes = await Promise.all(['  Left navigation\n', '  ', 42].map(async d => (await answer(d)).notes.description))
+    expect(notes).toEqual(['Left navigation', undefined, undefined])
+  })
+
   it('without a key, asks nothing and notes nothing', async () => {
     const client = fakeClient(() => ({}))
     const { notes } = await enrichSurface(shell, null, { ...options, client: client as never })
