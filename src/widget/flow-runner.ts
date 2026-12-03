@@ -58,6 +58,11 @@ interface Run {
 
 const MAX_FLOW_AGE_MS = 5 * 60 * 1000
 
+// A press is the action the user asked for, so Spotter clicks it even in guided mode.
+function spotterClicks(mode: FlowMode, step: NavigateStep): boolean {
+  return mode === 'auto' || step.interactionType === 'press'
+}
+
 export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
   const { highlighter, store, location } = deps
   let current: Run | null = null
@@ -107,7 +112,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
   }
 
   function interact(run: Run, step: NavigateStep, element: HTMLElement): Promise<void> {
-    return deps.mode === 'auto' ? clickForUser(run, element) : waitForUserClick(run, step, element)
+    return spotterClicks(deps.mode, step) ? clickForUser(run, element) : waitForUserClick(run, step, element)
   }
 
   async function runStep(run: Run, step: NavigateStep): Promise<boolean> {

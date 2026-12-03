@@ -147,7 +147,7 @@ Or with a script tag:
 <script>Spotter.init({ proxyUrl: '/api/spotter' })</script>
 ```
 
-Open your app, click **✦ Ask Spotter**, and ask for a page. Spotter clicks through the steps for you and points at the goal. Pass `mode: 'guided'` to highlight each step and wait for the user's click instead.
+Open your app, click **✦ Ask Spotter**, and ask for a page. Spotter clicks through the steps for you and points at the goal. Pass `mode: 'guided'` to highlight each step and wait for the user's click instead; the final press of an action (like **Log out**) is still clicked for them.
 
 Install `spotter-sdk` as a regular dependency (not `-D`) once the widget and endpoint import it.
 

@@ -27,6 +27,13 @@ describe('createFlowStore', () => {
     expect(store.load()).toEqual(flow)
   })
 
+  it('round-trips a press step', () => {
+    const store = createFlowStore(memoryStorage())
+    const withPress: Flow = { ...flow, steps: [{ selector: '#out', description: 'Log out', interactionType: 'press' }] }
+    store.save(withPress)
+    expect(store.load()).toEqual(withPress)
+  })
+
   it('returns null when nothing is stored', () => {
     expect(createFlowStore(memoryStorage()).load()).toBeNull()
   })

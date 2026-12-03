@@ -193,6 +193,25 @@ describe('auto mode', () => {
   })
 })
 
+describe('press steps', () => {
+  const press = (id: string): NavigateStep => ({ selector: `#${id}`, description: `press ${id}`, interactionType: 'press' })
+
+  it.each(['guided', 'auto'] as const)('clicks a press step in %s mode without waiting and completes', async (mode) => {
+    const h = build({ mode })
+    const clicks = vi.fn()
+    document.querySelector('#b')!.addEventListener('click', clicks)
+    await begin(h, [press('b')])
+    expect(clicks).toHaveBeenCalledTimes(1)
+    expect(h.events.at(-1)).toEqual({ type: 'flow_completed', stepIndex: 1, totalSteps: 1 })
+  })
+
+  it('emits flow_step_failed when a press step without a path has no element', async () => {
+    const h = build()
+    await begin(h, [press('missing')])
+    expect(h.events.at(-1)).toEqual({ type: 'flow_step_failed', stepIndex: 0, totalSteps: 1, selector: '#missing' })
+  })
+})
+
 describe('resume', () => {
   const steps = [button('b'), button('c')]
   const persisted = (index: number, startedAt = 1000): Flow => ({ steps, index, startedAt })

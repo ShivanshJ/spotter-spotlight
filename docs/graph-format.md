@@ -289,7 +289,7 @@ The message is "Taking you to <breadcrumb>.", or on C itself "Here it is: <label
 
 In hash-routed apps, a direct URL change sets the fragment (`#/settings/billing`).
 
-**Widget modes.** In `auto` (the default), Spotter clicks the steps for the user. In `guided`, it highlights each step and waits for the user's click. In both modes, a highlight-only goal ends the flow with the highlight showing.
+**Widget modes.** In `auto` (the default), Spotter clicks the steps for the user. In `guided`, it highlights each step and waits for the user's click. A press step (the control a click action presses) is always clicked by Spotter, in either mode. In both modes, a highlight-only goal ends the flow with the highlight showing.
 
 ## Conversation protocol
 
