@@ -1,4 +1,4 @@
-// Reads each page component plus the local components it imports (two levels deep) and the
+// Reads each page component plus the local components it imports (transitively through imports and barrels) and the
 // controls in them. Components most pages import (app shell, nav bar) are left out of every page and
 // scanned once into the app shell by `inspectApp`; components a few pages share (a section's side nav)
 // are left out of those pages and scanned once per group of pages into a shared surface. A form component that
@@ -6,12 +6,20 @@
 import path from 'path'
 import { readText } from '../files'
 import { snakeCase } from '../../graph/ids'
-import { resolveSourceFile } from './analyzers/route-config'
 import { dialogOpener, extractControls, formOf, type Control, type Form } from './analyzers/extract'
+import { detectSemantics, type ComponentSemantics } from './analyzers/semantics'
 import type { DiscoveredRoute } from './analyzers/types'
 import { translatorFor, type Translations } from './i18n'
+import { jsModuleResolver, type ModuleResolver } from './module-resolver'
 
-export type InspectOptions = { reader?: SourceReader; translations?: Translations | null }
+export type InspectOptions = {
+  reader?: SourceReader
+  translations?: Translations | null
+  maxDepth?: number
+  maxFilesPerPage?: number
+  resolver?: ModuleResolver
+  semantics?: ComponentSemantics
+}
 
 // UI several pages show, scanned once: `files` are the components its controls come from, `pages` the pages that import them.
 export type SurfaceScan = { controls: Control[]; forms: Form[]; pages: string[]; files: string[] }
@@ -30,13 +38,9 @@ export type InspectedRoute = DiscoveredRoute & {
   resourceOnly: boolean
 }
 
-const MAX_DEPTH = 2
-const MAX_FILES_PER_PAGE = 12
+const DEFAULT_MAX_DEPTH = 4
+const DEFAULT_MAX_FILES_PER_PAGE = 30
 const MAX_FILE_BYTES = 200_000
-const UI_FILE = /\.(tsx|jsx|vue|svelte|js)$/
-const LOOKS_LIKE_UI = /<[A-Za-z][\w.]*[\s>/]/
-
-const IMPORT_SPEC = /import\s+(?!type\s)(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g
 
 export class SourceReader {
   private cache = new Map<string, string>()
@@ -47,28 +51,28 @@ export class SourceReader {
   }
 }
 
-type FileWalk = { rootDir: string; reader: SourceReader; skip?: Set<string> }
+type FileWalk = {
+  rootDir: string
+  reader: SourceReader
+  resolver: ModuleResolver
+  maxDepth: number
+  maxFilesPerPage: number
+  skip?: Set<string>
+}
 
 function localImports(file: string, walk: FileWalk): string[] {
-  const { rootDir, reader } = walk
-  const found: string[] = []
-  for (const m of reader.read(file).matchAll(IMPORT_SPEC)) {
-    const resolved = resolveSourceFile(file, m[1] ?? m[2], rootDir)
-    if (!resolved || resolved.includes(`${path.sep}node_modules${path.sep}`) || !UI_FILE.test(resolved)) continue
-    if (LOOKS_LIKE_UI.test(reader.read(resolved))) found.push(resolved)
-  }
-  return found
+  return walk.resolver.resolveUiImports(file, walk.rootDir, walk.reader)
 }
 
 function pageFiles(entry: string, walk: FileWalk): string[] {
   const skip = walk.skip ?? new Set<string>()
   const files = [entry]
   let frontier = [entry]
-  for (let depth = 0; depth < MAX_DEPTH && frontier.length; depth++) {
+  for (let depth = 0; depth < walk.maxDepth && frontier.length; depth++) {
     const next: string[] = []
     for (const file of frontier) {
       for (const imported of localImports(file, walk)) {
-        if (files.length >= MAX_FILES_PER_PAGE) return files
+        if (files.length >= walk.maxFilesPerPage) return files
         if (files.includes(imported) || skip.has(imported)) continue
         files.push(imported)
         next.push(imported)
@@ -79,9 +83,7 @@ function pageFiles(entry: string, walk: FileWalk): string[] {
   return files
 }
 
-// A component imported by at least half the pages (and by at least 4) is part of the app shell.
-const SHELL_MIN_PAGES = 4
-// A component imported by fewer pages, but by at least 2, is shared by those pages.
+// A component imported by at least half the pages is part of the app shell; by fewer, but at least 2, it is shared by those pages.
 const SHARED_MIN_PAGES = 2
 
 type Importers = Map<string, number[]>
@@ -96,7 +98,7 @@ function importersOf(walks: string[][]): Importers {
 }
 
 function shellThreshold(pageCount: number): number {
-  return Math.max(SHELL_MIN_PAGES, Math.ceil(pageCount / 2))
+  return Math.max(SHARED_MIN_PAGES, Math.ceil(pageCount / 2))
 }
 
 function shellComponents(importers: Importers, pageCount: number): Set<string> {
@@ -146,7 +148,12 @@ export function surfaceIdOf(file: string): string {
 type Dialog = { file: string; parent: string; opener: string }
 
 // `extracted` caches each file's controls, so a file is parsed once however many walks and scans reach it.
-type FileReading = { reader: SourceReader; translations: Translations | null; extracted: Map<string, Control[]> }
+type FileReading = {
+  reader: SourceReader
+  translations: Translations | null
+  semantics: ComponentSemantics
+  extracted: Map<string, Control[]>
+}
 
 type ScanContext = FileReading & { routes: DiscoveredRoute[]; dialogs: Dialog[] }
 
@@ -155,7 +162,7 @@ type FileScan = { controls: Control[]; forms: Form[] }
 function extractedControls(file: string, reading: FileReading): Control[] {
   if (!reading.extracted.has(file)) {
     const content = reading.reader.read(file)
-    reading.extracted.set(file, extractControls(content, translatorFor(reading.translations, content)))
+    reading.extracted.set(file, extractControls(content, translatorFor(reading.translations, content), reading.semantics))
   }
   return reading.extracted.get(file)!
 }
@@ -195,16 +202,28 @@ function dialogsIn(walks: string[][], walk: FileWalk, reading: FileReading): Dia
 // a page's file cap and their controls aren't copied onto each page.
 export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: InspectOptions = {}): AppScan {
   const reader = options.reader ?? new SourceReader()
-  const firstWalks = routes.map(r => pageFiles(r.componentFile, { rootDir, reader }))
-  const reading = { reader, translations: options.translations ?? null, extracted: new Map<string, Control[]>() }
-  const context = { ...reading, routes, dialogs: dialogsIn(firstWalks, { rootDir, reader }, reading) }
+  const baseWalk: FileWalk = {
+    rootDir,
+    reader,
+    resolver: options.resolver ?? jsModuleResolver,
+    maxDepth: options.maxDepth ?? DEFAULT_MAX_DEPTH,
+    maxFilesPerPage: options.maxFilesPerPage ?? DEFAULT_MAX_FILES_PER_PAGE,
+  }
+  const firstWalks = routes.map(r => pageFiles(r.componentFile, baseWalk))
+  const reading: FileReading = {
+    reader,
+    translations: options.translations ?? null,
+    semantics: options.semantics ?? detectSemantics(rootDir),
+    extracted: new Map<string, Control[]>(),
+  }
+  const context = { ...reading, routes, dialogs: dialogsIn(firstWalks, baseWalk, reading) }
   const dialogFiles = new Set(context.dialogs.map(d => d.file))
   const walks = firstWalks.map(files => files.filter(f => !dialogFiles.has(f)))
   const importers = importersOf(walks)
   const shellFiles = shellComponents(importers, routes.length)
   const groups = sharedGroups(importers, routes.length)
   const skip = new Set([...shellFiles, ...groups.flatMap(g => g.files), ...dialogFiles])
-  const pages = routes.map(r => inspectPage(r, { rootDir, reader, skip }, context))
+  const pages = routes.map(r => inspectPage(r, { ...baseWalk, skip }, context))
   return {
     pages,
     shell: shellOf({ walks, shellFiles }, context),

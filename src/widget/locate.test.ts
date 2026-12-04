@@ -51,7 +51,15 @@ describe('locate fields', () => {
       <label for="threshold">Threshold</label><input id="threshold" type="number">
       <textarea id="notes" placeholder="Notes"></textarea>
       <span id="email-label">Email</span><input id="email" type="email" aria-labelledby="email-label">
-      <label><input id="notify" type="checkbox"> Notify me</label>`
+      <label><input id="notify" type="checkbox"> Notify me</label>
+      <label for="start">Start date</label><input id="start" type="date">
+      <label for="tier-pro">Pro</label><input id="tier-pro" type="radio" name="tier">
+      <div id="tier-free" role="radio" aria-checked="false">Free</div>
+      <label for="alerts">Enable alerts</label><button id="alerts" role="switch" aria-checked="false"></button>
+      <button id="dark" role="switch" aria-checked="true">Dark mode</button>
+      <label for="plan">Plan</label><button id="plan" role="combobox">Select a plan</button>
+      <label for="region">Region</label><div id="region" role="combobox">US East</div>
+      <span id="role-label">Team role</span><button id="team-role" role="combobox" aria-labelledby="role-label">Viewer</button>`
   })
 
   it('names a number field by the label pointing at it', () => {
@@ -68,5 +76,25 @@ describe('locate fields', () => {
 
   it('names a checkbox by the label text after it', () => {
     expect(locate('role=checkbox[name="Notify me"]')?.id).toBe('notify')
+  })
+
+  it('locates a date input as a textbox by its label', () => {
+    expect(locate('role=textbox[name="Start date"]')?.id).toBe('start')
+  })
+
+  it('locates native and ARIA radio controls', () => {
+    expect(locate('role=radio[name="Pro"]')?.id).toBe('tier-pro')
+    expect(locate('role=radio[name="Free"]')?.id).toBe('tier-free')
+  })
+
+  it('locates role="switch" controls by label or text content', () => {
+    expect(locate('role=switch[name="Enable alerts"]')?.id).toBe('alerts')
+    expect(locate('role=switch[name="Dark mode"]')?.id).toBe('dark')
+  })
+
+  it('locates role="combobox" controls by label[for] and aria-labelledby', () => {
+    expect(locate('role=combobox[name="Plan"]')?.id).toBe('plan')
+    expect(locate('role=combobox[name="Region"]')?.id).toBe('region')
+    expect(locate('role=combobox[name="Team role"]')?.id).toBe('team-role')
   })
 })

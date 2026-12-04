@@ -1,3 +1,4 @@
+import { inline } from '../agent/text'
 import { PATH } from '../graph/ids'
 import { currentPathname } from '../graph/paths'
 import type { FieldValue, NavigateStep } from '../agent/types'
@@ -21,15 +22,6 @@ export interface FlowHighlighter {
 export interface FlowLocation {
   href: string
   assign(url: string): void
-}
-
-// Same rule as the server's currentPathname: a `#/` URL routes by its hash.
-function isHashRouted(location: FlowLocation): boolean {
-  return new URL(location.href).hash.startsWith('#/')
-}
-
-function go(location: FlowLocation, path: string): void {
-  location.assign(isHashRouted(location) ? `#${path}` : path)
 }
 
 export interface FlowRunnerDeps {
@@ -57,6 +49,16 @@ interface Run {
 }
 
 const MAX_FLOW_AGE_MS = 5 * 60 * 1000
+const COMBOBOX_OPTION_TIMEOUT_MS = 500
+
+// Same rule as the server's currentPathname: a `#/` URL routes by its hash.
+function isHashRouted(location: FlowLocation): boolean {
+  return new URL(location.href).hash.startsWith('#/')
+}
+
+function go(location: FlowLocation, path: string): void {
+  location.assign(isHashRouted(location) ? `#${path}` : path)
+}
 
 // A press or a fill is part of the action the user asked for, so Spotter does it even in guided mode.
 function spotterActs(mode: FlowMode, step: NavigateStep): boolean {
@@ -80,17 +82,86 @@ function isChecked(element: HTMLElement): boolean {
   return element instanceof HTMLInputElement ? element.checked : element.getAttribute('aria-checked') === 'true'
 }
 
-// A boolean checks or unchecks a checkbox, which is clicked only when its state differs. A select
-// takes the option whose label or value matches; no match leaves it as it was.
-function fill(element: HTMLElement, value: FieldValue): void {
-  if (typeof value === 'boolean') {
-    if (isChecked(element) !== value) element.click()
+function isRadio(element: HTMLElement): boolean {
+  return element.getAttribute('role') === 'radio' || (element instanceof HTMLInputElement && element.type === 'radio')
+}
+
+function isToggle(element: HTMLElement): boolean {
+  const role = element.getAttribute('role')
+  return role === 'switch' || role === 'checkbox' || (element instanceof HTMLInputElement && element.type === 'checkbox')
+}
+
+function toBoolean(value: FieldValue): boolean {
+  if (typeof value === 'boolean') return value
+  return String(value).trim().toLowerCase() === 'true'
+}
+
+function fillToggle(element: HTMLElement, value: FieldValue): void {
+  if (isChecked(element) !== toBoolean(value)) element.click()
+}
+
+function fillRadio(element: HTMLElement, value: FieldValue): void {
+  if (value !== false && !isChecked(element)) element.click()
+}
+
+function fillNativeSelect(select: HTMLSelectElement, text: string): void {
+  const option = matchingOption(select, text)
+  if (option) typeInto(select, option.value)
+}
+
+function findComboboxOption(doc: Document, text: string): HTMLElement | null {
+  const wanted = inline(text).toLowerCase()
+  const options = [...doc.querySelectorAll<HTMLElement>('[role="option"]')]
+  return options.find((opt) =>
+    inline(opt.textContent ?? '').toLowerCase() === wanted
+    || inline(opt.getAttribute('data-value') ?? '').toLowerCase() === wanted
+  ) ?? null
+}
+
+// Custom comboboxes often render their listbox asynchronously in a portal after the trigger click.
+function waitForComboboxOption(doc: Document, text: string, timeoutMs = COMBOBOX_OPTION_TIMEOUT_MS): Promise<HTMLElement | null> {
+  const existing = findComboboxOption(doc, text)
+  if (existing) return Promise.resolve(existing)
+
+  return new Promise((resolve) => {
+    const finish = (option: HTMLElement | null) => {
+      clearTimeout(timer)
+      observer.disconnect()
+      resolve(option)
+    }
+    const observer = new MutationObserver(() => {
+      const found = findComboboxOption(doc, text)
+      if (found) finish(found)
+    })
+    const timer = setTimeout(() => finish(null), timeoutMs)
+    observer.observe(doc.body ?? doc.documentElement, { childList: true, subtree: true, attributes: true, characterData: true })
+  })
+}
+
+async function fillCombobox(element: HTMLElement, text: string): Promise<void> {
+  element.click()
+  const option = await waitForComboboxOption(element.ownerDocument, text)
+  option?.click()
+}
+
+// Dispatches to the control-appropriate fill strategy: radio, checkbox/switch, native select,
+// WAI-ARIA combobox, or text/number/date input.
+async function fill(element: HTMLElement, value: FieldValue): Promise<void> {
+  if (isRadio(element)) {
+    fillRadio(element, value)
+    return
+  }
+  if (typeof value === 'boolean' || isToggle(element)) {
+    fillToggle(element, value)
     return
   }
   const text = String(value)
   if (element instanceof HTMLSelectElement) {
-    const option = matchingOption(element, text)
-    if (option) typeInto(element, option.value)
+    fillNativeSelect(element, text)
+    return
+  }
+  if (element.getAttribute('role') === 'combobox') {
+    await fillCombobox(element, text)
     return
   }
   typeInto(element as HTMLInputElement | HTMLTextAreaElement, text)
@@ -125,11 +196,10 @@ export function createFlowRunner(deps: FlowRunnerDeps): FlowRunner {
     finish(run)
   }
 
-  function actForUser(run: Run, step: NavigateStep, element: HTMLElement): Promise<void> {
+  async function actForUser(run: Run, step: NavigateStep, element: HTMLElement): Promise<void> {
     persist(run, run.index + 1)
-    if (step.interactionType === 'fill') fill(element, step.value!)
+    if (step.interactionType === 'fill') await fill(element, step.value!)
     else element.click()
-    return Promise.resolve()
   }
 
   function waitForUserClick(run: Run, step: NavigateStep, element: HTMLElement): Promise<void> {

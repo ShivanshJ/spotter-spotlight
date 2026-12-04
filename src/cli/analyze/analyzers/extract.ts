@@ -3,11 +3,20 @@
 // handle is their visible text, `role=button[name="Upgrade plan"]`, which the widget resolves by
 // accessible role and name. `to` is the static path a control navigates to; `reveals` marks a control
 // that opens more UI (a dialog, menu or panel) instead of doing the job itself, and `opens` names the
-// dialog surface it opens. Fields (`textbox`, `combobox`, `spinbutton`, `checkbox`) carry what a form
-// action needs: `required`, and a select's `options`. `submit` marks the button that submits its form.
+// dialog surface it opens. Fields (`textbox`, `combobox`, `spinbutton`, `checkbox`, `radio`, `switch`)
+// carry what a form action needs: `required`, and a select's `options`. `submit` marks the button that
+// submits its form.
 import { inline } from '../../../agent/text'
 import { PATH } from '../../../graph/ids'
 import { roleSelector } from '../../../graph/selector'
+import { AS_CHILD_ATTR, findDialogOpener, isModalOpenerCall } from './modals'
+import {
+  defaultSemantics,
+  matchFieldRole,
+  matchesTag,
+  type ComponentSemantics,
+} from './semantics'
+import { extractStaticArrayControls } from './static-arrays'
 
 export type Control = {
   key: string
@@ -29,10 +38,11 @@ type JsxElement = {
   tag: string
   attrs: Map<string, string>
   text: string
-  source: string  // the raw text between the tag name and `>`, handlers included
-  keys: Map<string, string>  // attribute (or "#text" for the children) -> translation key
-  start: number  // where `<` is in the file
-  end: number  // just past the opening tag's `>`
+  source: string
+  keys: Map<string, string>
+  start: number
+  end: number
+  selfClosing: boolean
 }
 
 export type Translate = (key: string) => string | undefined
@@ -45,30 +55,26 @@ const BARE_T = new RegExp('^' + T_CALL + '$')
 const FORMAT_MESSAGE = /^\{\s*\w+\.formatMessage\(\s*\{\s*id:\s*(['"])([^'"]+)\1[^}]*\}[^)]*\)\s*\}$/
 const MESSAGE_COMPONENT = /<(FormattedMessage|Trans)\b[^>]*?\b(?:id|i18nKey)=\s*\{?\s*(['"])([^'"]+)\2/
 
-const BUTTON_TAG = /^(button|[A-Z]\w*Button|Button)$/
-const MENU_ITEM_TAG = /^([A-Z]\w*)?MenuItem$/
-const TAB_TAG = /^(Tab|TabsTrigger)$/
-const LINK_TAG = /^(a|Link|NavLink|RouterLink|router-link)$/
-const TRIGGER_TAG = /(Dialog|Modal|Sheet|Popover|Drawer|Menu)Trigger$/
 // Router navigation only: `items.push('/tmp')` is an array, not a route change.
 const NAVIGATE_CALL = /(?:\bnavigate|\brouter\.push|\bhistory\.push|(?<![\w.])push)\(\s*['"`](\/[^'"`]*)['"`]/
-// A call that sets (or toggles) the named state to true: `setInviteOpen(true)`, `setShowFilters(!showFilters)`, `setOpen(o => !o)`.
-function openSetter(name: string): RegExp {
-  return new RegExp(String.raw`\bset${name}\(\s*(?:true\b|!|\w+\s*=>\s*!)`)
-}
-// Any open, show or visible state; not `setOpenedAt(true)`.
-const OPEN_SETTER = openSetter(String.raw`(?:Is)?(?:\w*(?:Open|Show|Visible|Expanded)|Show\w*)`)
 const TEMPLATE_HOLE = '${'
 const MAX_LABEL = 40
+const MAX_TYPE_ARG_SCAN = 500
 const CSS_ID = /^[A-Za-z][\w-]*$/
+const V_FOR_ATTR = /\bv-for\s*=/
 
-// Native fields, and components whose tag says they are one (TextField, MetricSelect, TermsCheckbox); other
-// component libraries' fields are not chased. Input types Spotter can't fill (radio, file, date) are left out.
-const FIELD_TAG = /^(input|textarea|select|[A-Z]\w*(?:Input|Field|Select|Checkbox))$/
 const INPUT_ROLES: Record<string, string> = {
-  text: 'textbox', email: 'textbox', search: 'textbox', tel: 'textbox', url: 'textbox', number: 'spinbutton', checkbox: 'checkbox',
+  text: 'textbox',
+  email: 'textbox',
+  search: 'textbox',
+  tel: 'textbox',
+  url: 'textbox',
+  date: 'textbox',
+  number: 'spinbutton',
+  checkbox: 'checkbox',
+  radio: 'radio',
 }
-const FIELD_ROLES = new Set(Object.values(INPUT_ROLES).concat('combobox'))
+const FIELD_ROLES = new Set([...Object.values(INPUT_ROLES), 'combobox', 'switch'])
 // `required`, `required={true}`, `required="required"`; not `required={false}`.
 const REQUIRED = /(?:^|\s)required(?=[\s/=]|$)(?!\s*=\s*\{\s*false)/
 
@@ -80,8 +86,8 @@ function staticPath(value: string | undefined): string | undefined {
   return PATH.test(path) ? path : undefined
 }
 
-function linkTarget(el: JsxElement): Navigation | undefined {
-  if (!LINK_TAG.test(el.tag)) return undefined
+function linkTarget(el: JsxElement, semantics: ComponentSemantics): Navigation | undefined {
+  if (!matchesTag(el.tag, semantics.links)) return undefined
   const href = el.attrs.get('to') ?? el.attrs.get('href')
   const to = staticPath(href)
   return to ? { to, href } : undefined
@@ -92,30 +98,59 @@ function navigatedTo(source: string): string | undefined {
   return target?.includes(TEMPLATE_HOLE) ? undefined : staticPath(target)
 }
 
-function navigationOf(el: JsxElement): Navigation {
-  const link = linkTarget(el)
+function navigationOf(el: JsxElement, semantics: ComponentSemantics): Navigation {
+  const link = linkTarget(el, semantics)
   if (link) return link
   const called = navigatedTo(el.source)
   if (called) return { to: called }
-  return TRIGGER_TAG.test(el.tag) || OPEN_SETTER.test(el.source) ? { reveals: true } : {}
+  return matchesTag(el.tag, semantics.triggers) || isModalOpenerCall(el.source) ? { reveals: true } : {}
 }
 
-function roleOf(el: JsxElement, nav: Navigation): string | undefined {
+function roleOf(el: JsxElement, nav: Navigation, semantics: ComponentSemantics): string | undefined {
   const explicit = el.attrs.get('role')
   if (explicit) return explicit
-  const tag = el.tag
   if (nav.href) return 'link'
-  if (BUTTON_TAG.test(tag) || TRIGGER_TAG.test(tag)) return 'button'
-  if (MENU_ITEM_TAG.test(tag)) return 'menuitem'
-  if (TAB_TAG.test(tag)) return 'tab'
+  if (matchesTag(el.tag, semantics.buttons) || matchesTag(el.tag, semantics.triggers)) return 'button'
+  if (matchesTag(el.tag, semantics.menuItems)) return 'menuitem'
+  if (matchesTag(el.tag, semantics.tabs)) return 'tab'
   return undefined
 }
 
-type Attributes = { attrs: Map<string, string>; keys: Map<string, string>; source: string; end: number; selfClosing: boolean }
+type Attributes = {
+  attrs: Map<string, string>
+  keys: Map<string, string>
+  source: string
+  attrStart: number
+  end: number
+  selfClosing: boolean
+}
+
+// Skips balanced TypeScript generic type arguments on JSX tags like `<Select<PlanOption> label="Plan">`.
+function skipTypeArgs(src: string, start: number): number {
+  if (src[start] !== '<') return start
+  const limit = Math.min(src.length, start + MAX_TYPE_ARG_SCAN)
+  let depth = 0
+  let quote: string | null = null
+  for (let i = start; i < limit; i++) {
+    const c = src[i]
+    if (quote) {
+      if (c === quote && src[i - 1] !== '\\') quote = null
+    } else if (c === '"' || c === "'" || c === '`') {
+      quote = c
+    } else if (c === '<') {
+      depth++
+    } else if (c === '>' && src[i - 1] !== '=') {
+      depth--
+      if (depth === 0) return i + 1 < src.length && /[\s>/]/.test(src[i + 1]) ? i + 1 : start
+    }
+  }
+  return start
+}
 
 function readAttributes(src: string, start: number): Attributes {
+  const attrStart = skipTypeArgs(src, start)
   const attrs = new Map<string, string>()
-  let i = start
+  let i = attrStart
   let depth = 0
   let quote: string | null = null
   let top = ''
@@ -141,14 +176,14 @@ function readAttributes(src: string, start: number): Attributes {
     if (key) keys.set(m[2], key)
     else if (!m[1]) attrs.set(m[2], value)
   }
-  const inner = src.slice(start, i)
+  const inner = src.slice(attrStart, i)
   for (const m of inner.matchAll(/([\w-]+)\s*=\s*\{\s*(["'])([^"'{}]*)\2\s*\}/g)) {
     if (!attrs.has(m[1])) attrs.set(m[1], m[3])
   }
   for (const m of inner.matchAll(new RegExp(String.raw`([\w-]+)\s*=\s*\{\s*` + T_CALL + String.raw`\s*\}`, 'g'))) {
     if (!attrs.has(m[1])) keys.set(m[1], m[3])
   }
-  return { attrs, keys, source: inner, end: i, selfClosing: src[i - 1] === '/' }
+  return { attrs, keys, source: inner, attrStart, end: i, selfClosing: src[i - 1] === '/' }
 }
 
 // The text of some JSX with its tags taken out.
@@ -171,17 +206,25 @@ function innerText(src: string, from: number, tag: string): { text: string; key?
   return { text: stripTags(inner) }
 }
 
-function jsxElements(src: string): JsxElement[] {
+function isInterestingTag(tag: string, semantics: ComponentSemantics): boolean {
+  return Boolean(matchFieldRole(tag, semantics)) ||
+    matchesTag(tag, semantics.dialogContainers) ||
+    matchesTag(tag, semantics.triggers)
+}
+
+function jsxElements(src: string, semantics: ComponentSemantics): JsxElement[] {
   const elements: JsxElement[] = []
-  const open = /<([A-Za-z][\w.-]*)(?=[\s>/])/g
+  const open = /<([A-Za-z][\w.-]*)(?=[\s>/<])/g
   let m: RegExpExecArray | null
   while ((m = open.exec(src))) {
     const tag = m[1]
-    const { attrs, keys, source, end, selfClosing } = readAttributes(src, m.index + m[0].length)
+    const { attrs, keys, source, attrStart, end, selfClosing } = readAttributes(src, m.index + m[0].length)
     const { text, key } = selfClosing ? { text: '' } : innerText(src, end + 1, tag)
     if (key) keys.set(TEXT_KEY, key)
-    if (attrs.size > 0 || keys.size > 0 || text || FIELD_TAG.test(tag)) elements.push({ tag, attrs, text, source, keys, start: m.index, end: end + 1 })
-    open.lastIndex = Math.max(open.lastIndex, m.index + m[0].length)
+    if (attrs.size > 0 || keys.size > 0 || text || isInterestingTag(tag, semantics)) {
+      elements.push({ tag, attrs, text, source, keys, start: m.index, end: end + 1, selfClosing })
+    }
+    open.lastIndex = Math.max(open.lastIndex, attrStart)
   }
   return elements
 }
@@ -209,15 +252,22 @@ function isSubmit(el: JsxElement, inForm: boolean): boolean {
   return type === 'submit' || (inForm && el.tag === 'button' && !type)
 }
 
-function controlOf(el: JsxElement, inForm: boolean): Control | null {
-  const nav = navigationOf(el)
-  const handle = handleOf(el, nav)
+type ControlContext = {
+  inForm: boolean
+  semantics: ComponentSemantics
+  forcedReveals?: Set<JsxElement>
+}
+
+function controlOf(el: JsxElement, ctx: ControlContext): Control | null {
+  const nav = navigationOf(el, ctx.semantics)
+  const handle = handleOf(el, nav, ctx.semantics)
   if (!handle) return null
+  const reveals = nav.reveals || ctx.forcedReveals?.has(el)
   return {
     ...handle,
     ...(nav.to ? { to: nav.to } : {}),
-    ...(nav.reveals ? { reveals: true } : {}),
-    ...(isSubmit(el, inForm) ? { submit: true } : {}),
+    ...(reveals ? { reveals: true } : {}),
+    ...(isSubmit(el, ctx.inForm) ? { submit: true } : {}),
   }
 }
 
@@ -226,12 +276,11 @@ function testIdOf(el: JsxElement): { attr: string; value: string } | undefined {
   return attr ? { attr, value: el.attrs.get(attr)! } : undefined
 }
 
-function fieldRole(el: JsxElement): string | undefined {
-  if (!FIELD_TAG.test(el.tag)) return undefined
-  if (el.tag === 'textarea') return 'textbox'
-  if (/select$/i.test(el.tag)) return 'combobox'
-  if (el.tag.endsWith('Checkbox')) return 'checkbox'
-  return INPUT_ROLES[el.attrs.get('type') ?? 'text']
+function fieldRole(el: JsxElement, semantics: ComponentSemantics): string | undefined {
+  const matched = matchFieldRole(el.tag, semantics)
+  if (!matched) return undefined
+  if (matched === 'input') return INPUT_ROLES[el.attrs.get('type') ?? 'text']
+  return matched
 }
 
 function plainText(jsx: string): string | undefined {
@@ -259,14 +308,67 @@ function labelsByFor(elements: JsxElement[]): Map<string, string> {
   return byFor
 }
 
-// A select's options by their text, which is what a user says ("CPU").
-function optionsOf(src: string, el: JsxElement): string[] {
-  const close = el.tag === 'select' ? src.indexOf('</select>', el.end) : -1
-  if (close === -1) return []
-  return [...src.slice(el.end, close).matchAll(/<option\b[^>]*>([^<{]+)<\/option>/g)].map(m => m[1].trim()).filter(Boolean)
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-type FieldContext = { src: string; labelsByFor: Map<string, string> }
+function closingTagIndex(src: string, tag: string, from: number): number {
+  const escaped = escapeRegex(tag)
+  const re = new RegExp(String.raw`<(\/?)${escaped}(?=[\s>/<])`, 'g')
+  re.lastIndex = from
+  let depth = 1
+  let m: RegExpExecArray | null
+  while ((m = re.exec(src))) {
+    if (m[1] === '/') {
+      depth--
+      if (depth === 0) return m.index
+    } else {
+      const end = src.indexOf('>', m.index)
+      if (end !== -1 && src[end - 1] !== '/') depth++
+    }
+  }
+  return -1
+}
+
+type FieldContext = {
+  src: string
+  elements: readonly JsxElement[]
+  labelsByFor: Map<string, string>
+  semantics: ComponentSemantics
+  consumedOptions: Set<JsxElement>
+}
+
+function collectOptionsInRange(start: number, end: number, context: FieldContext): string[] {
+  const values: string[] = []
+  for (const el of context.elements) {
+    if (el.start < start || el.start >= end) continue
+    if (!matchesTag(el.tag, context.semantics.selectOptions)) continue
+    context.consumedOptions.add(el)
+    if (el.text) values.push(el.text)
+  }
+  return values
+}
+
+function enclosingSelectRange(el: JsxElement, context: FieldContext): [number, number] | undefined {
+  let range: [number, number] | undefined
+  for (const parent of context.elements) {
+    if (parent.start >= el.start || parent.selfClosing) continue
+    if (matchFieldRole(parent.tag, context.semantics) !== 'combobox' || /Trigger$/.test(parent.tag)) continue
+    const close = closingTagIndex(context.src, parent.tag, parent.end)
+    if (close !== -1 && close > el.start) range = [parent.end, close]
+  }
+  return range
+}
+
+// A select's options by their text, supporting native <option> and custom select item tags.
+function optionsOf(el: JsxElement, role: string, context: FieldContext): string[] {
+  if (role !== 'combobox') return []
+  const close = el.selfClosing ? -1 : closingTagIndex(context.src, el.tag, el.end)
+  const direct = close !== -1 ? collectOptionsInRange(el.end, close, context) : []
+  if (direct.length > 0) return direct
+  const enclosing = enclosingSelectRange(el, context)
+  return enclosing ? collectOptionsInRange(enclosing[0], enclosing[1], context) : []
+}
 
 // In the order the widget reads a field's accessible name: aria-label, its <label>, the label prop a component
 // renders as one, then placeholder.
@@ -289,7 +391,7 @@ function fieldOf(el: JsxElement, role: string, context: FieldContext): Control |
   const selector = fieldSelector(el, role, label)
   const shown = label || el.attrs.get('name') || el.attrs.get('id') || testIdOf(el)?.value
   if (!selector || !shown) return null
-  const options = optionsOf(context.src, el)
+  const options = optionsOf(el, role, context)
   return {
     key: toCamelCase(`${shown} ${el.tag}`),
     selector,
@@ -300,7 +402,6 @@ function fieldOf(el: JsxElement, role: string, context: FieldContext): Control |
   }
 }
 
-// A link's role selector survives a router basename and hash routing; its raw href is the last resort.
 // The handles that name a control whatever its text: a test id, then aria-label, then an id that is safe in CSS.
 function namedSelector(el: JsxElement): { handle: string; selector: string } | undefined {
   const testId = testIdOf(el)
@@ -312,9 +413,10 @@ function namedSelector(el: JsxElement): { handle: string; selector: string } | u
   return undefined
 }
 
+// A link's role selector survives a router basename and hash routing; its raw href is the last resort.
 // An id alone names a control only when it has a role or text the user can see.
-function handleOf(el: JsxElement, nav: Navigation): Control | null {
-  const role = roleOf(el, nav)
+function handleOf(el: JsxElement, nav: Navigation, semantics: ComponentSemantics): Control | null {
+  const role = roleOf(el, nav, semantics)
   const named = namedSelector(el)
   const text = el.text.length <= MAX_LABEL && /[A-Za-z]/.test(el.text) ? el.text : ''
   const label = el.attrs.get('aria-label') || text || testIdOf(el)?.value || el.attrs.get('id') || ''
@@ -326,17 +428,131 @@ function handleOf(el: JsxElement, nav: Navigation): Control | null {
   return null
 }
 
-export function extractControls(content: string, translate?: Translate): Control[] {
-  const elements = jsxElements(content).map(el => translated(el, translate))
-  const context = { src: content, labelsByFor: labelsByFor(elements) }
-  const inForm = /<form\b/.test(content)
-  const byKey = new Map<string, Control>()
+function findBalancedParen(src: string, openIndex: number): number {
+  let depth = 0
+  let quote: string | null = null
+  for (let i = openIndex; i < src.length; i++) {
+    const c = src[i]
+    if (quote) {
+      if (c === quote && src[i - 1] !== '\\') quote = null
+    } else if (c === '"' || c === "'" || c === '`') {
+      quote = c
+    } else if (c === '(') {
+      depth++
+    } else if (c === ')') {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+function findEachEnd(src: string, start: number): number {
+  const re = /\{(#each\b|\/each\})/g
+  re.lastIndex = start
+  let depth = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(src))) {
+    if (m[1].startsWith('#')) {
+      depth++
+    } else {
+      depth--
+      if (depth === 0) return m.index + m[0].length
+    }
+  }
+  return -1
+}
+
+function loopRanges(src: string, elements: readonly JsxElement[]): Array<readonly [number, number]> {
+  const ranges: Array<readonly [number, number]> = []
+  for (const m of src.matchAll(/\.map\s*\(/g)) {
+    const end = findBalancedParen(src, m.index + m[0].length - 1)
+    if (end !== -1) ranges.push([m.index, end])
+  }
   for (const el of elements) {
-    const role = fieldRole(el)
-    const control = role ? fieldOf(el, role, context) : controlOf(el, inForm)
-    if (control && control.key && !byKey.has(control.key)) byKey.set(control.key, control)
+    if (!V_FOR_ATTR.test(el.source)) continue
+    const close = el.selfClosing ? el.end : closingTagIndex(src, el.tag, el.end)
+    ranges.push([el.start, close !== -1 ? close : el.end])
+  }
+  for (const m of src.matchAll(/\{#each\b/g)) {
+    const end = findEachEnd(src, m.index)
+    if (end !== -1) ranges.push([m.index, end])
+  }
+  return ranges
+}
+
+function isInLoop(pos: number, ranges: readonly (readonly [number, number])[]): boolean {
+  return ranges.some(([start, end]) => pos >= start && pos < end)
+}
+
+function resolveAsChildTriggers(
+  src: string,
+  elements: readonly JsxElement[],
+  semantics: ComponentSemantics,
+): { skipped: Set<JsxElement>; forcedReveals: Set<JsxElement> } {
+  const skipped = new Set<JsxElement>()
+  const forcedReveals = new Set<JsxElement>()
+  for (const el of elements) {
+    if (el.selfClosing || !matchesTag(el.tag, semantics.triggers) || !AS_CHILD_ATTR.test(el.source)) continue
+    const close = closingTagIndex(src, el.tag, el.end)
+    if (close === -1) continue
+    const child = elements.find(inner => inner.start >= el.end && inner.start < close)
+    if (!child) continue
+    skipped.add(el)
+    forcedReveals.add(child)
+  }
+  return { skipped, forcedReveals }
+}
+
+function isUniqueHandleSelector(selector: string): boolean {
+  return selector.startsWith('#') || selector.startsWith('[data-')
+}
+
+function dropAmbiguousDuplicates(candidates: readonly Control[]): Control[] {
+  const roleLabelCounts = new Map<string, number>()
+  const selectorCounts = new Map<string, number>()
+  for (const c of candidates) {
+    if (c.role && c.label) {
+      const k = `${c.role}\0${c.label}`
+      roleLabelCounts.set(k, (roleLabelCounts.get(k) ?? 0) + 1)
+    }
+    selectorCounts.set(c.selector, (selectorCounts.get(c.selector) ?? 0) + 1)
+  }
+  const byKey = new Map<string, Control>()
+  for (const c of candidates) {
+    const duplicateRoleLabel = Boolean(c.role && c.label && (roleLabelCounts.get(`${c.role}\0${c.label}`) ?? 0) > 1)
+    const ambiguousRole = duplicateRoleLabel && c.selector.startsWith('role=')
+    const ambiguousAria = duplicateRoleLabel && c.selector.startsWith('[aria-label=') && (selectorCounts.get(c.selector) ?? 0) > 1
+    if (ambiguousRole || ambiguousAria) continue
+    if (c.key && !byKey.has(c.key)) byKey.set(c.key, c)
   }
   return [...byKey.values()]
+}
+
+export function extractControls(
+  content: string,
+  translate?: Translate,
+  semantics: ComponentSemantics = defaultSemantics(),
+): Control[] {
+  const elements = jsxElements(content, semantics).map(el => translated(el, translate))
+  const consumedOptions = new Set<JsxElement>()
+  const fieldCtx: FieldContext = { src: content, elements, labelsByFor: labelsByFor(elements), semantics, consumedOptions }
+  const { skipped, forcedReveals } = resolveAsChildTriggers(content, elements, semantics)
+  const controlCtx: ControlContext = { inForm: /<form\b/.test(content), semantics, forcedReveals }
+  const loops = loopRanges(content, elements)
+  const candidates: Control[] = []
+
+  for (const el of elements) {
+    if (skipped.has(el) || consumedOptions.has(el)) continue
+    const role = fieldRole(el, semantics)
+    const control = role ? fieldOf(el, role, fieldCtx) : controlOf(el, controlCtx)
+    if (!control) continue
+    if (isInLoop(el.start, loops) && !isUniqueHandleSelector(control.selector)) continue
+    candidates.push(control)
+  }
+
+  candidates.push(...extractStaticArrayControls(content, semantics, translate))
+  return dropAmbiguousDuplicates(candidates)
 }
 
 // One file's controls are a form when they hold fields and exactly one submit button; a file with several submits
@@ -347,16 +563,13 @@ export function formOf(controls: Control[]): Form | null {
   return fields.length && submits.length === 1 ? { submit: submits[0].key, fields } : null
 }
 
-// `{ruleOpen && <RuleDialog/>}` or `<RuleDialog open={ruleOpen}/>` shows the component while `ruleOpen` is true, and the
-// control whose handler calls `setRuleOpen(true)` opens it. Returns that control's key.
+// Finds the control that opens `<component />` via boolean open state, store/URL modal state,
+// or a compound-component trigger (`<Dialog><DialogTrigger>...<component /></Dialog>`).
 export function dialogOpener(content: string, component: string, translate?: Translate): string | undefined {
-  const guard = new RegExp(String.raw`\{\s*(\w+)\s*&&\s*<${component}\b`).exec(content)
-  const prop = new RegExp(String.raw`<${component}\b[^>]*?\b(?:open|isOpen|show|visible)=\{\s*(\w+)\s*\}`).exec(content)
-  const state = (guard ?? prop)?.[1]
-  if (!state) return undefined
-  const setter = openSetter(state.charAt(0).toUpperCase() + state.slice(1))
-  const opener = jsxElements(content).find(el => setter.test(el.source))
-  return opener ? controlOf(translated(opener, translate), false)?.key : undefined
+  const semantics = defaultSemantics()
+  const elements = jsxElements(content, semantics)
+  const opener = findDialogOpener({ content, elements, component, semantics })
+  return opener ? controlOf(translated(opener, translate), { inForm: false, semantics })?.key : undefined
 }
 
 export function extractPageTitle(content: string): string | undefined {
@@ -367,8 +580,8 @@ export function extractPageTitle(content: string): string | undefined {
   return undefined
 }
 
+// An all-caps word ("CONNECT") is lowercased first, or the camelCase would be split letter by letter when it is made snake_case.
 function toCamelCase(str: string): string {
-  return str
-    .replace(/[^A-Za-z0-9]+(.)?/g, (_, c: string | undefined) => (c ? c.toUpperCase() : ''))
-    .replace(/^(.)/, (_, c) => c.toLowerCase())
+  const words = str.split(/[^A-Za-z0-9]+/).filter(Boolean).map(w => (w === w.toUpperCase() ? w.toLowerCase() : w))
+  return words.map((w, n) => (n === 0 ? w.charAt(0).toLowerCase() : w.charAt(0).toUpperCase()) + w.slice(1)).join('')
 }

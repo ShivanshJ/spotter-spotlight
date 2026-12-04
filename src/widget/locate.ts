@@ -7,25 +7,35 @@ const ROLE_ELEMENTS: Record<string, string> = {
   menuitem: '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]',
   tab: '[role="tab"]',
   checkbox: 'input[type="checkbox"], [role="checkbox"]',
+  radio: 'input[type="radio"], [role="radio"]',
   switch: '[role="switch"]',
-  textbox: 'input:not([type]), input[type="text"], input[type="email"], input[type="search"], input[type="tel"], input[type="url"], textarea, [role="textbox"]',
+  textbox: 'input:not([type]), input[type="text"], input[type="email"], input[type="search"], input[type="tel"], input[type="url"], input[type="date"], textarea, [role="textbox"]',
   combobox: 'select, [role="combobox"]',
   spinbutton: 'input[type="number"], [role="spinbutton"]',
 }
 
 const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select'
+const LABELED_CONTROL = '[role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [role="textbox"], [role="spinbutton"]'
 
 function normalize(text: string | null | undefined): string {
   return inline(text ?? '').toLowerCase()
 }
 
+// Non-form ARIA controls like <div role="combobox"> have no .labels property, so fall back to label[for].
+function labelsFor(el: HTMLElement): HTMLLabelElement[] {
+  const native = (el as HTMLInputElement).labels
+  if (native && native.length > 0) return [...native]
+  if (!el.id) return []
+  return [...el.ownerDocument.querySelectorAll<HTMLLabelElement>('label[for]')].filter((label) => label.htmlFor === el.id)
+}
+
 // A wrapping label's text leaves out the field inside it, so a select's options aren't part of its name.
-function labelText(field: HTMLInputElement): string {
-  return [...(field.labels ?? [])].map((label) => {
+function labelText(el: HTMLElement): string {
+  return inline(labelsFor(el).map((label) => {
     const copy = label.cloneNode(true) as HTMLElement
-    copy.querySelectorAll(FIELD).forEach((nested) => nested.remove())
+    copy.querySelectorAll(`${FIELD}, ${LABELED_CONTROL}`).forEach((nested) => nested.remove())
     return copy.textContent ?? ''
-  }).join(' ')
+  }).join(' '))
 }
 
 // A field is named by its label, then its placeholder, in the order the analyzer writes field labels;
@@ -37,9 +47,11 @@ function accessibleName(el: HTMLElement): string {
     : ''
   const named = el.getAttribute('aria-label') || labelledText
   if (named) return normalize(named)
-  const shown = el.matches(FIELD)
-    ? labelText(el as HTMLInputElement) || el.getAttribute('placeholder')
-    : el.textContent || (el as HTMLInputElement).value
+  if (el.matches(FIELD)) {
+    return normalize(labelText(el) || el.getAttribute('placeholder') || el.title)
+  }
+  const controlLabel = el.matches(LABELED_CONTROL) ? labelText(el) : ''
+  const shown = controlLabel || el.textContent || (el as HTMLInputElement).value
   return normalize(shown || el.title)
 }
 

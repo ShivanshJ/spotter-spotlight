@@ -238,6 +238,7 @@ describe('fill steps', () => {
   it.each([
     ['a text input', '<input id="f">', 'High CPU'],
     ['a number input', '<input id="f" type="number">', 80],
+    ['a date input', '<input id="f" type="date">', '2026-05-01'],
     ['a textarea', '<textarea id="f"></textarea>', 'CPU above 80'],
   ])('types into %s and fires input and change', async (_kind, html, value) => {
     document.body.innerHTML = html
@@ -261,6 +262,83 @@ describe('fill steps', () => {
     document.querySelector('#f')!.addEventListener('click', clicked)
     await begin(build(), [fill(value)])
     expect(clicked).toHaveBeenCalledTimes(clicks)
+  })
+
+  it.each([
+    [false, true, 1],
+    [true, true, 0],
+    [true, false, 1],
+    [false, false, 0],
+  ])('clicks a role="switch" with aria-checked=%s for %s only when state differs', async (checked, value, clicks) => {
+    document.body.innerHTML = `<button id="f" role="switch" aria-checked="${checked}"></button>`
+    const clicked = vi.fn()
+    document.querySelector('#f')!.addEventListener('click', clicked)
+    await begin(build(), [fill(value)])
+    expect(clicked).toHaveBeenCalledTimes(clicks)
+  })
+
+  it.each([
+    ['native radio unchecked', '<input id="f" type="radio">', 1],
+    ['native radio checked', '<input id="f" type="radio" checked>', 0],
+    ['ARIA radio unchecked', '<div id="f" role="radio" aria-checked="false">Pro</div>', 1],
+    ['ARIA radio checked', '<div id="f" role="radio" aria-checked="true">Pro</div>', 0],
+  ])('handles %s by clicking only when not already checked', async (_label, html, clicks) => {
+    document.body.innerHTML = html
+    const clicked = vi.fn()
+    document.querySelector('#f')!.addEventListener('click', clicked)
+    await begin(build(), [fill(true)])
+    expect(clicked).toHaveBeenCalledTimes(clicks)
+  })
+
+  it.each([
+    ['option text', 'enterprise'],
+    ['data-value', 'ENT'],
+  ])('opens a WAI-ARIA combobox, picks matching option by %s, then submits', async (_by, value) => {
+    document.body.innerHTML = '<button id="f" role="combobox">Select plan</button><button id="submit">Save</button>'
+    const log: string[] = []
+    document.querySelector('#f')!.addEventListener('click', () => {
+      log.push('open')
+      const listbox = document.createElement('div')
+      listbox.setAttribute('role', 'listbox')
+      listbox.innerHTML = '<div role="option" data-value="pro">Pro</div><div role="option" data-value="ent">Enterprise</div>'
+      listbox.querySelectorAll('[role="option"]').forEach((opt) => {
+        opt.addEventListener('click', () => log.push(`select:${opt.getAttribute('data-value')}`))
+      })
+      document.body.appendChild(listbox)
+    })
+    document.querySelector('#submit')!.addEventListener('click', () => log.push('submit'))
+
+    const h = build()
+    await h.runner.start([
+      fill(value),
+      { selector: '#submit', description: 'Save', interactionType: 'press' },
+    ])
+    expect(log).toEqual(['open', 'select:ent', 'submit'])
+    expect(h.events.at(-1)).toEqual({ type: 'flow_completed', stepIndex: 2, totalSteps: 2 })
+  })
+
+  it('waits for an async-rendered combobox popover before clicking the option and advancing', async () => {
+    document.body.innerHTML = '<button id="f" role="combobox">Select region</button><button id="submit">Save</button>'
+    const log: string[] = []
+    document.querySelector('#f')!.addEventListener('click', () => {
+      log.push('open')
+      setTimeout(() => {
+        const listbox = document.createElement('div')
+        listbox.setAttribute('role', 'listbox')
+        listbox.innerHTML = '<div role="option" data-value="eu-west">EU West</div>'
+        listbox.querySelector('[role="option"]')!.addEventListener('click', () => log.push('select:eu-west'))
+        document.body.appendChild(listbox)
+      }, 10)
+    })
+    document.querySelector('#submit')!.addEventListener('click', () => log.push('submit'))
+
+    const h = build()
+    await h.runner.start([
+      fill('EU West'),
+      { selector: '#submit', description: 'Save', interactionType: 'press' },
+    ])
+    expect(log).toEqual(['open', 'select:eu-west', 'submit'])
+    expect(h.events.at(-1)).toEqual({ type: 'flow_completed', stepIndex: 2, totalSteps: 2 })
   })
 
   it('in guided mode, fills without waiting for the user, then waits on the next click step', async () => {

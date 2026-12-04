@@ -89,7 +89,7 @@ describe('inspectApp shell', () => {
     expect(inspectApp([route('/login', 'app/routes/login.tsx')], dir).shell).toBeNull()
   })
 
-  it('needs half the pages, and at least 4, to import a component', async () => {
+  it('needs half the pages to import a component', async () => {
     const all = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10']
     const shellAt = async (importers: number) => {
       for (const [n, name] of all.entries()) {
@@ -179,6 +179,14 @@ describe('inspectApp shared surfaces', () => {
   })
 })
 
+describe('inspectApp in a small app', () => {
+  it('makes a shell of a component both of two pages import', async () => {
+    await write('app/components/Nav.tsx', 'export const Nav = () => <Button>Log out</Button>')
+    for (const n of ['a', 'b']) await write(`app/routes/${n}.tsx`, "import { Nav } from '../components/Nav'\nexport default () => <Nav />")
+    expect(inspectApp(['a', 'b'].map(n => route(`/${n}`, `app/routes/${n}.tsx`)), dir).shell?.pages).toEqual(['/a', '/b'])
+  })
+})
+
 describe('inspectApp dialogs', () => {
   const form = '<form><input name="email" /><button type="submit">Send invite</button></form>'
 
@@ -191,5 +199,97 @@ describe('inspectApp dialogs', () => {
       export default () => <InviteDialog />`)
     const { pages: [team], shared } = inspectApp([route('/team', 'app/routes/team.tsx')], dir)
     expect([team.forms, shared]).toEqual([[{ submit: 'sendInviteButton', fields: ['emailInput'] }], []])
+  })
+})
+
+describe('inspectApp barrel resolution and depth/file limits', () => {
+  const rel = (f: string) => path.relative(dir, f)
+
+  it('follows barrel re-exports without pulling in unrelated exports or consuming depth/file caps', async () => {
+    await write('app/routes/billing.tsx', `
+      import { BillingModal } from '~/components'
+      export default function Billing() { return <BillingModal /> }
+    `)
+    await write('app/components/index.ts', `
+      export { BillingModal } from './modals'
+      export { UnrelatedPanel } from './UnrelatedPanel'
+    `)
+    await write('app/components/modals/index.ts', `export { BillingModal } from './BillingModal'`)
+    await write('app/components/modals/BillingModal.tsx', `export const BillingModal = () => <button>Upgrade</button>`)
+    await write('app/components/UnrelatedPanel.tsx', `export const UnrelatedPanel = () => <button>Unrelated</button>`)
+
+    const [billing] = inspectApp([route('/billing', 'app/routes/billing.tsx')], dir, {
+      maxDepth: 1,
+      maxFilesPerPage: 2,
+    }).pages
+    expect(billing.files.map(rel)).toEqual([
+      'app/routes/billing.tsx',
+      'app/components/modals/BillingModal.tsx',
+    ])
+    expect(billing.controls.map(c => c.label)).toEqual(['Upgrade'])
+  })
+
+  it('walks up to depth 4 by default and respects custom maxDepth', async () => {
+    await write('app/routes/deep.tsx', `import { L1 } from '../c/L1'\nexport default () => <L1 />`)
+    await write('app/c/L1.tsx', `import { L2 } from './L2'\nexport const L1 = () => <div><button>B1</button><L2 /></div>`)
+    await write('app/c/L2.tsx', `import { L3 } from './L3'\nexport const L2 = () => <div><button>B2</button><L3 /></div>`)
+    await write('app/c/L3.tsx', `import { L4 } from './L4'\nexport const L3 = () => <div><button>B3</button><L4 /></div>`)
+    await write('app/c/L4.tsx', `import { L5 } from './L5'\nexport const L4 = () => <div><button>B4</button><L5 /></div>`)
+    await write('app/c/L5.tsx', `export const L5 = () => <button>B5</button>`)
+
+    const defaultPage = inspectApp([route('/deep', 'app/routes/deep.tsx')], dir).pages[0]
+    expect(defaultPage.controls.map(c => c.label)).toEqual(['B1', 'B2', 'B3', 'B4'])
+
+    const shallowPage = inspectApp([route('/deep', 'app/routes/deep.tsx')], dir, { maxDepth: 2 }).pages[0]
+    expect(shallowPage.controls.map(c => c.label)).toEqual(['B1', 'B2'])
+
+    const deeperPage = inspectApp([route('/deep', 'app/routes/deep.tsx')], dir, { maxDepth: 5 }).pages[0]
+    expect(deeperPage.controls.map(c => c.label)).toEqual(['B1', 'B2', 'B3', 'B4', 'B5'])
+  })
+
+  it('respects custom maxFilesPerPage', async () => {
+    await write('app/routes/many.tsx', `
+      import { C1 } from '../c/C1'
+      import { C2 } from '../c/C2'
+      import { C3 } from '../c/C3'
+      export default () => <><C1 /><C2 /><C3 /></>
+    `)
+    await write('app/c/C1.tsx', 'export const C1 = () => <button>One</button>')
+    await write('app/c/C2.tsx', 'export const C2 = () => <button>Two</button>')
+    await write('app/c/C3.tsx', 'export const C3 = () => <button>Three</button>')
+
+    const [page] = inspectApp([route('/many', 'app/routes/many.tsx')], dir, { maxFilesPerPage: 3 }).pages
+    expect(page.files.map(rel)).toEqual(['app/routes/many.tsx', 'app/c/C1.tsx', 'app/c/C2.tsx'])
+  })
+
+  it('uses a custom ModuleResolver when provided', async () => {
+    await write('app/routes/custom.tsx', 'export default () => <button>Root</button>')
+    await write('app/c/Extra.tsx', 'export const Extra = () => <button>Injected</button>')
+
+    const extraPath = path.join(dir, 'app/c/Extra.tsx')
+    const [page] = inspectApp([route('/custom', 'app/routes/custom.tsx')], dir, {
+      resolver: {
+        resolveUiImports: file => (file.endsWith('custom.tsx') ? [extraPath] : []),
+      },
+    }).pages
+    expect(page.controls.map(c => c.label)).toEqual(['Root', 'Injected'])
+  })
+
+  it('auto-detects UI library semantics from package.json', async () => {
+    await write('package.json', JSON.stringify({ dependencies: { '@radix-ui/react-dropdown-menu': '^2.0.0' } }))
+    await write('app/routes/menu.tsx', `
+      export default () => (
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>Account</DropdownMenu.Trigger>
+          <DropdownMenu.Item>Profile</DropdownMenu.Item>
+        </DropdownMenu.Root>
+      )
+    `)
+
+    const [page] = inspectApp([route('/menu', 'app/routes/menu.tsx')], dir).pages
+    expect(page.controls.map(c => ({ label: c.label, role: c.role }))).toEqual([
+      { label: 'Account', role: 'button' },
+      { label: 'Profile', role: 'menuitem' },
+    ])
   })
 })

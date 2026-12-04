@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extractControls, extractPageTitle, formOf } from './extract'
+import { dialogOpener, extractControls, extractPageTitle, formOf } from './extract'
 
 describe('extractControls selectors', () => {
   const selectorsOf = (content: string) => Object.fromEntries(extractControls(content).map(c => [c.key, c.selector]))
@@ -14,6 +14,10 @@ describe('extractControls selectors', () => {
     expect(selectorsOf(`<button aria-label="Close menu">X</button>`)).toEqual({
       closeMenu: '[aria-label="Close menu"]',
     })
+  })
+
+  it('keys an all-caps label by its words, not its letters', () => {
+    expect(Object.keys(selectorsOf('<Button>CONNECT MORE REPOS</Button>'))).toEqual(['connectMoreReposButton'])
   })
 
   it('returns nothing when no control is found', () => {
@@ -222,5 +226,320 @@ describe('formOf', () => {
     expect(form('<form><input name="q" /><button>Search</button></form>')).toEqual({ submit: 'searchButton', fields: ['qInput'] })
     expect(form('<input name="q" /><button type="submit">Go</button><button type="submit">Save</button>')).toBeNull()
     expect(form('<button type="submit">Go</button>')).toBeNull()
+  })
+
+  it('includes radio, date, switch and custom select fields in forms', () => {
+    const src = `
+      <form>
+        <input type="date" aria-label="Start date" />
+        <input type="radio" aria-label="Monthly" />
+        <Switch aria-label="Auto renew" />
+        <Select label="Plan"><SelectItem value="pro">Pro</SelectItem></Select>
+        <button type="submit">Save</button>
+      </form>`
+    expect(formOf(extractControls(src))).toEqual({
+      submit: 'saveButton',
+      fields: ['startDateInput', 'monthlyInput', 'autoRenewSwitch', 'planSelect'],
+    })
+  })
+})
+
+describe('UI library component packs', () => {
+  it('extracts Radix/Shadcn dotted and compound components', () => {
+    const controls = extractControls(`
+      <DropdownMenu.Item>Duplicate</DropdownMenu.Item>
+      <ContextMenu.Item>Archive</ContextMenu.Item>
+      <Tabs.Trigger>Overview</Tabs.Trigger>
+      <Dialog.Trigger>Invite</Dialog.Trigger>
+      <SheetTrigger>Details</SheetTrigger>
+      <PopoverTrigger>Filter</PopoverTrigger>
+      <Switch aria-label="Alerts" />
+      <label htmlFor="pro-radio">Pro</label><RadioGroupItem id="pro-radio" value="pro" />
+      <Checkbox aria-label="Accept terms" />
+    `)
+    expect(controls.map(c => [c.label, c.role, c.reveals ?? false])).toEqual([
+      ['Duplicate', 'menuitem', false],
+      ['Archive', 'menuitem', false],
+      ['Overview', 'tab', false],
+      ['Invite', 'button', true],
+      ['Details', 'button', true],
+      ['Filter', 'button', true],
+      ['Alerts', 'switch', false],
+      ['Pro', 'radio', false],
+      ['Accept terms', 'checkbox', false],
+    ])
+  })
+
+  it('extracts MUI, AntD and Vue components', () => {
+    const controls = extractControls(`
+      <LoadingButton>Deploy</LoadingButton>
+      <ListItemButton>Activity</ListItemButton>
+      <Autocomplete label="Country" />
+      <Radio aria-label="Standard" />
+      <Menu.Item>Settings</Menu.Item>
+      <DatePicker label="Due date" />
+      <v-btn>Publish</v-btn>
+      <v-tab>Logs</v-tab>
+      <v-text-field label="Title" />
+      <v-select label="Priority" />
+      <v-switch label="Enabled" />
+      <v-checkbox label="Notify" />
+      <v-radio label="Daily" />
+    `)
+    expect(controls.map(c => [c.label, c.role])).toEqual([
+      ['Deploy', 'button'],
+      ['Activity', 'button'],
+      ['Country', 'combobox'],
+      ['Standard', 'radio'],
+      ['Settings', 'menuitem'],
+      ['Due date', 'textbox'],
+      ['Publish', 'button'],
+      ['Logs', 'tab'],
+      ['Title', 'textbox'],
+      ['Priority', 'combobox'],
+      ['Enabled', 'switch'],
+      ['Notify', 'checkbox'],
+      ['Daily', 'radio'],
+    ])
+  })
+})
+
+describe('TypeScript generics in JSX & custom select options', () => {
+  it('parses attributes and options on generic JSX tags', () => {
+    const controls = extractControls(`
+      <Select<PlanOption> label="Plan" required>
+        <SelectItem value="free">Free</SelectItem>
+        <SelectItem value="pro">Pro</SelectItem>
+      </Select>
+      <Select<Record<string, (v: Plan) => void>> label="Billing">
+        <Select.Item value="monthly">Monthly</Select.Item>
+        <Select.Item value="yearly">Yearly</Select.Item>
+      </Select>
+      <Button<ActionProps> onClick={save}>Save changes</Button>
+    `)
+    expect(controls).toEqual([
+      {
+        key: 'planSelect',
+        selector: 'role=combobox[name="Plan"]',
+        label: 'Plan',
+        role: 'combobox',
+        required: true,
+        options: ['Free', 'Pro'],
+      },
+      {
+        key: 'billingSelect',
+        selector: 'role=combobox[name="Billing"]',
+        label: 'Billing',
+        role: 'combobox',
+        options: ['Monthly', 'Yearly'],
+      },
+      {
+        key: 'saveChangesButton',
+        selector: 'role=button[name="Save changes"]',
+        label: 'Save changes',
+        role: 'button',
+      },
+    ])
+  })
+
+  it('extracts options from Radix SelectTrigger, AntD Select.Option and MUI MenuItem', () => {
+    const radix = extractControls(`
+      <Select>
+        <SelectTrigger aria-label="Region"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="us">US East</SelectItem>
+          <SelectItem value="eu">EU West</SelectItem>
+        </SelectContent>
+      </Select>
+    `)
+    expect(radix).toEqual([
+      {
+        key: 'regionSelectTrigger',
+        selector: '[aria-label="Region"]',
+        label: 'Region',
+        role: 'combobox',
+        options: ['US East', 'EU West'],
+      },
+    ])
+
+    const antd = extractControls(`
+      <Select label="Status">
+        <Select.Option value="open">Open</Select.Option>
+        <Select.Option value="closed">Closed</Select.Option>
+      </Select>
+    `)
+    expect(antd[0].options).toEqual(['Open', 'Closed'])
+
+    const mui = extractControls(`
+      <Select label="Metric">
+        <MenuItem value="cpu">CPU</MenuItem>
+        <MenuItem value="mem">Memory</MenuItem>
+      </Select>
+    `)
+    expect(mui).toEqual([
+      {
+        key: 'metricSelect',
+        selector: 'role=combobox[name="Metric"]',
+        label: 'Metric',
+        role: 'combobox',
+        options: ['CPU', 'Memory'],
+      },
+    ])
+  })
+})
+
+describe('static array extraction', () => {
+  it('extracts links from top-level const arrays rendered in .map()', () => {
+    const src = `
+      const NAV_ITEMS = [
+        { label: 'Billing', to: '/settings/billing' },
+        { label: 'Team', to: '/settings/team' },
+      ]
+      export function Nav() {
+        return <nav>{NAV_ITEMS.map(item => <Link key={item.to} to={item.to}>{item.label}</Link>)}</nav>
+      }
+    `
+    expect(extractControls(src)).toEqual([
+      { key: 'billingLink', selector: 'role=link[name="Billing"]', label: 'Billing', role: 'link', to: '/settings/billing' },
+      { key: 'teamLink', selector: 'role=link[name="Team"]', label: 'Team', role: 'link', to: '/settings/team' },
+    ])
+  })
+
+  it('extracts tabs and Vue/Svelte static loops while ignoring non-UI arrays', () => {
+    const src = `
+      const TABS: readonly TabItem[] = [
+        { label: 'General' },
+        { label: 'Security' },
+      ] as const
+      const DATA = [{ label: 'Row 1', to: '/ignored' }]
+      const VUE_LINKS = [{ label: 'Docs', to: '/docs' }]
+      const SVELTE_LINKS = [{ label: 'Help', href: '/help' }]
+      return (
+        <div>
+          {TABS.map(t => <TabsTrigger key={t.label}>{t.label}</TabsTrigger>)}
+          {DATA.map(d => <div key={d.label}>{d.label}</div>)}
+          <router-link v-for="item in VUE_LINKS" :to="item.to">{{ item.label }}</router-link>
+          {#each SVELTE_LINKS as item}<a href={item.href}>{item.label}</a>{/each}
+        </div>
+      )
+    `
+    expect(extractControls(src).map(c => [c.label, c.role, c.to])).toEqual([
+      ['General', 'tab', undefined],
+      ['Security', 'tab', undefined],
+      ['Docs', 'link', '/docs'],
+      ['Help', 'link', '/help'],
+    ])
+  })
+})
+
+describe('dialogOpener and state/compound modals', () => {
+  it('keeps existing useState boolean dialog detection working', () => {
+    const src = `
+      <Button onClick={() => setRuleOpen(true)}>Add rule</Button>
+      {ruleOpen && <RuleDialog onClose={() => setRuleOpen(false)} />}
+    `
+    expect(dialogOpener(src, 'RuleDialog')).toBe('addRuleButton')
+  })
+
+  it('detects compound-component dialog triggers with and without asChild', () => {
+    const plain = `
+      <Dialog>
+        <DialogTrigger>Add rule</DialogTrigger>
+        <DialogContent><RuleDialog /></DialogContent>
+      </Dialog>
+    `
+    expect(dialogOpener(plain, 'RuleDialog')).toBe('addRuleButton')
+
+    const asChild = `
+      <Dialog>
+        <DialogTrigger asChild><Button>Add rule</Button></DialogTrigger>
+        <DialogContent><RuleDialog /></DialogContent>
+      </Dialog>
+    `
+    expect(dialogOpener(asChild, 'RuleDialog')).toBe('addRuleButton')
+    expect(extractControls(asChild)).toEqual([
+      { key: 'addRuleButton', selector: 'role=button[name="Add rule"]', label: 'Add rule', role: 'button', reveals: true },
+    ])
+
+    const dotted = `
+      <Dialog.Root>
+        <Dialog.Trigger>New rule</Dialog.Trigger>
+        <Dialog.Content><RuleDialog /></Dialog.Content>
+      </Dialog.Root>
+    `
+    expect(dialogOpener(dotted, 'RuleDialog')).toBe('newRuleButton')
+  })
+
+  it('detects store and URL-driven modal openers and marks reveals', () => {
+    const storeGuard = `
+      <Button onClick={() => openModal('invite')}>Invite member</Button>
+      {modal === 'invite' && <InviteDialog />}
+    `
+    expect(dialogOpener(storeGuard, 'InviteDialog')).toBe('inviteMemberButton')
+    expect(extractControls(storeGuard)[0].reveals).toBe(true)
+
+    const storeProp = `
+      <Button onClick={() => setActiveModal('rule')}>Create rule</Button>
+      <RuleDialog open={activeModal === 'rule'} />
+    `
+    expect(dialogOpener(storeProp, 'RuleDialog')).toBe('createRuleButton')
+    expect(extractControls(storeProp)[0].reveals).toBe(true)
+
+    const urlModal = `
+      <Button onClick={() => setSearchParams({ modal: 'invite' })}>Invite via link</Button>
+      {searchParams.get('modal') === 'invite' && <InviteDialog />}
+    `
+    expect(dialogOpener(urlModal, 'InviteDialog')).toBe('inviteViaLinkButton')
+    expect(extractControls(urlModal)[0].reveals).toBe(true)
+  })
+})
+
+describe('loop and duplicate label protection', () => {
+  it('drops ambiguous controls rendered inside .map(), v-for and {#each}', () => {
+    const src = `
+      <Button>Add row</Button>
+      {rows.map(row => (
+        <tr key={row.id}>
+          <td>{row.name}</td>
+          <td><button onClick={() => remove(row.id)}>Delete</button></td>
+        </tr>
+      ))}
+      <tr v-for="row in rows"><td><button>Edit</button></td></tr>
+      {#each rows as row}<button>Archive</button>{/each}
+    `
+    expect(extractControls(src).map(c => c.label)).toEqual(['Add row'])
+  })
+
+  it('drops duplicate (role, label) role selectors while keeping unique data-testid or #id controls', () => {
+    const ambiguous = `
+      <button onClick={editA}>Edit</button>
+      <button onClick={editB}>Edit</button>
+      <button onClick={save}>Save</button>
+    `
+    expect(extractControls(ambiguous).map(c => c.label)).toEqual(['Save'])
+
+    const withTestIds = `
+      <button data-testid="edit-profile">Edit</button>
+      <button data-testid="edit-billing">Edit</button>
+    `
+    expect(extractControls(withTestIds).map(c => c.selector)).toEqual([
+      '[data-testid="edit-profile"]',
+      '[data-testid="edit-billing"]',
+    ])
+
+    const mixed = `
+      <button id="edit-profile">Edit</button>
+      <button onClick={editOther}>Edit</button>
+    `
+    expect(extractControls(mixed).map(c => c.selector)).toEqual(['#edit-profile'])
+
+    const differentRoles = `
+      <Link to="/billing">Billing</Link>
+      <Tab>Billing</Tab>
+    `
+    expect(extractControls(differentRoles).map(c => [c.role, c.label])).toEqual([
+      ['link', 'Billing'],
+      ['tab', 'Billing'],
+    ])
   })
 })
