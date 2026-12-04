@@ -186,9 +186,20 @@ def _with_label(resolved: _Resolved, label: str | None) -> _Resolved:
     return replace(resolved, label=label) if label else resolved
 
 
+def _with_message(resolved: _Resolved, decision: Decision) -> _Resolved:
+    """Replace the fixed navigate message with the model's sentence unless its control isn't in the map."""
+    unknown_control = decision["type"] == "go" and decision.get("element") is not None and resolved.element is None
+    message = decision.get("message")
+    if not message or unknown_control or resolved.reply.get("type") != "navigate":
+        return resolved
+    return replace(resolved, reply={**resolved.reply, "message": message})
+
+
 def _resolve_go(decision: Decision, context: RespondContext) -> _Outcome:
     page = _find_page(context, decision["page"])
-    return _with_label(_go_to(context, page, decision.get("element")), decision.get("label")) if page else None
+    if not page:
+        return None
+    return _with_message(_with_label(_go_to(context, page, decision.get("element")), decision.get("label")), decision)
 
 
 def _resolve_where_it_lives(decision: Decision, context: RespondContext) -> _Outcome:
@@ -197,7 +208,7 @@ def _resolve_where_it_lives(decision: Decision, context: RespondContext) -> _Out
     page = page_of_pattern(context.view, file.page) if file and file.page else None
     if page is None or file is None:
         return None
-    return _with_label(_go_to(context, page, file.element), decision.get("label"))
+    return _with_message(_with_label(_go_to(context, page, file.element), decision.get("label")), decision)
 
 
 def _sentence(text: str) -> str:
@@ -249,7 +260,7 @@ def _resolve_do(decision: Decision, context: RespondContext) -> _Outcome:
         return _Ask(f"What {checked.missing} should I use?")
     if presses_element(action):
         pressed = _resolve_press(action, checked.args, context)
-        return _with_label(pressed, decision.get("label")) if pressed else None
+        return _with_message(_with_label(pressed, decision.get("label")), decision) if pressed else None
     reply = {"type": "run", "action": action.name, "args": checked.args}
     return _Resolved(reply=reply, label=decision.get("label") or action.description, action=action)
 

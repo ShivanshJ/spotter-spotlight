@@ -41,14 +41,21 @@ function safely(handler: ((event: FlowEvent) => void) | undefined): (event: Flow
   }
 }
 
-function buildRunner(options: SpotterInitOptions, navigator: NavigatorController, env: SpotterEnvironment): FlowRunner {
+const STEP_NOT_FOUND = "I couldn't find that on this page, so I can't point to it. My map of the app may be out of date."
+
+function buildRunner(options: SpotterInitOptions, parts: Pick<Instance, 'navigator' | 'ui'>, env: SpotterEnvironment): FlowRunner {
+  const { navigator, ui } = parts
+  const report = safely(options.onFlowEvent)
   return createFlowRunner({
     highlighter: navigator,
     store: createFlowStore(),
     waitForElement: (selector) => waitForElement(selector, { timeoutMs: env.waitTimeoutMs }),
     location: env.location,
     mode: options.mode ?? 'auto',
-    onEvent: safely(options.onFlowEvent),
+    onEvent: (event) => {
+      if (event.type === 'flow_step_failed') ui.showMessage(STEP_NOT_FOUND)
+      report(event)
+    },
     now: env.now,
   })
 }
@@ -158,8 +165,8 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       if (instance) return
 
       const navigator = new NavigatorController()
-      const runner = buildRunner(options, navigator, getEnvironment())
       const ui = createUI()
+      const runner = buildRunner(options, { navigator, ui }, getEnvironment())
       instance = { ui, navigator, runner }
       document.body.appendChild(ui.container)
 

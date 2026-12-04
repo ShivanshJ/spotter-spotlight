@@ -64,6 +64,14 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+describe('a step that cannot be found', () => {
+  it('tells the user in the chat', async () => {
+    spotter.init({ proxyUrl: '/p', mode: 'guided' })
+    await ask([step('#missing', 'Missing')])
+    await vi.waitFor(() => expect(bubbles().at(-1)).toMatch(/couldn't find that on this page/))
+  })
+})
+
 describe('guided flow', () => {
   it('highlights each step in turn and reports completion', async () => {
     const events: FlowEvent[] = []

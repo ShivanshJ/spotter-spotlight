@@ -1,11 +1,13 @@
 import { cutText, trimText } from './text'
 
-export const NOT_FOUND = "I couldn't find that in this app."
+export const NOT_FOUND = "I couldn't find that in my map of this app, so I can't take you there."
 
 const MAX_LABEL = 60
+const MAX_MESSAGE = 240
 
-export type GoDecision = { type: 'go'; page: string; element?: string; label?: string }
-export type DoDecision = { type: 'do'; action: string; args: Record<string, unknown>; label?: string }
+// `message` is what the model says to the user as it acts; without one, the fixed text of the reply is used.
+export type GoDecision = { type: 'go'; page: string; element?: string; label?: string; message?: string }
+export type DoDecision = { type: 'do'; action: string; args: Record<string, unknown>; label?: string; message?: string }
 export type ChoiceDecision = GoDecision | DoDecision
 export type Decision =
   | ChoiceDecision
@@ -25,18 +27,23 @@ function labelOf(raw: Raw): { label?: string } {
   return label ? { label: cutText(label, MAX_LABEL) } : {}
 }
 
+function messageOf(raw: Raw): { message?: string } {
+  const message = text(raw.message)
+  return message ? { message: cutText(message, MAX_MESSAGE) } : {}
+}
+
 function goOf(raw: Raw): GoDecision | undefined {
   const page = text(raw.page)
   if (!page) return undefined
   const element = text(raw.element)
-  return { type: 'go', page, ...(element ? { element } : {}), ...labelOf(raw) }
+  return { type: 'go', page, ...(element ? { element } : {}), ...labelOf(raw), ...messageOf(raw) }
 }
 
 function doOf(raw: Raw): DoDecision | undefined {
   const action = text(raw.action)
   if (!action) return undefined
   const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args) ? (raw.args as Record<string, unknown>) : {}
-  return { type: 'do', action, args, ...labelOf(raw) }
+  return { type: 'do', action, args, ...labelOf(raw), ...messageOf(raw) }
 }
 
 function sayOf(raw: Raw): Decision | undefined {

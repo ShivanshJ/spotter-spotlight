@@ -86,16 +86,23 @@ function withLabel(resolved: Resolved, label: string | undefined): Resolved {
   return label ? { ...resolved, label } : resolved
 }
 
+// The model's sentence replaces the fixed one on a navigate reply, unless it describes a control the map doesn't have.
+function withMessage(resolved: Resolved, decision: ChoiceDecision): Resolved {
+  const unknownControl = decision.type === 'go' && decision.element !== undefined && resolved.element === undefined
+  if (!decision.message || unknownControl || resolved.reply.type !== 'navigate') return resolved
+  return { ...resolved, reply: { ...resolved.reply, message: decision.message } }
+}
+
 function resolveGo(decision: GoDecision, context: RespondContext): Outcome {
   const page = context.view.graph.pages.find(p => p.path === decision.page)
-  return page ? withLabel(goTo(context, page, decision.element), decision.label) : null
+  return page ? withMessage(withLabel(goTo(context, page, decision.element), decision.label), decision) : null
 }
 
 // An action the app has not implemented is shown where the graph says it lives.
 function resolveWhereItLives(decision: DoDecision, context: RespondContext): Outcome {
   const file = context.fileActions.find(a => a.name === decision.action)
   const page = file?.page ? pageOfPattern(context.view, file.page) : undefined
-  return page ? withLabel(goTo(context, page, file?.element), decision.label) : null
+  return page ? withMessage(withLabel(goTo(context, page, file?.element), decision.label), decision) : null
 }
 
 const ENDS_SENTENCE = /[.!?]$/
@@ -146,7 +153,7 @@ function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
   if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
   if (pressesElement(action)) {
     const pressed = resolvePress(action, checked.args, context)
-    return pressed && withLabel(pressed, decision.label)
+    return pressed && withMessage(withLabel(pressed, decision.label), decision)
   }
   return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, action }
 }

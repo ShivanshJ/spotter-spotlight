@@ -8,9 +8,10 @@ from typing import Any
 
 from .text import cut_text, trim_text
 
-NOT_FOUND = "I couldn't find that in this app."
+NOT_FOUND = "I couldn't find that in my map of this app, so I can't take you there."
 
 _MAX_LABEL = 60
+_MAX_MESSAGE = 240
 
 Decision = dict[str, Any]
 
@@ -26,12 +27,23 @@ def _label_of(raw: dict[str, Any]) -> dict[str, str]:
     return {"label": cut_text(label, _MAX_LABEL)} if label else {}
 
 
+def _message_of(raw: dict[str, Any]) -> dict[str, str]:
+    message = _text(raw.get("message"))
+    return {"message": cut_text(message, _MAX_MESSAGE)} if message else {}
+
+
 def _go_of(raw: dict[str, Any]) -> Decision | None:
     page = _text(raw.get("page"))
     if not page:
         return None
     element = _text(raw.get("element"))
-    return {"type": "go", "page": page, **({"element": element} if element else {}), **_label_of(raw)}
+    return {
+        "type": "go",
+        "page": page,
+        **({"element": element} if element else {}),
+        **_label_of(raw),
+        **_message_of(raw),
+    }
 
 
 def _do_of(raw: dict[str, Any]) -> Decision | None:
@@ -39,7 +51,13 @@ def _do_of(raw: dict[str, Any]) -> Decision | None:
     if not action:
         return None
     args = raw.get("args")
-    return {"type": "do", "action": action, "args": args if isinstance(args, dict) else {}, **_label_of(raw)}
+    return {
+        "type": "do",
+        "action": action,
+        "args": args if isinstance(args, dict) else {},
+        **_label_of(raw),
+        **_message_of(raw),
+    }
 
 
 def _say_of(raw: dict[str, Any]) -> Decision | None:

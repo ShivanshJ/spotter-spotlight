@@ -30,4 +30,21 @@ describe('respond', () => {
     const responded = respondIn(buildView(graph, { url: 'https://app.com/a' }), go('/b', 'add'))
     expect(responded).toMatchObject({ routePath: '/b', response: { path: '/b', message: 'Taking you to B.' } })
   })
+  describe('with a message from the model', () => {
+    const graph = parseGraph({
+      version: '1',
+      pages: [{ path: '/rules', elements: [{ id: 'add', label: 'Add Rule', role: 'button', selector: '#add' }] }],
+    })
+    const view = buildView(graph, { url: 'https://app.com/rules' })
+    const said = (decision: object) => respond({ type: 'go', page: '/rules', ...decision }, { view, query: 'x', actions: [], fileActions: [] })
+
+    it('says it instead of the fixed text', () => {
+      expect(said({ element: 'add', message: "You're on Rules. Add Rule is in the toolbar." }))
+        .toMatchObject({ response: { type: 'navigate', message: "You're on Rules. Add Rule is in the toolbar." } })
+    })
+    it('keeps the fixed text when the control it describes is not in the map', () => {
+      expect(said({ element: 'made_up', message: 'Add Rule is highlighted.' }))
+        .toMatchObject({ response: { message: "You're already on Rules." } })
+    })
+  })
 })

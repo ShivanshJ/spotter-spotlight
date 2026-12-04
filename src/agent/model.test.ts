@@ -41,6 +41,11 @@ describe('askAgent', () => {
   it('fails with the parse error on non-JSON content', async () => {
     expect(await askAgent(fakeClient('no json').client, request)).toEqual({ type: 'failed', error: 'the model did not return JSON' })
   })
+  it('keeps the message of a go, trimmed, and ignores a blank one', async () => {
+    const reply = (message: string) => fakeClient(JSON.stringify({ type: 'go', page: '/a', message })).client
+    expect([await askAgent(reply('  Here.  '), request), await askAgent(reply('  '), request)])
+      .toEqual([{ type: 'go', page: '/a', message: 'Here.' }, { type: 'go', page: '/a' }])
+  })
   it('turns JSON of the wrong shape into not found, not a failure', async () => {
     expect(await askAgent(fakeClient('{"foo":1}').client, request)).toEqual({ type: 'say', message: NOT_FOUND })
   })

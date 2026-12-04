@@ -71,8 +71,8 @@ export const GraphSchema = z
   .object({
     version: z.literal('1'),
     app: z.object(appFields).passthrough().optional(),
-    pages: z.array(PageSchema),
     surfaces: z.array(SurfaceSchema).default([]),
+    pages: z.array(PageSchema),
     actions: z.array(GraphActionSchema).default([]),
   })
   .passthrough()
@@ -90,7 +90,7 @@ export function pressesElement(action: GraphAction): boolean {
 export type Graph = {
   version: '1'
   app?: z.infer<z.ZodObject<typeof appFields>>
-  pages: Page[]
   surfaces: Surface[]
+  pages: Page[]
   actions: GraphAction[]
 }
