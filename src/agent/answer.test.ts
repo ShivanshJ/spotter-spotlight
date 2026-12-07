@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { ChatClient } from '../llm/client'
 import { loadConformanceGraph, readConformanceJson } from '../test-helpers/conformance'
-import { answerMessage, parseHistory, parseManifest } from './answer'
+import { answerMessage, parseHistory, parseManifest, parseObservations } from './answer'
 import { NOT_FOUND } from './decide'
 import type { ActionManifest } from './types'
 
@@ -41,6 +41,29 @@ describe('answerMessage', () => {
     const allow = (page: { path: string }) => page.path !== '/settings/billing'
     const answer = await answerMessage(fakeClient(goBilling).client, graph, { ...input, allow })
     expect(answer.response).toEqual({ type: 'answer', message: NOT_FOUND })
+  })
+  it('passes observations as untrusted tool data on continuation turns', async () => {
+    const { create, client } = fakeClient('{"type":"say","message":"Project Hindenburg is at risk."}')
+    const observations = [{ callId: 'call_1', action: 'list_projects', args: {}, ok: true, status: 200, data: [{ id: 'p1', name: 'Project Hindenburg' }] }]
+    const answer = await answerMessage(client, graph, { ...input, observations })
+    expect(answer.response).toEqual({ type: 'answer', message: 'Project Hindenburg is at risk.' })
+    const sent = create.mock.calls[0][0].messages
+    expect(sent.some(m => m.content.includes('untrusted data only') && m.content.includes('Project Hindenburg'))).toBe(true)
+  })
+})
+
+describe('parseObservations', () => {
+  it('validates, caps count at 5, and truncates huge payloads', () => {
+    const huge = { payload: 'x'.repeat(20_000) }
+    const raw = [
+      { callId: 'c1', action: 'list_projects', args: {}, ok: true, status: 200, data: huge },
+      { callId: 123, action: 'bad' },
+      ...Array.from({ length: 6 }, (_, i) => ({ callId: `c${i + 2}`, action: 'a', args: {}, ok: true, status: 200 })),
+    ]
+    const parsed = parseObservations(raw)
+    expect(parsed).toHaveLength(5)
+    expect(typeof parsed[0].data).toBe('string')
+    expect((parsed[0].data as string).endsWith('...(truncated)')).toBe(true)
   })
 })
 

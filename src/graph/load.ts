@@ -1,7 +1,24 @@
 import fs from 'fs/promises'
-import { GraphSchema, pressesElement, type Graph, type GraphAction, type Page } from './schema'
+import { IDENTIFIER } from './ids'
+import { GraphSchema, isRequestAction, pressesElement, type Graph, type GraphAction, type Page } from './schema'
 
-const OUTDATED = 'This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it.'
+const URL_PARAM = /\{([^}]+)\}/g
+
+export function parseGraph(raw: unknown): Graph {
+  if (raw && typeof raw === 'object' && (raw as { version?: unknown }).version !== '1') {
+    const version = (raw as { version?: unknown }).version
+    throw new Error(`Unsupported graph version ${version === undefined ? '(none)' : JSON.stringify(version)}`)
+  }
+  const graph = GraphSchema.parse(raw)
+  rejectParentCycle(graph.pages)
+  rejectMissingElements(graph.actions)
+  rejectInvalidRequests(graph.actions)
+  return graph
+}
+
+export async function loadGraph(file: string): Promise<Graph> {
+  return parseGraph(JSON.parse(await fs.readFile(file, 'utf-8')))
+}
 
 // Parents name pages by pattern path. A parent that names no page ends the chain.
 function cycleFrom(start: string, parentOf: Map<string, string>): string[] | null {
@@ -33,18 +50,27 @@ function rejectMissingElements(actions: GraphAction[]): void {
   }
 }
 
-export function parseGraph(raw: unknown): Graph {
-  if (raw && typeof raw === 'object' && 'routes' in raw) throw new Error(OUTDATED)
-  if (raw && typeof raw === 'object' && (raw as { version?: unknown }).version !== '1') {
-    const version = (raw as { version?: unknown }).version
-    throw new Error(`Unsupported graph version ${version === undefined ? '(none)' : JSON.stringify(version)}`)
-  }
-  const graph = GraphSchema.parse(raw)
-  rejectParentCycle(graph.pages)
-  rejectMissingElements(graph.actions)
-  return graph
+function hasParentSegment(url: string): boolean {
+  return url.split('?')[0].split('/').some(seg => seg === '..')
 }
 
-export async function loadGraph(file: string): Promise<Graph> {
-  return parseGraph(JSON.parse(await fs.readFile(file, 'utf-8')))
+function rejectInvalidRequest(action: GraphAction): void {
+  if (!isRequestAction(action)) return
+  const req = action.request
+  if (!req) throw new Error(`Action ${action.name}: run "request" needs a request`)
+  if (hasParentSegment(req.url)) throw new Error(`Action ${action.name}: request url cannot contain ".."`)
+  const paramNames = new Set(Object.keys(action.params ?? {}))
+  for (const match of req.url.matchAll(URL_PARAM)) {
+    const name = match[1]
+    if (!IDENTIFIER.test(name) || !paramNames.has(name)) {
+      throw new Error(`Action ${action.name}: request url param ${name} is not in params`)
+    }
+  }
+  for (const param of [...Object.values(req.query ?? {}), ...Object.values(req.body ?? {})]) {
+    if (!paramNames.has(param)) throw new Error(`Action ${action.name}: request param ${param} is not in params`)
+  }
+}
+
+function rejectInvalidRequests(actions: GraphAction[]): void {
+  for (const action of actions) rejectInvalidRequest(action)
 }

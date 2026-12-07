@@ -5,25 +5,18 @@ import { resolveSourceFile } from './analyzers/route-config'
 
 export type TextReader = { read(file: string): string }
 
-// Language/framework-specific strategy for finding local UI component files imported by a source file.
+// Language/framework-specific strategy for finding local UI and code files imported by a source file.
 export type ModuleResolver = {
   resolveUiImports(file: string, rootDir: string, reader: TextReader): string[]
+  resolveCodeImports?(file: string, rootDir: string, reader: TextReader): string[]
 }
 
 export const jsModuleResolver: ModuleResolver = {
   resolveUiImports(file: string, rootDir: string, reader: TextReader): string[] {
-    const state: TraversalState = {
-      rootDir,
-      reader,
-      active: new Set([file]),
-      visited: new Set(),
-      found: new Set(),
-    }
-    for (const { spec, symbols } of parseImports(reader.read(file))) {
-      const resolved = resolveLocal(file, spec, rootDir)
-      if (resolved) followTarget(resolved, symbols, state)
-    }
-    return [...state.found]
+    return collectImports(file, { rootDir, reader, mode: 'ui' })
+  },
+  resolveCodeImports(file: string, rootDir: string, reader: TextReader): string[] {
+    return collectImports(file, { rootDir, reader, mode: 'code' })
   },
 }
 
@@ -56,38 +49,83 @@ type BarrelExports = {
   stars: string[]
 }
 
+type TraversalMode = 'ui' | 'code'
+
 type TraversalState = {
   rootDir: string
   reader: TextReader
+  mode: TraversalMode
   active: Set<string>
   visited: Set<string>
   found: Set<string>
 }
 
 const UI_FILE = /\.(tsx|jsx|vue|svelte|js)$/
+const CODE_FILE = /\.(ts|tsx|js|jsx|mjs|vue)$/
 const LOOKS_LIKE_UI = /<[A-Za-z][\w.]*[\s>/]/
 
 const IMPORT_RE = /\bimport\s+(?:([^'";]*?)\s+from\s+)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g
 const NAMED_REEXPORT_RE = /\bexport\s+\{([^}]*)\}\s*from\s+['"]([^'"]+)['"]/g
 const NAMESPACE_REEXPORT_RE = /\bexport\s+\*\s+as\s+([\w$]+)\s+from\s+['"]([^'"]+)['"]/g
 const STAR_REEXPORT_RE = /\bexport\s+\*\s+from\s+['"]([^'"]+)['"]/g
+const BARREL_STMT_RE = /\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s+from\s+['"][^'"]+['"]\s*;?/g
+
+function collectImports(file: string, options: { rootDir: string; reader: TextReader; mode: TraversalMode }): string[] {
+  const state: TraversalState = {
+    rootDir: options.rootDir,
+    reader: options.reader,
+    mode: options.mode,
+    active: new Set([file]),
+    visited: new Set(),
+    found: new Set(),
+  }
+  for (const { spec, symbols } of parseImports(options.reader.read(file))) {
+    const resolved = resolveLocal(file, spec, options.rootDir)
+    if (resolved) followTarget(resolved, symbols, state)
+  }
+  return [...state.found]
+}
 
 function followTarget(file: string, wanted: Set<string> | null, state: TraversalState): void {
   if (state.active.has(file)) return
+  if (state.mode === 'code' && !CODE_FILE.test(file)) return
   const nextWanted = unseenWanted(file, wanted, state.visited)
   if (nextWanted === 'done') return
 
   const content = state.reader.read(file)
-  if (isUiFile(file, content)) {
-    state.found.add(file)
+  if (state.mode === 'ui') {
+    if (isUiFile(file, content)) {
+      state.found.add(file)
+      return
+    }
+    traverseBarrel(file, nextWanted, state)
     return
   }
 
+  const targets = barrelTargets(file, nextWanted, state)
+  if (targets.size === 0 || !isPureBarrel(content)) state.found.add(file)
+  if (targets.size > 0) traverseTargets(file, targets, state)
+}
+
+function traverseBarrel(file: string, wanted: Set<string> | null, state: TraversalState): void {
+  traverseTargets(file, barrelTargets(file, wanted, state), state)
+}
+
+function traverseTargets(file: string, targets: Map<string, Set<string> | null>, state: TraversalState): void {
   state.active.add(file)
-  for (const [targetFile, targetWanted] of barrelTargets(file, nextWanted, state)) {
+  for (const [targetFile, targetWanted] of targets) {
     followTarget(targetFile, targetWanted, state)
   }
   state.active.delete(file)
+}
+
+function isPureBarrel(content: string): boolean {
+  const stripped = content
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '')
+    .replace(BARREL_STMT_RE, '')
+    .trim()
+  return stripped.length === 0
 }
 
 function barrelTargets(file: string, wanted: Set<string> | null, state: TraversalState): Map<string, Set<string> | null> {

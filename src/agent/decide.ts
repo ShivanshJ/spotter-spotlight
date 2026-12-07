@@ -65,6 +65,14 @@ function chooseOf(raw: Raw): Decision {
   return { type: 'choose', message: text(raw.message) ?? 'Which one?', choices }
 }
 
+function inferredDecisionOf(raw: Raw): Decision | undefined {
+  if (Array.isArray(raw.choices)) {
+    return chooseOf({ ...raw, message: text(raw.message) ?? text(raw.choose) })
+  }
+  const say = text(raw.say)
+  return say ? { type: 'say', message: say } : undefined
+}
+
 function decisionOf(raw: Raw): Decision | undefined {
   switch (raw.type) {
     case 'go': return goOf(raw)
@@ -72,7 +80,7 @@ function decisionOf(raw: Raw): Decision | undefined {
     case 'choose': return chooseOf(raw)
     case 'say': return sayOf(raw)
     case 'off_topic': return { type: 'off_topic' }
-    default: return undefined
+    default: return inferredDecisionOf(raw)
   }
 }
 

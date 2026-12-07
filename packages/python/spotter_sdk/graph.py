@@ -14,7 +14,7 @@ from pydantic.alias_generators import to_camel
 from .ids import IDENTIFIER, PATH, ROLE
 from .js_json import js_stringify
 
-_OUTDATED = "This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it."
+_URL_PARAM = re.compile(r"\{([^}]+)\}")
 
 
 def _matching(pattern: re.Pattern[str]) -> AfterValidator:
@@ -29,6 +29,9 @@ def _matching(pattern: re.Pattern[str]) -> AfterValidator:
 Identifier = Annotated[str, _matching(IDENTIFIER)]
 Role = Annotated[str, _matching(ROLE)]
 PathPattern = Annotated[str, _matching(PATH)]
+HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
+RunMode = Literal["click", "form", "request"]
+AfterAction = Literal["reload"] | PathPattern
 
 
 class StrictModel(BaseModel):
@@ -97,6 +100,16 @@ class Surface(StrictModel):
     elements: list[GraphElement]
 
 
+class ActionRequest(StrictModel):
+    method: HttpMethod
+    url: PathPattern
+    query: dict[str, Identifier] | None = None
+    body: dict[str, Identifier] | None = None
+    static_body: dict[str, Any] | None = None
+    headers: dict[str, str] | None = None
+    after: AfterAction | None = None
+
+
 class GraphAction(StrictModel):
     name: Identifier
     description: str
@@ -106,8 +119,10 @@ class GraphAction(StrictModel):
     page: PathPattern | None = None
     element: Identifier | None = None
     confirm: bool | None = None
-    # Kept as any string so a newer file still parses; only "click" and "form" are run.
-    run: str | None = None
+    run: RunMode | None = None
+    read_only: bool | None = None
+    returns: str | None = None
+    request: ActionRequest | None = None
 
 
 def presses_element(action: GraphAction) -> bool:
@@ -115,9 +130,20 @@ def presses_element(action: GraphAction) -> bool:
     return action.run in ("click", "form")
 
 
+def is_request_action(action: GraphAction) -> bool:
+    return action.run == "request"
+
+
+def is_read_only_action(action: GraphAction) -> bool:
+    if action.read_only is not None:
+        return action.read_only
+    return action.request is not None and action.request.method == "GET"
+
+
 class App(StrictModel):
     name: str | None = None
     description: str | None = None
+    api_base_url: str | None = None
 
 
 class Graph(StrictModel):
@@ -167,6 +193,33 @@ def _reject_missing_elements(actions: list[GraphAction]) -> None:
             raise ValueError(f"Action {action.name}: param {fieldless} needs an element")
 
 
+def _has_parent_segment(url: str) -> bool:
+    return any(segment == ".." for segment in url.split("?", 1)[0].split("/"))
+
+
+def _reject_invalid_request(action: GraphAction) -> None:
+    if not is_request_action(action):
+        return
+    req = action.request
+    if req is None:
+        raise ValueError(f'Action {action.name}: run "request" needs a request')
+    if _has_parent_segment(req.url):
+        raise ValueError(f'Action {action.name}: request url cannot contain ".."')
+    param_names = set(action.params or {})
+    for match in _URL_PARAM.finditer(req.url):
+        name = match.group(1)
+        if not IDENTIFIER.fullmatch(name) or name not in param_names:
+            raise ValueError(f"Action {action.name}: request url param {name} is not in params")
+    for param in [*(req.query or {}).values(), *(req.body or {}).values()]:
+        if param not in param_names:
+            raise ValueError(f"Action {action.name}: request param {param} is not in params")
+
+
+def _reject_invalid_requests(actions: list[GraphAction]) -> None:
+    for action in actions:
+        _reject_invalid_request(action)
+
+
 def _version_text(raw: dict[str, Any] | list[Any]) -> str:
     """A JavaScript array is an object with no ``version``, so a list reads as ``(none)``."""
     if isinstance(raw, list) or "version" not in raw:
@@ -175,8 +228,6 @@ def _version_text(raw: dict[str, Any] | list[Any]) -> str:
 
 
 def parse_graph(raw: Any) -> Graph:
-    if isinstance(raw, dict) and "routes" in raw:
-        raise ValueError(_OUTDATED)
     if isinstance(raw, list) or (isinstance(raw, dict) and raw.get("version") != "1"):
         raise ValueError(f"Unsupported graph version {_version_text(raw)}")
     if isinstance(raw, dict):
@@ -185,6 +236,7 @@ def parse_graph(raw: Any) -> Graph:
     graph = Graph.model_validate(raw)
     _reject_parent_cycle(graph.pages)
     _reject_missing_elements(graph.actions)
+    _reject_invalid_requests(graph.actions)
     return graph
 
 

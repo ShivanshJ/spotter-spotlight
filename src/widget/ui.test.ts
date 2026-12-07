@@ -119,6 +119,39 @@ describe('createUI', () => {
     expect([send.disabled, document.activeElement]).toEqual([false, input])
   })
 
+  it('shows and clears the working status indicator', () => {
+    const ui = createUI()
+    document.body.appendChild(ui.container)
+    ui.showWorking('Working · list_projects...')
+    expect(document.querySelector('[data-spotter-working]')?.textContent).toBe('Working · list_projects...')
+    ui.showMessage('Done.')
+    expect(document.querySelector('[data-spotter-working]')).toBeNull()
+  })
+
+  it('renders a collapsed light-gray step dropdown with truncated preview, right arrow, and expandable body', () => {
+    const ui = createUI()
+    document.body.appendChild(ui.container)
+    ui.showStepOutput({
+      label: 'list_projects',
+      preview: '[{"id":"proj_hindenburg","name":"Hindenburg"}]',
+      detail: '[\n  {\n    "id": "proj_hindenburg"\n  }\n]',
+    })
+    const details = document.querySelector<HTMLDetailsElement>('[data-spotter-step]')!
+    expect(details.open).toBe(false)
+    expect(details.querySelector('[data-spotter-step-preview]')?.textContent).toContain('list_projects:')
+    expect(details.querySelector('[data-spotter-step-arrow]')?.textContent).toBe('>')
+    expect(details.querySelector('[data-spotter-step-body]')?.textContent).toContain('"proj_hindenburg"')
+  })
+
+  it('marks error bubbles distinctly', () => {
+    const ui = createUI()
+    document.body.appendChild(ui.container)
+    ui.showError('AI request failed (400): bad request')
+    const bubble = document.querySelector('[data-spotter-bubble="assistant"]')
+    expect(bubble?.getAttribute('data-spotter-error')).toBe('true')
+    expect(bubble?.textContent).toBe('AI request failed (400): bad request')
+  })
+
   it('destroy removes the container from DOM', () => {
     const ui = createUI()
     document.body.appendChild(ui.container)

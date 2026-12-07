@@ -3,7 +3,7 @@ Pages it can't fill are left out. Mirrors ``src/agent/view.ts``.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .graph import Graph, GraphElement, Page, without
 from .ids import PATH
@@ -33,6 +33,9 @@ class GraphView:
     opened: set[str]
     surfaces_with: dict[str, list[str]]
     current: Current
+    denied_patterns: set[str] = field(default_factory=set)
+    dynamic_pages: list[Page] = field(default_factory=list)
+    static_paths: set[str] = field(default_factory=set)
 
 
 def _concrete_for(graph: Graph, pathname: str, static_paths: set[str]) -> Concrete:
@@ -117,14 +120,20 @@ def build_view(graph: Graph, url: str | None = None, allow: Callable[[Page], boo
     static_paths = {p.path for p in graph.pages if not is_dynamic(p.path)}
     concrete = _concrete_for(graph, pathname, static_paths)
     shown = [page.hidden is not True and (allow is None or allow(page)) for page in graph.pages]
+    denied_patterns = {p.path for p, is_shown in zip(graph.pages, shown, strict=True) if not is_shown}
     trimmed = _without_unseen_links(graph, {p.path for p, is_shown in zip(graph.pages, shown, strict=True) if is_shown})
     pattern_of: dict[str, str] = {}
     collected: list[Page] = []
+    dynamic_pages: list[Page] = []
     for page, is_shown in zip(trimmed.pages, shown, strict=True):
         if not is_shown:
             continue
         path = concrete(page.path)
-        if path is None or path in pattern_of:
+        if path is None:
+            if is_dynamic(page.path) and "*" not in page.path:
+                dynamic_pages.append(page)
+            continue
+        if path in pattern_of:
             continue
         if is_dynamic(page.path) and path in static_paths:
             continue
@@ -139,6 +148,9 @@ def build_view(graph: Graph, url: str | None = None, allow: Callable[[Page], boo
         opened=opened_surfaces(graph),
         surfaces_with=_surfaces_with_elements(graph),
         current=_current_of(trimmed, pathname, concrete),
+        denied_patterns=denied_patterns,
+        dynamic_pages=dynamic_pages,
+        static_paths=static_paths,
     )
 
 

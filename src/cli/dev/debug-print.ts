@@ -1,8 +1,13 @@
 import type { SpotterDebug } from '../../proxy/debug'
 
 const INDENT = '      '
+const MAX_DIVIDER_WIDTH = 64
+const DIM = '\x1b[2m'
+const CYAN_BOLD = '\x1b[1;36m'
+const RESET = '\x1b[0m'
 
 export type DebugSection = { title: string; body: string; open: boolean }
+export type DebugEntry = { header?: string; sections: DebugSection[] }
 
 function asText(body: unknown): string {
   return typeof body === 'string' ? body : JSON.stringify(body, null, 2)
@@ -14,6 +19,7 @@ export function debugSections(debug: SpotterDebug, open = false): DebugSection[]
     ['Prompt', debug.prompt],
     ['Request', request],
     ['Response', debug.error ? `Error: ${debug.error}` : debug.response],
+    ['Widget Reply', debug.reply],
   ]
     .filter(([, body]) => body !== undefined)
     .map(([title, body]) => ({ title: title as string, body: asText(body), open }))
@@ -30,6 +36,26 @@ export function renderSections(sections: DebugSection[], width = Infinity): stri
     if (!section.open) return [head]
     return [head, ...section.body.split('\n').flatMap(line => wrap(INDENT + line, width))]
   })
+}
+
+export function dividerLine(width: number): string {
+  const len = Math.max(12, Math.min(Number.isFinite(width) ? width - 2 : MAX_DIVIDER_WIDTH, MAX_DIVIDER_WIDTH))
+  return `  ${'─'.repeat(len)}`
+}
+
+export function renderEntries(entries: DebugEntry[], selectedIndex: number, width = Infinity): string[] {
+  const lines: string[] = []
+  entries.forEach((entry, index) => {
+    if (index > 0) lines.push(`${DIM}${dividerLine(width)}${RESET}`)
+    const selected = index === selectedIndex
+    if (entry.header) {
+      const marker = selected ? `${CYAN_BOLD}› ${entry.header}${RESET}` : `  ${entry.header}`
+      lines.push(marker)
+    }
+    const sectionLines = renderSections(entry.sections, width)
+    lines.push(...(selected ? sectionLines : sectionLines.map(line => `${DIM}${line}${RESET}`)))
+  })
+  return lines
 }
 
 export function formatDebug(debug: SpotterDebug): string {

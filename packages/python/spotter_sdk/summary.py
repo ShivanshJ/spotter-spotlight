@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 
 from .actions import press_target
-from .graph import GraphAction, GraphElement, Page, Param, Surface
+from .graph import GraphAction, GraphElement, Page, Param, Surface, is_read_only_action, is_request_action
 from .js_json import js_stringify
 from .lookup import surfaces_on, title_of
 from .text import inline
@@ -105,7 +105,7 @@ def _presence(surface: Surface, view: GraphView, present_on: list[str]) -> str:
 
 def _surface_lines(surface: Surface, note: str, listing: _Listing) -> list[str]:
     description = inline(surface.description or "")
-    head = f"  {surface.id}{note}:{f' {description}' if description else ''}"
+    head = f"  surface {surface.id}{note}:{f' {description}' if description else ''}"
     return [head, *_controls_line(surface.elements, surface.id, listing)]
 
 
@@ -132,10 +132,26 @@ def _action_line(action: GraphAction, view: GraphView) -> str:
     params_by_name = action.params or {}
     params = [_param_text(n, params_by_name[n], required) for n in _js_entry_order(list(params_by_name))]
     signature = f"({', '.join(params)})" if params else ""
+    kind = (" [read]" if is_read_only_action(action) else " [write]") if is_request_action(action) else ""
     path = path_of_pattern(view, action.page) if action.page else None
     ui = f" [in the UI: {path}]" if path else ""
     confirm = " [asks first]" if action.confirm else ""
-    return f"  - {action.name}{signature}: {inline(action.description)}{_keywords_note(action.keywords)}{ui}{confirm}"
+    returns = f" → returns: {inline(action.returns)}" if is_request_action(action) and action.returns else ""
+    return (
+        f"  - {action.name}{signature}{kind}: {inline(action.description)}"
+        f"{_keywords_note(action.keywords)}{ui}{confirm}{returns}"
+    )
+
+
+def _record_pages_section(view: GraphView, actions: list[GraphAction]) -> str:
+    has_read_api = any(is_request_action(a) and is_read_only_action(a) for a in actions)
+    if not has_read_api or not view.dynamic_pages:
+        return ""
+    lines = []
+    for page in view.dynamic_pages:
+        text = " ".join(t for t in [_quoted(title_of(page)), inline(page.description or "")] if t)
+        lines.append(f"  - {page.path}: {text}{_keywords_note(page.keywords)}")
+    return f"Record pages (fill :param with an id from a [read] action):\n{chr(10).join(lines)}\n\n"
 
 
 def _app_line(view: GraphView) -> str:
@@ -159,7 +175,8 @@ def _user_line(view: GraphView) -> str:
 def summarize_view(view: GraphView, actions: list[GraphAction]) -> str:
     listing = _Listing({p.path for p in view.graph.pages}, _pressed_controls(view, actions))
     page_text = "\n".join(line for p in view.graph.pages for line in _page_lines(p, listing)) or "  (none)"
+    record_pages = _record_pages_section(view, actions)
     surface_text = _shared_lines(view, listing)
     shared = f"Shared controls:\n{chr(10).join(surface_text)}\n\n" if surface_text else ""
     action_text = "\n".join(_action_line(a, view) for a in actions) or "  (none)"
-    return f"{_app_line(view)}{_user_line(view)}Pages:\n{page_text}\n\n{shared}Actions:\n{action_text}"
+    return f"{_app_line(view)}{_user_line(view)}Pages:\n{page_text}\n\n{record_pages}{shared}Actions:\n{action_text}"

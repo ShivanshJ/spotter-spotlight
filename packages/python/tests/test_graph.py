@@ -1,6 +1,6 @@
 import pytest
 
-from spotter_sdk.graph import parse_graph
+from spotter_sdk.graph import is_read_only_action, parse_graph
 from spotter_sdk.ids import claim_id, element_id, snake_case, words
 from spotter_sdk.selector import parse_role_selector, role_selector
 from spotter_sdk.text import cut_text
@@ -21,11 +21,6 @@ def test_keeps_x_fields_at_every_level():
 def test_round_trips_camel_case_fields():
     graph = parse_graph({"version": "1", "pages": [{"path": "/", "hidden": True, "hiddenReason": "paywall"}]})
     assert graph.model_dump(by_alias=True, exclude_unset=True)["pages"][0]["hiddenReason"] == "paywall"
-
-
-def test_rejects_a_pre_release_config():
-    with pytest.raises(ValueError, match="Re-run `spotter-sdk analyze`"):
-        parse_graph({"version": "1", "routes": [], "actions": []})
 
 
 @pytest.mark.parametrize(
@@ -68,9 +63,9 @@ def test_rejects_a_form_action_without_its_submit_or_field_element(fields, messa
     assert str(error.value) == message
 
 
-def test_keeps_a_run_kind_it_does_not_know():
-    graph = parse_graph({"version": "1", "pages": [], "actions": [{"name": "a", "description": "A", "run": "submit"}]})
-    assert graph.actions[0].run == "submit"
+def test_rejects_an_unknown_run_kind():
+    with pytest.raises(ValueError):
+        parse_graph({"version": "1", "pages": [], "actions": [{"name": "a", "description": "A", "run": "submit"}]})
 
 
 @pytest.mark.parametrize("bad", ["héllo", "a b", "a-b", "a\n"])
@@ -147,3 +142,121 @@ def test_rejects_a_surface_source_that_is_not_an_object():
     surface = {"id": "left_nav", "source": "src/LeftNav.tsx", "elements": []}
     with pytest.raises(ValueError):
         parse_graph({"version": "1", "pages": [], "surfaces": [surface]})
+
+
+def test_parses_a_request_action_and_app_api_base_url():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "app": {"name": "Acme", "apiBaseUrl": "https://api.acme.com"},
+            "pages": [{"path": "/projects/:projectId"}],
+            "actions": [
+                {
+                    "name": "get_project_details",
+                    "description": "Get details for a project",
+                    "run": "request",
+                    "readOnly": True,
+                    "returns": "Project details",
+                    "page": "/projects/:projectId",
+                    "params": {"project_id": {"type": "string"}},
+                    "required": ["project_id"],
+                    "request": {
+                        "method": "GET",
+                        "url": "/api/projects/details/{project_id}",
+                        "headers": {"Accept": "application/json"},
+                    },
+                },
+                {
+                    "name": "sign_out",
+                    "description": "Sign out",
+                    "run": "request",
+                    "request": {"method": "POST", "url": "/api/auth/logout", "after": "/login"},
+                },
+                {
+                    "name": "refresh_session",
+                    "description": "Refresh session",
+                    "run": "request",
+                    "request": {"method": "POST", "url": "/api/auth/refresh", "after": "reload"},
+                },
+            ],
+        }
+    )
+    assert graph.app is not None and graph.app.api_base_url == "https://api.acme.com"
+    details, sign_out, refresh = graph.actions
+    assert details.request is not None and details.request.url == "/api/projects/details/{project_id}"
+    assert sign_out.request is not None and sign_out.request.after == "/login"
+    assert refresh.request is not None and refresh.request.after == "reload"
+    assert (is_read_only_action(details), is_read_only_action(sign_out)) == (True, False)
+
+
+def test_read_only_defaults_from_http_method():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [],
+            "actions": [
+                {
+                    "name": "list_all",
+                    "description": "List",
+                    "run": "request",
+                    "request": {"method": "GET", "url": "/a"},
+                },
+                {
+                    "name": "force_write",
+                    "description": "Write",
+                    "run": "request",
+                    "readOnly": False,
+                    "request": {"method": "GET", "url": "/b"},
+                },
+            ],
+        }
+    )
+    assert [is_read_only_action(a) for a in graph.actions] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({}, 'Action a: run "request" needs a request'),
+        ({"request": {"method": "GET", "url": "/api/../secret"}}, 'Action a: request url cannot contain ".."'),
+        (
+            {"request": {"method": "GET", "url": "/api/projects/{project_id}"}},
+            "Action a: request url param project_id is not in params",
+        ),
+        (
+            {"request": {"method": "GET", "url": "/api/projects/{bad-id}"}},
+            "Action a: request url param bad-id is not in params",
+        ),
+        (
+            {"request": {"method": "GET", "url": "/api/projects", "query": {"q": "missing"}}},
+            "Action a: request param missing is not in params",
+        ),
+        (
+            {"request": {"method": "POST", "url": "/api/projects", "body": {"name": "missing"}}},
+            "Action a: request param missing is not in params",
+        ),
+    ],
+)
+def test_rejects_invalid_request_action_config(fields, message):
+    raw = {"version": "1", "pages": [], "actions": [{"name": "a", "description": "A", "run": "request", **fields}]}
+    with pytest.raises(ValueError) as error:
+        parse_graph(raw)
+    assert str(error.value) == message
+
+
+@pytest.mark.parametrize("bad_after", ["none", "//evil.com", "https://evil.com", "invalid"])
+def test_rejects_invalid_request_after_target(bad_after):
+    raw = {
+        "version": "1",
+        "pages": [],
+        "actions": [
+            {
+                "name": "a",
+                "description": "A",
+                "run": "request",
+                "request": {"method": "POST", "url": "/api/logout", "after": bad_after},
+            }
+        ],
+    }
+    with pytest.raises(ValueError):
+        parse_graph(raw)

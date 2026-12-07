@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { enrichRoutes, enrichSurface, toInsight, buildPagePrompt, buildSurfacePrompt } from './enrich'
+import { LLMTimeoutError } from '../../llm/client'
+import { enrichApis, enrichRoutes, enrichSurface, toInsight, buildPagePrompt, buildSurfacePrompt } from './enrich'
 import { SourceReader, type InspectedRoute } from './page-inspect'
+import type { ApiCandidate } from './analyzers/apis'
 
 function route(path: string, extra: Partial<InspectedRoute> = {}): InspectedRoute {
   return {
@@ -350,5 +352,235 @@ describe('buildPagePrompt', () => {
   it('shows where a link goes', () => {
     const controls = [{ key: 'teamLink', selector: 'role=link[name="Team"]', label: 'Team', role: 'link', to: '/team' }]
     expect(buildPagePrompt(route('/billing', { controls }), [], options)).toContain('- team_link: link "Team" → /team')
+  })
+})
+
+describe('enrichApis', () => {
+  const candidates: ApiCandidate[] = [
+    {
+      method: 'GET',
+      url: '/api/projects/details/{project_id}',
+      pathParams: ['project_id'],
+      queryParams: [],
+      bodyParams: [],
+      pages: ['/projects/:projectId'],
+      sourceFile: '/app/src/api/projects.ts',
+      snippet: 'fetch(`/api/projects/details/${projectId}`)',
+    },
+    {
+      method: 'POST',
+      url: '/api/auth/logout',
+      pathParams: [],
+      queryParams: [],
+      bodyParams: [],
+      pages: [],
+      sourceFile: '/app/src/api/auth.ts',
+    },
+    {
+      method: 'DELETE',
+      url: '/api/projects/{project_id}',
+      pathParams: ['project_id'],
+      queryParams: [],
+      bodyParams: [],
+      pages: ['/projects/:projectId'],
+      sourceFile: '/app/src/api/projects.ts',
+    },
+    {
+      method: 'GET',
+      url: '/api/health',
+      pathParams: [],
+      queryParams: [],
+      bodyParams: [],
+      pages: [],
+      sourceFile: '/app/src/api/health.ts',
+    },
+  ]
+
+  it('produces deterministic fallback actions when llmConfig is null and skips noise endpoints', async () => {
+    const { actions, error } = await enrichApis(candidates, null, options)
+    expect(error).toBeUndefined()
+    expect(actions).toEqual([
+      {
+        name: 'get_projects_details',
+        description: 'GET /api/projects/details/{project_id}',
+        run: 'request',
+        readOnly: true,
+        page: '/projects/:projectId',
+        request: { method: 'GET', url: '/api/projects/details/{project_id}' },
+        params: { project_id: { type: 'string' } },
+        required: ['project_id'],
+      },
+      {
+        name: 'sign_out',
+        description: 'Sign out of your account',
+        keywords: ['log out', 'logout', 'sign out'],
+        run: 'request',
+        readOnly: false,
+        request: { method: 'POST', url: '/api/auth/logout', after: 'reload' },
+      },
+      {
+        name: 'delete_projects',
+        description: 'DELETE /api/projects/{project_id}',
+        run: 'request',
+        readOnly: false,
+        confirm: true,
+        page: '/projects/:projectId',
+        request: { method: 'DELETE', url: '/api/projects/{project_id}' },
+        params: { project_id: { type: 'string' } },
+        required: ['project_id'],
+      },
+    ])
+  })
+
+  it('enriches API candidates in one LLM call while preserving deterministic URLs and path params', async () => {
+    const client = fakeClient(() => ({
+      actions: [
+        {
+          index: 0,
+          name: 'get_project_details',
+          description: 'Get details for a project by ID',
+          readOnly: true,
+          params: {},
+          returns: 'Project with id, name, owner, and status',
+        },
+        {
+          index: 1,
+          name: 'sign_out',
+          description: 'Sign out of your account',
+          keywords: ['logout', 'log out'],
+          readOnly: false,
+        },
+        {
+          index: 2,
+          name: 'delete_project',
+          description: 'Delete a project permanently',
+          readOnly: false,
+          params: { project_id: { type: 'string', description: 'Project ID' } },
+          required: ['project_id'],
+        },
+      ],
+    }))
+    const { actions, error } = await enrichApis(candidates, { apiKey: 'k' }, { ...options, client: client as never })
+    expect(error).toBeUndefined()
+    expect(client.prompts).toHaveLength(1)
+    expect(actions).toEqual([
+      {
+        name: 'get_project_details',
+        description: 'Get details for a project by ID',
+        run: 'request',
+        readOnly: true,
+        page: '/projects/:projectId',
+        request: { method: 'GET', url: '/api/projects/details/{project_id}' },
+        params: { project_id: { type: 'string' } },
+        required: ['project_id'],
+        returns: 'Project with id, name, owner, and status',
+      },
+      {
+        name: 'sign_out',
+        description: 'Sign out of your account',
+        keywords: ['logout', 'log out'],
+        run: 'request',
+        readOnly: false,
+        request: { method: 'POST', url: '/api/auth/logout', after: 'reload' },
+      },
+      {
+        name: 'delete_project',
+        description: 'Delete a project permanently',
+        run: 'request',
+        readOnly: false,
+        confirm: true,
+        page: '/projects/:projectId',
+        request: { method: 'DELETE', url: '/api/projects/{project_id}' },
+        params: { project_id: { type: 'string', description: 'Project ID' } },
+        required: ['project_id'],
+      },
+    ])
+  })
+
+  it('falls back to deterministic actions when the LLM call fails', async () => {
+    const client = fakeClient(() => new Error('rate limited'))
+    const { actions, error } = await enrichApis(candidates, { apiKey: 'k' }, { ...options, client: client as never })
+    expect(error).toBe('rate limited')
+    expect(actions.map(a => a.name)).toEqual(['get_projects_details', 'sign_out', 'delete_projects'])
+  })
+
+  it('batches more than 12 API candidates across multiple calls and deduplicates action names', async () => {
+    const many: ApiCandidate[] = Array.from({ length: 15 }, (_, i) => ({
+      method: 'GET',
+      url: `/api/items/${i}`,
+      pathParams: [],
+      queryParams: [],
+      bodyParams: [],
+      pages: [],
+      sourceFile: '/app/src/api/items.ts',
+    }))
+    const client = fakeClient(prompt => {
+      const matches = [...prompt.matchAll(/^\[(\d+)\] GET \/api\/items\/(\d+)/gm)]
+      return {
+        actions: matches.map(m => ({
+          index: Number(m[1]),
+          name: Number(m[2]) === 0 || Number(m[2]) === 12 ? 'list_items' : `get_item_${m[2]}`,
+          description: `Get item ${m[2]}`,
+          readOnly: true,
+        })),
+      }
+    })
+
+    const { actions, error } = await enrichApis(many, { apiKey: 'k' }, { ...options, client: client as never })
+    expect(error).toBeUndefined()
+    expect(client.prompts).toHaveLength(2)
+    expect(actions).toHaveLength(15)
+    expect(actions[0].name).toBe('list_items')
+    expect(actions[12].name).toBe('list_items_2')
+  })
+
+  it('falls back only for the failing batch while keeping enriched results from healthy batches', async () => {
+    const many: ApiCandidate[] = Array.from({ length: 14 }, (_, i) => ({
+      method: 'GET',
+      url: `/api/widgets/${i}`,
+      pathParams: [],
+      queryParams: [],
+      bodyParams: [],
+      pages: [],
+      sourceFile: '/app/src/api/widgets.ts',
+    }))
+    const client = fakeClient(prompt => {
+      if (prompt.includes('/api/widgets/12')) return new Error('batch 2 failed')
+      const matches = [...prompt.matchAll(/^\[(\d+)\] GET \/api\/widgets\/(\d+)/gm)]
+      return {
+        actions: matches.map(m => ({
+          index: Number(m[1]),
+          name: `fetch_widget_${m[2]}`,
+          description: `Fetch widget ${m[2]}`,
+          readOnly: true,
+        })),
+      }
+    })
+
+    const { actions, error } = await enrichApis(many, { apiKey: 'k' }, { ...options, client: client as never, concurrency: 1 })
+    expect(error).toBe('batch 2 failed')
+    expect(actions).toHaveLength(14)
+    expect(actions[0].name).toBe('fetch_widget_0')
+    expect(actions[12].description).toBe('GET /api/widgets/12')
+  })
+
+  it('retries once on LLMTimeoutError before succeeding', async () => {
+    let attempts = 0
+    const client = fakeClient(() => {
+      attempts += 1
+      if (attempts === 1) return new LLMTimeoutError(60_000)
+      return {
+        actions: [{ index: 0, name: 'get_project_details', description: 'Get project details', readOnly: true }],
+      }
+    })
+
+    const { actions, error } = await enrichApis(
+      [candidates[0]],
+      { apiKey: 'k' },
+      { ...options, client: client as never },
+    )
+    expect(attempts).toBe(2)
+    expect(error).toBeUndefined()
+    expect(actions.map(a => a.name)).toEqual(['get_project_details'])
   })
 })

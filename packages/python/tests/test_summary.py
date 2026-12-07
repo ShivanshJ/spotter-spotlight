@@ -31,3 +31,59 @@ def test_summary_cases(case):
 def test_text_strips_only_ascii_whitespace():
     assert trim_text("  a \t\n") == "  a"
     assert inline(" a \n\t b ") == "a b"
+
+
+def test_summary_renders_request_actions_and_record_pages():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [
+                {"path": "/dashboard", "title": "Dashboard"},
+                {"path": "/projects/:projectId", "title": "Project", "description": "Project details"},
+            ],
+            "actions": [
+                {
+                    "name": "list_projects",
+                    "description": "List all projects",
+                    "run": "request",
+                    "readOnly": True,
+                    "returns": "Array of projects with id and name",
+                    "request": {"method": "GET", "url": "/api/projects"},
+                },
+                {
+                    "name": "sign_out",
+                    "description": "Sign out of your account",
+                    "run": "request",
+                    "request": {"method": "POST", "url": "/api/auth/logout"},
+                },
+            ],
+        }
+    )
+    view = build_view(graph, "https://app.com/dashboard")
+    summary = summarize_view(view, runnable_actions(view))
+    expected_record = (
+        "Record pages (fill :param with an id from a [read] action):\n"
+        '  - /projects/:projectId: "Project" Project details'
+    )
+    assert expected_record in summary
+    assert "  - list_projects [read]: List all projects → returns: Array of projects with id and name" in summary
+    assert "  - sign_out [write]: Sign out of your account" in summary
+
+
+def test_summary_omits_record_pages_when_no_read_request_action():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/dashboard"}, {"path": "/projects/:projectId"}],
+            "actions": [
+                {
+                    "name": "sign_out",
+                    "description": "Sign out",
+                    "run": "request",
+                    "request": {"method": "POST", "url": "/api/auth/logout"},
+                }
+            ],
+        }
+    )
+    view = build_view(graph, "https://app.com/dashboard")
+    assert "Record pages" not in summarize_view(view, runnable_actions(view))

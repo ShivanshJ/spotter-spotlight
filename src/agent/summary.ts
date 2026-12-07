@@ -1,5 +1,5 @@
 import { surfacesOn, titleOf } from '../graph/lookup'
-import type { GraphAction, GraphElement, Page, Param, Surface } from '../graph/schema'
+import { isReadOnlyAction, isRequestAction, type GraphAction, type GraphElement, type Page, type Param, type Surface } from '../graph/schema'
 import { pressTarget } from './actions'
 import { inline } from './text'
 import { currentPage, pageContext, pathOfPattern, type View } from './view'
@@ -67,7 +67,7 @@ function presence(surface: Surface, view: View, presentOn: string[]): string {
 
 function surfaceLines(surface: Surface, note: string, listing: Listing): string[] {
   const description = inline(surface.description ?? '')
-  return [`  ${surface.id}${note}:${description ? ` ${description}` : ''}`, ...controlsLine(surface.elements, surface.id, listing)]
+  return [`  surface ${surface.id}${note}:${description ? ` ${description}` : ''}`, ...controlsLine(surface.elements, surface.id, listing)]
 }
 
 function sharedLines(view: View, listing: Listing): string[] {
@@ -97,10 +97,22 @@ function actionLine(action: GraphAction, view: View): string {
   const required = new Set(action.required ?? [])
   const params = Object.entries(action.params ?? {}).map(([name, param]) => paramText(name, param, required))
   const signature = params.length ? `(${params.join(', ')})` : ''
+  const kind = isRequestAction(action) ? (isReadOnlyAction(action) ? ' [read]' : ' [write]') : ''
   const path = action.page ? pathOfPattern(view, action.page) : undefined
   const ui = path ? ` [in the UI: ${path}]` : ''
   const confirm = action.confirm ? ' [asks first]' : ''
-  return `  - ${action.name}${signature}: ${inline(action.description)}${keywordsNote(action.keywords)}${ui}${confirm}`
+  const returns = isRequestAction(action) && action.returns ? ` → returns: ${inline(action.returns)}` : ''
+  return `  - ${action.name}${signature}${kind}: ${inline(action.description)}${keywordsNote(action.keywords)}${ui}${confirm}${returns}`
+}
+
+function recordPagesSection(view: View, actions: GraphAction[]): string {
+  const hasReadApi = actions.some(a => isRequestAction(a) && isReadOnlyAction(a))
+  if (!hasReadApi || view.dynamicPages.length === 0) return ''
+  const lines = view.dynamicPages.map(page => {
+    const text = [quoted(titleOf(page)), inline(page.description ?? '')].filter(Boolean).join(' ')
+    return `  - ${page.path}: ${text}${keywordsNote(page.keywords)}`
+  })
+  return `Record pages (fill :param with an id from a [read] action):\n${lines.join('\n')}\n\n`
 }
 
 function appLine(view: View): string {
@@ -121,8 +133,9 @@ function userLine(view: View): string {
 export function summarizeView(view: View, actions: GraphAction[]): string {
   const listing = { pagePaths: new Set(view.graph.pages.map(p => p.path)), pressed: pressedControls(view, actions) }
   const pageText = view.graph.pages.flatMap(p => pageLines(p, listing)).join('\n') || '  (none)'
+  const recordPages = recordPagesSection(view, actions)
   const surfaceText = sharedLines(view, listing)
   const shared = surfaceText.length ? `Shared controls:\n${surfaceText.join('\n')}\n\n` : ''
   const actionText = actions.map(a => actionLine(a, view)).join('\n') || '  (none)'
-  return `${appLine(view)}${userLine(view)}Pages:\n${pageText}\n\n${shared}Actions:\n${actionText}`
+  return `${appLine(view)}${userLine(view)}Pages:\n${pageText}\n\n${recordPages}${shared}Actions:\n${actionText}`
 }

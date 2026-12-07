@@ -1,74 +1,211 @@
 // From decision to response. Spec: "Responses" in docs/superpowers/specs/2026-12-01-application-graph-design.md.
-import { findBySelector, findElement, selectorOf, titleOf, type Located, type PageContext } from '../graph/lookup'
-import { pressesElement, type GraphAction, type GraphElement, type Page, type Param } from '../graph/schema'
+import { PATH } from '../graph/ids'
+import { findBySelector, findElement, selectorOf, surfacesOn, titleOf, type Located, type PageContext } from '../graph/lookup'
+import { bestMatch } from '../graph/paths'
+import { isReadOnlyAction, isRequestAction, pressesElement, type ActionRequest, type GraphAction, type GraphElement, type Page, type Param } from '../graph/schema'
 import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
 import type { ModelFailure } from './model'
 import { pressTarget } from './actions'
 import { navigateReply, pressContext, pressReply, type Fill, type PressTarget } from './steps'
-import type { AgentResponse, FieldValue, NavigateReply, Offered, RunReply } from './types'
+import { cutText, inline } from './text'
+import { MAX_TOOL_ROUNDS, type AgentResponse, type CallReply, type CallRequest, type FieldValue, type NavigateReply, type Offered, type RunReply, type ToolObservation } from './types'
 import { currentContext, currentPage, pageContext, pageOfPattern, type View } from './view'
 
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
 export const MODEL_FAILED = "I can't answer right now. Please try again in a moment."
+export const MODEL_TIMED_OUT = 'The AI request timed out. Please try again.'
+const TOOL_LIMIT = 'I reached the maximum number of lookups for one question. Please try a more specific request.'
+const MAX_ERROR_MESSAGE_CHARS = 200
+const SECRET_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+)\b/gi
 // Capped after unknown choices are dropped, so a made-up page can't push out a real one.
 const MAX_CHOICES = 4
+const URL_PARAM = /\{([^}]+)\}/g
+const NUMBER_TEXT = /^-?\d+(\.\d+)?$/
+const ENDS_SENTENCE = /[.!?]$/
 
-export type RespondContext = { view: View; query: string; actions: GraphAction[]; fileActions: GraphAction[] }
+export type RespondContext = {
+  view: View
+  query: string
+  actions: GraphAction[]
+  fileActions: GraphAction[]
+  observations?: ToolObservation[]
+}
 export type Responded = { response: AgentResponse; routePath?: string; actionName?: string; element?: string; offered?: Offered[]; error?: string }
 
-type Resolved = { reply: NavigateReply | RunReply; label: string; routePath?: string; action?: GraphAction; element?: string }
+type Resolved = { reply: NavigateReply | RunReply | CallReply; label: string; routePath?: string; action?: GraphAction; element?: string }
 type Outcome = Resolved | { message: string } | null
 type Target = { page: Page; element?: GraphElement }
 
-const NUMBER_TEXT = /^-?\d+(\.\d+)?$/
-
-function coerceBoolean(value: unknown): boolean | undefined {
-  if (value === true || value === 'true') return true
-  return value === false || value === 'false' ? false : undefined
-}
-
-function coerceNumber(value: unknown): number | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
-  return typeof value === 'string' && NUMBER_TEXT.test(value) ? Number(value) : undefined
-}
-
-function coerce(param: Param, value: unknown): FieldValue | undefined {
-  if (value === undefined || value === null || value === '' || typeof value === 'object') return undefined
-  if (param.enum) return param.enum.find(option => String(option).toLowerCase() === String(value).toLowerCase())
-  if (param.type === 'number') return coerceNumber(value)
-  if (param.type === 'boolean') return coerceBoolean(value)
-  return String(value)
-}
-
-function checkArgs(action: GraphAction, raw: Record<string, unknown>): { args: Record<string, FieldValue> } | { missing: string } {
-  const args: Record<string, FieldValue> = {}
-  for (const [name, param] of Object.entries(action.params ?? {})) {
-    const value = coerce(param, raw[name])
-    if (value !== undefined) args[name] = value
+export function formatModelError(failure: ModelFailure): string {
+  if (failure.timedOut) return MODEL_TIMED_OUT
+  const cleaned = cutText(inline(failure.error.replace(SECRET_PATTERN, '[redacted]')), MAX_ERROR_MESSAGE_CHARS)
+  if (!cleaned) return MODEL_FAILED
+  if (failure.status !== undefined) {
+    const stripped = cleaned.replace(new RegExp(`^${failure.status}\\s*[:\\-]?\\s*`), '')
+    return stripped ? `AI request failed (${failure.status}): ${stripped}` : `AI request failed (${failure.status}).`
   }
-  const missing = (action.required ?? []).find(name => args[name] === undefined)
-  return missing ? { missing } : { args }
+  return `AI request failed: ${cleaned}`
+}
+
+export function respond(decision: Decision | ModelFailure, context: RespondContext): Responded {
+  switch (decision.type) {
+    case 'go':
+    case 'do': return single(decision, context)
+    case 'choose': return choose(decision, context)
+    case 'say': return answer(decision.message)
+    case 'off_topic': return { response: { type: 'unhandled', query: context.query, message: OFF_TOPIC } }
+    case 'failed': return { response: { type: 'error', message: formatModelError(decision) }, error: decision.error }
+  }
+}
+
+// Picking a labelled choice is the consent, so only a lone decision asks first.
+function single(decision: ChoiceDecision, context: RespondContext): Responded {
+  const outcome = resolve(decision, context)
+  if (!outcome) return answer(NOT_FOUND)
+  if ('message' in outcome) return answer(outcome.message)
+  if (outcome.action?.confirm) return confirmOffer(outcome.action, outcome.reply)
+  return { response: outcome.reply, ...metaOf(outcome) }
+}
+
+function choose(decision: Extract<Decision, { type: 'choose' }>, context: RespondContext): Responded {
+  const outcomes = decision.choices.map(choice => resolve(choice, context))
+  const resolved = withoutRepeats(
+    outcomes.filter((outcome): outcome is Resolved => outcome !== null && 'reply' in outcome),
+  ).slice(0, MAX_CHOICES)
+  if (resolved.length > 0) {
+    return {
+      response: { type: 'offer', message: decision.message, choices: resolved.map(r => ({ label: r.label, reply: r.reply })) },
+      offered: resolved.map(offeredOf),
+    }
+  }
+  const missing = outcomes.find((outcome): outcome is { message: string } => outcome !== null && 'message' in outcome)
+  if (missing) {
+    return answer(decision.message && decision.message !== 'Which one?' ? decision.message : missing.message)
+  }
+  return answer(NOT_FOUND)
 }
 
 function answer(message: string): Responded {
   return { response: { type: 'answer', message } }
 }
 
-// The same control (by selector) on the user's own page is shown there instead of on another copy.
-// Not a control that leads to another page, nor one its id would not find again on the page.
-function inPlace(view: View, located: Located): Target | null {
-  const current = currentPage(view)
-  if (!current || located.element.to) return null
-  const context = currentContext(view)
-  const here = findBySelector(context, selectorOf(located.element)!)
-  if (!here || here.element.to || findElement(context, here.element.id)?.element !== here.element) return null
-  return { page: current, element: here.element }
+function confirmOffer(action: GraphAction, reply: NavigateReply | RunReply | CallReply): Responded {
+  return {
+    response: { type: 'offer', message: `${action.description}?`, choices: [{ label: 'Yes', reply }] },
+    offered: [{ actionName: action.name }],
+  }
 }
 
-function targetOf(view: View, page: Page, elementId?: string): Target {
-  const located = elementId ? findElement(pageContext(view, page), elementId) : null
-  if (!located) return { page }
-  return inPlace(view, located) ?? { page, element: located.element }
+function metaOf(resolved: Resolved): Omit<Responded, 'response'> {
+  const { routePath, element } = resolved
+  const actionName = resolved.action?.name
+  return Object.fromEntries(Object.entries({ routePath, actionName, element }).filter(([, v]) => v !== undefined))
+}
+
+function offeredOf(resolved: Resolved): Offered {
+  return { ...(resolved.routePath ? { routePath: resolved.routePath } : {}), ...(resolved.action ? { actionName: resolved.action.name } : {}) }
+}
+
+function withoutRepeats(resolved: Resolved[]): Resolved[] {
+  const seen = new Set<string>()
+  return resolved.filter(r => {
+    const key = replyKey(r)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+// Two choices that do the same thing: the same page and control (pressed by the same action, or
+// only reached), or the same action with the same args.
+function replyKey(resolved: Resolved): string {
+  const { reply } = resolved
+  if (reply.type === 'navigate') {
+    return JSON.stringify(['navigate', reply.path, resolved.element ?? null, resolved.action?.name ?? null])
+  }
+  if (reply.type === 'call') {
+    return JSON.stringify(['call', reply.calls.map(c => [c.action, c.args])])
+  }
+  return JSON.stringify(['run', reply.action, reply.args])
+}
+
+function resolve(decision: ChoiceDecision, context: RespondContext): Outcome {
+  return decision.type === 'go' ? resolveGo(decision, context) : resolveDo(decision, context)
+}
+
+function resolveGo(decision: GoDecision, context: RespondContext): Outcome {
+  const page = context.view.graph.pages.find(p => p.path === decision.page)
+  if (page) return withMessage(withLabel(goTo(context, page, decision.element), decision.label), decision)
+  const dynamic = dynamicTarget(context.view, decision.page)
+  if (!dynamic) return null
+  const resolved = { ...goTo(context, dynamic.page, decision.element), routePath: dynamic.pattern }
+  return withMessage(withLabel(resolved, decision.label), decision)
+}
+
+function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
+  const action = context.actions.find(a => a.name === decision.action)
+  if (!action) return resolveWhereItLives(decision, context)
+  if (isRequestAction(action)) return resolveRequest(decision, action, context)
+  const checked = checkArgs(action, decision.args)
+  if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
+  if (pressesElement(action)) {
+    const pressed = resolvePress(action, checked.args, context)
+    return pressed && withMessage(withLabel(pressed, decision.label), decision)
+  }
+  return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, action }
+}
+
+// An action the app has not implemented is shown where the graph says it lives.
+function resolveWhereItLives(decision: DoDecision, context: RespondContext): Outcome {
+  const file = context.fileActions.find(a => a.name === decision.action)
+  const page = file?.page ? pageOfPattern(context.view, file.page) : undefined
+  return page ? withMessage(withLabel(goTo(context, page, file?.element), decision.label), decision) : null
+}
+
+// Pressing the control is the whole action, after filling a form's fields with the checked args.
+function resolvePress(action: GraphAction, args: Record<string, FieldValue>, context: RespondContext): Resolved | null {
+  const { view } = context
+  const target = pressTarget(view, action)
+  const fills = target ? fillsOf(pressContext(view, target), action, args) : null
+  if (!target || !fills) return null
+  const routePath = pressRoute(view, target)
+  return {
+    reply: pressReply(view, { ...target, fills }, sentence(action.description)),
+    label: action.description,
+    ...(routePath ? { routePath } : {}),
+    action,
+    element: target.located.element.id,
+  }
+}
+
+function resolveRequest(
+  decision: DoDecision,
+  action: GraphAction,
+  context: RespondContext,
+): Outcome {
+  if ((context.observations?.length ?? 0) >= MAX_TOOL_ROUNDS) return { message: TOOL_LIMIT }
+  const checked = checkArgs(action, decision.args)
+  if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
+  const built = buildRequestUrl(action, checked.args)
+  if (!built) return null
+  if ('missing' in built) return { message: `What ${built.missing} should I use?` }
+  const req = action.request!
+  const body = buildRequestBody(action, checked.args, built.used)
+  const callId = `call_${(context.observations?.length ?? 0) + 1}`
+  const call: CallRequest = {
+    id: callId,
+    action: action.name,
+    args: checked.args,
+    method: req.method,
+    url: built.url,
+    ...(body ? { body } : {}),
+    ...(req.headers ? { headers: req.headers } : {}),
+    readOnly: isReadOnlyAction(action),
+    ...(req.after ? { after: req.after } : {}),
+    ...(decision.message ? { message: decision.message } : {}),
+  }
+  const reply: CallReply = { type: 'call', calls: [call], ...(decision.message ? { message: decision.message } : {}) }
+  return { reply, label: decision.label ?? action.description, action }
 }
 
 function goTo(context: RespondContext, page: Page, elementId?: string): Resolved {
@@ -82,6 +219,43 @@ function goTo(context: RespondContext, page: Page, elementId?: string): Resolved
   }
 }
 
+function targetOf(view: View, page: Page, elementId?: string): Target {
+  const context = pageContext(view, page)
+  const located = elementId ? (findElement(context, elementId) ?? surfaceFallback(context, elementId)) : null
+  if (!located) return { page }
+  return inPlace(view, located) ?? { page, element: located.element }
+}
+
+// The same control (by selector) on the user's own page is shown there instead of on another copy.
+// Not a control that leads to another page, nor one its id would not find again on the page.
+function inPlace(view: View, located: Located): Target | null {
+  const current = currentPage(view)
+  if (!current || located.element.to) return null
+  const context = currentContext(view)
+  const here = findBySelector(context, selectorOf(located.element)!)
+  if (!here || here.element.to || findElement(context, here.element.id)?.element !== here.element) return null
+  return { page: current, element: here.element }
+}
+
+// When a model returns a surface id instead of a control id, resolve it if that surface holds a single locatable control.
+function surfaceFallback(context: PageContext, id: string): Located | null {
+  const surface = surfacesOn(context).find(s => s.id === id)
+  if (!surface) return null
+  const locatable = surface.elements.filter(e => selectorOf(e) !== undefined)
+  return locatable.length === 1 ? { element: locatable[0], surface } : null
+}
+
+// A concrete path like /projects/proj_99 discovered via a read API can match an allowed dynamic route (/projects/:projectId).
+function dynamicTarget(view: View, path: string): { page: Page; pattern: string } | null {
+  if (!PATH.test(path) || view.staticPaths.has(path) || view.dynamicPages.length === 0) return null
+  const match = bestMatch(view.dynamicPages.map(p => p.path), path)
+  const matched = match ? view.dynamicPages.find(p => p.path === match.pattern) : undefined
+  if (!matched) return null
+  const page: Page = { ...matched, path }
+  delete page.parent
+  return { page, pattern: matched.path }
+}
+
 function withLabel(resolved: Resolved, label: string | undefined): Resolved {
   return label ? { ...resolved, label } : resolved
 }
@@ -91,24 +265,6 @@ function withMessage(resolved: Resolved, decision: ChoiceDecision): Resolved {
   const unknownControl = decision.type === 'go' && decision.element !== undefined && resolved.element === undefined
   if (!decision.message || unknownControl || resolved.reply.type !== 'navigate') return resolved
   return { ...resolved, reply: { ...resolved.reply, message: decision.message } }
-}
-
-function resolveGo(decision: GoDecision, context: RespondContext): Outcome {
-  const page = context.view.graph.pages.find(p => p.path === decision.page)
-  return page ? withMessage(withLabel(goTo(context, page, decision.element), decision.label), decision) : null
-}
-
-// An action the app has not implemented is shown where the graph says it lives.
-function resolveWhereItLives(decision: DoDecision, context: RespondContext): Outcome {
-  const file = context.fileActions.find(a => a.name === decision.action)
-  const page = file?.page ? pageOfPattern(context.view, file.page) : undefined
-  return page ? withMessage(withLabel(goTo(context, page, file?.element), decision.label), decision) : null
-}
-
-const ENDS_SENTENCE = /[.!?]$/
-
-function sentence(text: string): string {
-  return ENDS_SENTENCE.test(text) ? text : `${text}.`
 }
 
 // The page the press ends on, as written in the graph. None in place on a page outside the view.
@@ -130,102 +286,112 @@ function fillsOf(context: PageContext, action: GraphAction, args: Record<string,
   return fills
 }
 
-// Pressing the control is the whole action, after filling a form's fields with the checked args.
-function resolvePress(action: GraphAction, args: Record<string, FieldValue>, context: RespondContext): Resolved | null {
-  const { view } = context
-  const target = pressTarget(view, action)
-  const fills = target ? fillsOf(pressContext(view, target), action, args) : null
-  if (!target || !fills) return null
-  const routePath = pressRoute(view, target)
-  return {
-    reply: pressReply(view, { ...target, fills }, sentence(action.description)),
-    label: action.description,
-    ...(routePath ? { routePath } : {}),
-    action,
-    element: target.located.element.id,
-  }
+function sentence(text: string): string {
+  return ENDS_SENTENCE.test(text) ? text : `${text}.`
 }
 
-function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
-  const action = context.actions.find(a => a.name === decision.action)
-  if (!action) return resolveWhereItLives(decision, context)
-  const checked = checkArgs(action, decision.args)
-  if ('missing' in checked) return { message: `What ${checked.missing} should I use?` }
-  if (pressesElement(action)) {
-    const pressed = resolvePress(action, checked.args, context)
-    return pressed && withMessage(withLabel(pressed, decision.label), decision)
-  }
-  return { reply: { type: 'run', action: action.name, args: checked.args }, label: decision.label ?? action.description, action }
+// Builds a concrete relative URL from a template like `/api/projects/{project_id}`, rejecting traversal segments.
+function buildRequestUrl(
+  action: GraphAction,
+  args: Record<string, FieldValue>,
+): { url: string; used: Set<string> } | { missing: string } | null {
+  const req = action.request!
+  const substituted = substitutePathParams(req.url, args)
+  if (!substituted || 'missing' in substituted) return substituted
+  return appendQueryParams(req, args, substituted)
 }
 
-function resolve(decision: ChoiceDecision, context: RespondContext): Outcome {
-  return decision.type === 'go' ? resolveGo(decision, context) : resolveDo(decision, context)
-}
-
-function metaOf(resolved: Resolved): Omit<Responded, 'response'> {
-  const { routePath, element } = resolved
-  const actionName = resolved.action?.name
-  return Object.fromEntries(Object.entries({ routePath, actionName, element }).filter(([, v]) => v !== undefined))
-}
-
-function offeredOf(resolved: Resolved): Offered {
-  return { ...(resolved.routePath ? { routePath: resolved.routePath } : {}), ...(resolved.action ? { actionName: resolved.action.name } : {}) }
-}
-
-function confirmOffer(action: GraphAction, reply: NavigateReply | RunReply): Responded {
-  return {
-    response: { type: 'offer', message: `${action.description}?`, choices: [{ label: 'Yes', reply }] },
-    offered: [{ actionName: action.name }],
-  }
-}
-
-// Picking a labelled choice is the consent, so only a lone decision asks first.
-function single(decision: ChoiceDecision, context: RespondContext): Responded {
-  const outcome = resolve(decision, context)
-  if (!outcome) return answer(NOT_FOUND)
-  if ('message' in outcome) return answer(outcome.message)
-  if (outcome.action?.confirm) return confirmOffer(outcome.action, outcome.reply)
-  return { response: outcome.reply, ...metaOf(outcome) }
-}
-
-// Two choices that do the same thing: the same page and control (pressed by the same action, or
-// only reached), or the same action with the same args.
-function replyKey(resolved: Resolved): string {
-  const { reply } = resolved
-  return reply.type === 'navigate'
-    ? JSON.stringify(['navigate', reply.path, resolved.element ?? null, resolved.action?.name ?? null])
-    : JSON.stringify(['run', reply.action, reply.args])
-}
-
-function withoutRepeats(resolved: Resolved[]): Resolved[] {
-  const seen = new Set<string>()
-  return resolved.filter(r => {
-    const key = replyKey(r)
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
+function substitutePathParams(
+  template: string,
+  args: Record<string, FieldValue>,
+): { path: string; used: Set<string> } | { missing: string } | null {
+  const used = new Set<string>()
+  let invalid = false
+  let missing: string | undefined
+  const path = template.replace(URL_PARAM, (_, name: string) => {
+    const val = args[name]
+    if (val === undefined) {
+      missing ??= name
+      return ''
+    }
+    const text = String(val)
+    if (text === '.' || text === '..') invalid = true
+    used.add(name)
+    return encodeURIComponent(text)
   })
+  if (missing) return { missing }
+  if (invalid) return null
+  return { path, used }
 }
 
-function choose(decision: Extract<Decision, { type: 'choose' }>, context: RespondContext): Responded {
-  const outcomes = decision.choices
-    .map(choice => resolve(choice, context))
-    .filter((outcome): outcome is Resolved => outcome !== null && 'reply' in outcome)
-  const resolved = withoutRepeats(outcomes).slice(0, MAX_CHOICES)
-  if (resolved.length === 0) return answer(NOT_FOUND)
-  return {
-    response: { type: 'offer', message: decision.message, choices: resolved.map(r => ({ label: r.label, reply: r.reply })) },
-    offered: resolved.map(offeredOf),
+function appendQueryParams(
+  req: ActionRequest,
+  args: Record<string, FieldValue>,
+  base: { path: string; used: Set<string> },
+): { url: string; used: Set<string> } {
+  const used = new Set(base.used)
+  const queryEntries: [string, string][] = []
+  for (const [key, param] of Object.entries(req.query ?? {})) {
+    if (args[param] === undefined) continue
+    queryEntries.push([key, String(args[param])])
+    used.add(param)
   }
+  if (req.method === 'GET' || req.method === 'DELETE') {
+    for (const [param, value] of Object.entries(args)) {
+      if (used.has(param)) continue
+      queryEntries.push([param, String(value)])
+      used.add(param)
+    }
+  }
+  if (queryEntries.length === 0) return { url: base.path, used }
+  const sep = base.path.includes('?') ? '&' : '?'
+  return { url: `${base.path}${sep}${new URLSearchParams(queryEntries).toString()}`, used }
 }
 
-export function respond(decision: Decision | ModelFailure, context: RespondContext): Responded {
-  switch (decision.type) {
-    case 'go':
-    case 'do': return single(decision, context)
-    case 'choose': return choose(decision, context)
-    case 'say': return answer(decision.message)
-    case 'off_topic': return { response: { type: 'unhandled', query: context.query, message: OFF_TOPIC } }
-    case 'failed': return { response: { type: 'error', message: MODEL_FAILED }, error: decision.error }
+function buildRequestBody(
+  action: GraphAction,
+  args: Record<string, FieldValue>,
+  used: Set<string>,
+): Record<string, unknown> | undefined {
+  const req = action.request!
+  if (req.method === 'GET' || req.method === 'DELETE') return undefined
+  const body: Record<string, unknown> = { ...(req.staticBody ?? {}) }
+  if (req.body) {
+    for (const [key, param] of Object.entries(req.body)) {
+      if (args[param] !== undefined) body[key] = args[param]
+    }
+  } else {
+    for (const [param, value] of Object.entries(args)) {
+      if (!used.has(param)) body[param] = value
+    }
   }
+  return Object.keys(body).length > 0 ? body : undefined
+}
+
+function checkArgs(action: GraphAction, raw: Record<string, unknown>): { args: Record<string, FieldValue> } | { missing: string } {
+  const args: Record<string, FieldValue> = {}
+  for (const [name, param] of Object.entries(action.params ?? {})) {
+    const value = coerce(param, raw[name])
+    if (value !== undefined) args[name] = value
+  }
+  const missing = (action.required ?? []).find(name => args[name] === undefined)
+  return missing ? { missing } : { args }
+}
+
+function coerce(param: Param, value: unknown): FieldValue | undefined {
+  if (value === undefined || value === null || value === '' || typeof value === 'object') return undefined
+  if (param.enum) return param.enum.find(option => String(option).toLowerCase() === String(value).toLowerCase())
+  if (param.type === 'number') return coerceNumber(value)
+  if (param.type === 'boolean') return coerceBoolean(value)
+  return String(value)
+}
+
+function coerceNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
+  return typeof value === 'string' && NUMBER_TEXT.test(value) ? Number(value) : undefined
+}
+
+function coerceBoolean(value: unknown): boolean | undefined {
+  if (value === true || value === 'true') return true
+  return value === false || value === 'false' ? false : undefined
 }

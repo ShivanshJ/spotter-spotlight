@@ -1,5 +1,6 @@
 """The whole agent turn: view, summary, prompt, model call and response. Mirrors ``src/agent/answer.ts``."""
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -9,16 +10,21 @@ from pydantic import ValidationError
 
 from .actions import runnable_actions
 from .graph import Graph, Page, Param
+from .js_json import js_stringify
 from .llm_client import DEFAULT_MODEL
 from .model import AgentRequest, ask_agent
 from .prompt import build_agent_prompt
 from .respond import RespondContext, Responded, respond
 from .summary import summarize_view
 from .text import cut_text
-from .types import MAX_TURNS, ActionManifest, Turn
+from .types import MAX_TOOL_ROUNDS, MAX_TURNS, ActionManifest, ToolObservation, Turn
 from .view import build_view
 
 _MAX_TURN_CHARS = 2000
+_MAX_OBSERVATION_CHARS = 16_000
+_MAX_CALL_ID_CHARS = 64
+_MAX_ACTION_NAME_CHARS = 100
+_MAX_ERROR_CHARS = 500
 # A page can register anything; these keep its manifest from crowding the prompt.
 _MAX_ACTIONS = 50
 _MAX_ACTION_DESCRIPTION = 300
@@ -32,8 +38,10 @@ class AgentInput:
     url: str | None = None
     history: list[Turn] = field(default_factory=list)
     actions: list[ActionManifest] = field(default_factory=list)
+    observations: list[ToolObservation] = field(default_factory=list)
     allow: Callable[[Page], bool] | None = None
     model: str | None = None
+    timeout_ms: int | None = None
 
 
 def _is_turn(value: Any) -> bool:
@@ -49,6 +57,55 @@ def parse_history(raw: Any) -> list[Turn]:
     turns = [Turn(role=t["role"], text=cut_text(t["text"], _MAX_TURN_CHARS)) for t in kept]
     first_user = next((i for i, turn in enumerate(turns) if turn.role == "user"), None)
     return [] if first_user is None else turns[first_user:]
+
+
+def _is_finite_number(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def _cap_data(data: Any) -> Any:
+    if data is None:
+        return None
+    try:
+        encoded = js_stringify(data)
+    except TypeError:
+        return None
+    if len(encoded) <= _MAX_OBSERVATION_CHARS:
+        return data
+    return cut_text(encoded, _MAX_OBSERVATION_CHARS) + "...(truncated)"
+
+
+def _parse_observation(raw: Any) -> ToolObservation | None:
+    if not isinstance(raw, dict):
+        return None
+    call_id = raw.get("callId")
+    action = raw.get("action")
+    ok = raw.get("ok")
+    if not isinstance(call_id, str) or not isinstance(action, str) or not isinstance(ok, bool):
+        return None
+    raw_status = raw.get("status")
+    status = raw_status if _is_finite_number(raw_status) else 0
+    raw_args = raw.get("args")
+    args = raw_args if isinstance(raw_args, dict) else {}
+    data = _cap_data(raw.get("data")) if "data" in raw else None
+    raw_error = raw.get("error")
+    error = cut_text(raw_error, _MAX_ERROR_CHARS) if isinstance(raw_error, str) and raw_error else None
+    return ToolObservation(
+        call_id=cut_text(call_id, _MAX_CALL_ID_CHARS),
+        action=cut_text(action, _MAX_ACTION_NAME_CHARS),
+        args=args,
+        ok=ok,
+        status=status,
+        data=data,
+        error=error,
+    )
+
+
+def parse_observations(raw: Any) -> list[ToolObservation]:
+    if not isinstance(raw, list):
+        return []
+    valid = [obs for obs in (_parse_observation(item) for item in raw) if obs is not None]
+    return valid[:MAX_TOOL_ROUNDS]
 
 
 def _manifest_item(item: Any) -> ActionManifest | None:
@@ -92,9 +149,17 @@ async def answer_message(client: Any, graph: Graph, request: AgentInput) -> Resp
         system=build_agent_prompt(summarize_view(view, actions)),
         history=request.history,
         message=request.query,
+        observations=request.observations,
+        timeout_ms=request.timeout_ms,
     )
     decision = await ask_agent(client, agent_request)
-    context = RespondContext(view=view, query=request.query, actions=actions, file_actions=graph.actions)
+    context = RespondContext(
+        view=view,
+        query=request.query,
+        actions=actions,
+        file_actions=graph.actions,
+        observations=request.observations,
+    )
     result = respond(decision, context)
     path = {"path": result["response"]["path"]} if result["response"]["type"] == "navigate" else {}
     return {**result, **path, "latencyMs": round((time.monotonic() - started) * 1000)}

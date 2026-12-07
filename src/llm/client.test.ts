@@ -33,4 +33,13 @@ describe('completeJson', () => {
   it('throws on empty content', async () => {
     await expect(completeJson(fake(null).client, { model: 'm', messages })).rejects.toThrow('empty response from the model')
   })
+
+  it('throws LLMTimeoutError when the model does not respond before timeoutMs', async () => {
+    const create = vi.fn<ChatClient['chat']['completions']['create']>(() => new Promise(() => {}))
+    const client: ChatClient = { chat: { completions: { create } } }
+    await expect(completeJson(client, { model: 'm', messages, timeoutMs: 25 })).rejects.toMatchObject({
+      name: 'LLMTimeoutError',
+      timedOut: true,
+    })
+  })
 })

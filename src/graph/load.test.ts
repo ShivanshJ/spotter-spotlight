@@ -19,12 +19,6 @@ describe('parseGraph', () => {
     expect((graph.pages[0].elements as Record<string, unknown>[])[0]['x-k']).toBe(1)
   })
 
-  it('explains how to fix a pre-release config', () => {
-    expect(() => parseGraph({ version: '1', routes: [], actions: [] })).toThrow(
-      'This config was written by a pre-release of spotter-sdk. Re-run `spotter-sdk analyze` to regenerate it.'
-    )
-  })
-
   it('rejects other versions and non-objects', () => {
     expect(() => parseGraph({ version: '2', pages: [] })).toThrow('Unsupported graph version "2"')
     expect(() => parseGraph({ version: 1, pages: [] })).toThrow('Unsupported graph version 1')
@@ -52,9 +46,49 @@ describe('parseGraph', () => {
     expect(() => parseGraph(graph)).toThrow(message)
   })
 
-  it('keeps a run kind it does not know', () => {
-    const graph = parseGraph({ version: '1', pages: [], actions: [{ name: 'a', description: 'A', run: 'submit' }] })
-    expect(graph.actions[0].run).toBe('submit')
+  it('rejects an unknown run kind', () => {
+    const graph = { version: '1', pages: [], actions: [{ name: 'a', description: 'A', run: 'submit' }] }
+    expect(() => parseGraph(graph)).toThrow()
+  })
+
+  it('parses a request action and validates its request spec', () => {
+    const graph = parseGraph({
+      version: '1',
+      app: { name: 'Acme', apiBaseUrl: 'https://api.acme.com' },
+      pages: [{ path: '/projects/:projectId' }],
+      actions: [{
+        name: 'get_project_details',
+        description: 'Get details for a project',
+        run: 'request',
+        readOnly: true,
+        returns: 'Project details',
+        page: '/projects/:projectId',
+        params: { project_id: { type: 'string' } },
+        required: ['project_id'],
+        request: { method: 'GET', url: '/api/projects/details/{project_id}' },
+      }],
+    })
+    expect(graph.actions[0].request?.url).toBe('/api/projects/details/{project_id}')
+    expect(graph.app?.apiBaseUrl).toBe('https://api.acme.com')
+  })
+
+  it.each([
+    [{}, 'Action a: run "request" needs a request'],
+    [{ request: { method: 'GET', url: '/api/../secret' } }, 'Action a: request url cannot contain ".."'],
+    [{ request: { method: 'GET', url: '/api/projects/{project_id}' } }, 'Action a: request url param project_id is not in params'],
+    [{ request: { method: 'GET', url: '/api/projects', query: { q: 'missing' } } }, 'Action a: request param missing is not in params'],
+  ])('rejects invalid request action config', (fields, message) => {
+    const graph = { version: '1', pages: [], actions: [{ name: 'a', description: 'A', run: 'request', ...fields }] }
+    expect(() => parseGraph(graph)).toThrow(message)
+  })
+
+  it('rejects an invalid request after target at schema level', () => {
+    const graph = {
+      version: '1',
+      pages: [],
+      actions: [{ name: 'a', description: 'A', run: 'request', request: { method: 'POST', url: '/api/logout', after: '//evil.com' } }],
+    }
+    expect(() => parseGraph(graph)).toThrow()
   })
 
   it('allows a parent that names no page and a chain that ends', () => {

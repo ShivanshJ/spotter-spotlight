@@ -8,6 +8,7 @@ export type SpotterDebug = {
   request?: unknown
   host?: string
   response?: string
+  reply?: unknown
   error?: string
 }
 

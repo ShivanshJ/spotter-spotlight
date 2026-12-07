@@ -38,8 +38,10 @@ def test_agent_query_rejects_python_name_keys():
 
 
 def test_agent_query_keeps_history_and_actions_raw():
-    query = spotter_sdk.AgentQuery.model_validate({"query": "q", "url": "u", "actions": [{"name": "Bad Name"}, 1]})
-    assert query.actions == [{"name": "Bad Name"}, 1]
+    query = spotter_sdk.AgentQuery.model_validate(
+        {"query": "q", "url": "u", "actions": [{"name": "Bad Name"}, 1], "observations": [{"callId": 123}]}
+    )
+    assert (query.actions, query.observations) == ([{"name": "Bad Name"}, 1], [{"callId": 123}])
 
 
 def test_importing_the_package_does_not_require_fastapi():

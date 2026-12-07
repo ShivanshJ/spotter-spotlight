@@ -7,10 +7,15 @@ import { buildAgentPrompt } from './prompt'
 import { respond, type Responded } from './respond'
 import { summarizeView } from './summary'
 import { cutText } from './text'
-import { MAX_TURNS, type ActionManifest, type Turn } from './types'
+import { MAX_TOOL_ROUNDS, MAX_TURNS, type ActionManifest, type ToolObservation, type Turn } from './types'
 import { buildView } from './view'
 
 const MAX_TURN_CHARS = 2000
+const MAX_OBSERVATION_CHARS = 16_000
+const MAX_CALL_ID_CHARS = 64
+const MAX_ACTION_NAME_CHARS = 100
+const MAX_OBSERVATION_ERROR_CHARS = 500
+const TRUNCATED_SUFFIX = '...(truncated)'
 // A page can register anything; these keep its manifest from crowding the prompt.
 const MAX_ACTIONS = 50
 const MAX_ACTION_DESCRIPTION = 300
@@ -23,14 +28,29 @@ export type AgentInput = {
   url?: string
   history?: Turn[]
   actions?: ActionManifest[]
+  observations?: ToolObservation[]
   allow?: (page: Page) => boolean
   model?: string
+  timeoutMs?: number
 }
 export type AgentAnswer = Responded & { path?: string; latencyMs: number }
 
-function isTurn(value: unknown): value is Turn {
-  const turn = value as Partial<Turn> | null
-  return !!turn && (turn.role === 'user' || turn.role === 'assistant') && typeof turn.text === 'string'
+export async function answerMessage(client: ChatClient, graph: Graph, input: AgentInput): Promise<AgentAnswer> {
+  const started = Date.now()
+  const view = buildView(graph, { url: input.url, allow: input.allow })
+  const actions = runnableActions(view, input.actions)
+  const observations = input.observations ?? []
+  const decision = await askAgent(client, {
+    model: input.model ?? DEFAULT_MODEL,
+    system: buildAgentPrompt(summarizeView(view, actions)),
+    history: input.history ?? [],
+    message: input.query,
+    observations,
+    timeoutMs: input.timeoutMs,
+  })
+  const result = respond(decision, { view, query: input.query, actions, fileActions: graph.actions, observations })
+  const path = result.response.type === 'navigate' ? { path: result.response.path } : {}
+  return { ...result, ...path, latencyMs: Date.now() - started }
 }
 
 // The server can't trust the client's history, so it trims again (same MAX_TURNS as the widget).
@@ -40,16 +60,6 @@ export function parseHistory(raw: unknown): Turn[] {
   const turns = raw.filter(isTurn).slice(-MAX_TURNS).map(turn => ({ role: turn.role, text: cutText(turn.text, MAX_TURN_CHARS) }))
   const firstUser = turns.findIndex(turn => turn.role === 'user')
   return firstUser === -1 ? [] : turns.slice(firstUser)
-}
-
-function capped(action: ActionManifest): ActionManifest {
-  const params = action.params
-    ? Object.fromEntries(Object.entries(action.params).map(([name, param]) => [
-      name,
-      param.description === undefined ? param : { ...param, description: cutText(param.description, MAX_PARAM_DESCRIPTION) },
-    ]))
-    : undefined
-  return { ...action, description: cutText(action.description, MAX_ACTION_DESCRIPTION), ...(params ? { params } : {}) }
 }
 
 // Invalid entries are dropped one by one, then the first MAX_ACTIONS valid ones are kept.
@@ -62,17 +72,52 @@ export function parseManifest(raw: unknown): ActionManifest[] {
   return valid.slice(0, MAX_ACTIONS).map(capped)
 }
 
-export async function answerMessage(client: ChatClient, graph: Graph, input: AgentInput): Promise<AgentAnswer> {
-  const started = Date.now()
-  const view = buildView(graph, { url: input.url, allow: input.allow })
-  const actions = runnableActions(view, input.actions)
-  const decision = await askAgent(client, {
-    model: input.model ?? DEFAULT_MODEL,
-    system: buildAgentPrompt(summarizeView(view, actions)),
-    history: input.history ?? [],
-    message: input.query,
-  })
-  const result = respond(decision, { view, query: input.query, actions, fileActions: graph.actions })
-  const path = result.response.type === 'navigate' ? { path: result.response.path } : {}
-  return { ...result, ...path, latencyMs: Date.now() - started }
+export function parseObservations(raw: unknown): ToolObservation[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map(parseObservation)
+    .filter((obs): obs is ToolObservation => obs !== null)
+    .slice(0, MAX_TOOL_ROUNDS)
+}
+
+function isTurn(value: unknown): value is Turn {
+  const turn = value as Partial<Turn> | null
+  return !!turn && (turn.role === 'user' || turn.role === 'assistant') && typeof turn.text === 'string'
+}
+
+function capped(action: ActionManifest): ActionManifest {
+  const params = action.params
+    ? Object.fromEntries(Object.entries(action.params).map(([name, param]) => [
+      name,
+      param.description === undefined ? param : { ...param, description: cutText(param.description, MAX_PARAM_DESCRIPTION) },
+    ]))
+    : undefined
+  return { ...action, description: cutText(action.description, MAX_ACTION_DESCRIPTION), ...(params ? { params } : {}) }
+}
+
+function parseObservation(raw: unknown): ToolObservation | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.callId !== 'string' || typeof r.action !== 'string' || typeof r.ok !== 'boolean') return null
+  const status = typeof r.status === 'number' && Number.isFinite(r.status) ? r.status : 0
+  const args = r.args && typeof r.args === 'object' && !Array.isArray(r.args) ? (r.args as Record<string, unknown>) : {}
+  const data = capData(r.data)
+  const error = typeof r.error === 'string' ? cutText(r.error, MAX_OBSERVATION_ERROR_CHARS) : undefined
+  return {
+    callId: cutText(r.callId, MAX_CALL_ID_CHARS),
+    action: cutText(r.action, MAX_ACTION_NAME_CHARS),
+    args,
+    ok: r.ok,
+    status,
+    ...(data !== undefined ? { data } : {}),
+    ...(error ? { error } : {}),
+  }
+}
+
+function capData(data: unknown): unknown {
+  if (data === undefined) return undefined
+  const encoded = JSON.stringify(data)
+  if (encoded === undefined) return undefined
+  if (encoded.length <= MAX_OBSERVATION_CHARS) return data
+  return cutText(encoded, MAX_OBSERVATION_CHARS) + TRUNCATED_SUFFIX
 }

@@ -6,19 +6,39 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 from typing import Any
+from urllib.parse import quote, urlencode
 
 from .actions import press_target
 from .decide import NOT_FOUND, Decision
-from .graph import GraphAction, GraphElement, Page, Param, presses_element
+from .graph import (
+    GraphAction,
+    GraphElement,
+    Page,
+    Param,
+    is_read_only_action,
+    is_request_action,
+    presses_element,
+    without,
+)
+from .ids import PATH
 from .js_json import js_number, js_stringify
-from .lookup import Located, PageContext, find_by_selector, find_element, selector_of, title_of
+from .lookup import Located, PageContext, find_by_selector, find_element, selector_of, surfaces_on, title_of
+from .model import ModelFailure
+from .paths import best_match
 from .steps import Fill, PressTarget, navigate_reply, press_context, press_reply
+from .text import cut_text, inline
+from .types import MAX_TOOL_ROUNDS, ToolObservation
 from .view import GraphView, current_context, current_page, page_context, page_of_pattern
 
 OFF_TOPIC = "I can help you find your way around this app and get things done in it."
 MODEL_FAILED = "I can't answer right now. Please try again in a moment."
+MODEL_TIMED_OUT = "The AI request timed out. Please try again."
+_TOOL_LIMIT = "I reached the maximum number of lookups for one question. Please try a more specific request."
+_MAX_ERROR_MESSAGE_CHARS = 200
+_SECRET_PATTERN = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+)\b", re.IGNORECASE)
 # Capped after unknown choices are dropped, so a made-up page can't push out a real one.
 _MAX_CHOICES = 4
+_URL_PARAM = re.compile(r"\{([^}]+)\}")
 # Not \d: Python's matches every Unicode digit, and $ would allow a trailing newline.
 _NUMBER_TEXT = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 _MAX_SAFE_INTEGER = 2**53 - 1
@@ -34,6 +54,7 @@ class RespondContext:
     query: str
     actions: list[GraphAction]
     file_actions: list[GraphAction]
+    observations: list[ToolObservation] = field(default_factory=list)
 
 
 @dataclass
@@ -63,6 +84,14 @@ class _Target:
 class _Checked:
     args: dict[str, Any] = field(default_factory=dict)
     missing: str | None = None
+
+
+@dataclass
+class _BuiltUrl:
+    url: str | None = None
+    used: set[str] = field(default_factory=set)
+    missing: str | None = None
+    invalid: bool = False
 
 
 def _js_string(value: Any) -> str:
@@ -163,8 +192,19 @@ def _in_place(view: GraphView, located: Located) -> _Target | None:
     return _Target(current, here.element)
 
 
+def _surface_fallback(context: PageContext, element_id: str) -> Located | None:
+    """When a model returns a surface id instead of a control id, resolve it if that surface holds
+    a single locatable control."""
+    surface = next((s for s in surfaces_on(context) if s.id == element_id), None)
+    if surface is None:
+        return None
+    locatable = [e for e in surface.elements if selector_of(e) is not None]
+    return Located(locatable[0], surface) if len(locatable) == 1 else None
+
+
 def _target_of(view: GraphView, page: Page, element_id: str | None) -> _Target:
-    located = find_element(page_context(view, page), element_id) if element_id else None
+    context = page_context(view, page)
+    located = (find_element(context, element_id) or _surface_fallback(context, element_id)) if element_id else None
     if located is None:
         return _Target(page)
     return _in_place(view, located) or _Target(page, located.element)
@@ -195,11 +235,30 @@ def _with_message(resolved: _Resolved, decision: Decision) -> _Resolved:
     return replace(resolved, reply={**resolved.reply, "message": message})
 
 
+def _dynamic_target(view: GraphView, path: str) -> tuple[Page, str] | None:
+    """A concrete path like /projects/proj_99 discovered via a read API can match an allowed dynamic route."""
+    if not PATH.fullmatch(path) or path in view.static_paths or not view.dynamic_pages:
+        return None
+    match = best_match([p.path for p in view.dynamic_pages], path)
+    matched = next((p for p in view.dynamic_pages if p.path == match.pattern), None) if match else None
+    if matched is None:
+        return None
+    updated = matched.model_copy(update={"path": path})
+    page = without(updated, "parent") if matched.parent is not None else updated
+    return page, matched.path
+
+
 def _resolve_go(decision: Decision, context: RespondContext) -> _Outcome:
     page = _find_page(context, decision["page"])
-    if not page:
+    if page is not None:
+        resolved = _go_to(context, page, decision.get("element"))
+        return _with_message(_with_label(resolved, decision.get("label")), decision)
+    dynamic = _dynamic_target(context.view, decision["page"])
+    if dynamic is None:
         return None
-    return _with_message(_with_label(_go_to(context, page, decision.get("element")), decision.get("label")), decision)
+    dynamic_page, pattern = dynamic
+    resolved = replace(_go_to(context, dynamic_page, decision.get("element")), route_path=pattern)
+    return _with_message(_with_label(resolved, decision.get("label")), decision)
 
 
 def _resolve_where_it_lives(decision: Decision, context: RespondContext) -> _Outcome:
@@ -251,10 +310,111 @@ def _resolve_press(action: GraphAction, args: dict[str, Any], context: RespondCo
     )
 
 
+def _build_request_url(action: GraphAction, args: dict[str, Any]) -> _BuiltUrl:
+    """Builds a concrete relative URL from a template like ``/api/projects/{project_id}``, rejecting traversal."""
+    req = action.request
+    assert req is not None
+    used: set[str] = set()
+    invalid = False
+    missing: str | None = None
+
+    def substitute(match: re.Match[str]) -> str:
+        nonlocal invalid, missing
+        name = match.group(1)
+        if name not in args:
+            if missing is None:
+                missing = name
+            return ""
+        text = _js_string(args[name])
+        if text in (".", ".."):
+            invalid = True
+        used.add(name)
+        return quote(text, safe="-_.!~*'()")
+
+    base_path = _URL_PARAM.sub(substitute, req.url)
+    if missing is not None:
+        return _BuiltUrl(missing=missing)
+    if invalid:
+        return _BuiltUrl(invalid=True)
+
+    query_entries: list[tuple[str, str]] = []
+    for key, param in (req.query or {}).items():
+        if param not in args:
+            continue
+        query_entries.append((key, _js_string(args[param])))
+        used.add(param)
+    if req.method in ("GET", "DELETE"):
+        for param, value in args.items():
+            if param in used:
+                continue
+            query_entries.append((param, _js_string(value)))
+            used.add(param)
+    if not query_entries:
+        return _BuiltUrl(url=base_path, used=used)
+    sep = "&" if "?" in base_path else "?"
+    return _BuiltUrl(url=f"{base_path}{sep}{urlencode(query_entries)}", used=used)
+
+
+def _build_request_body(action: GraphAction, args: dict[str, Any], used: set[str]) -> dict[str, Any] | None:
+    req = action.request
+    assert req is not None
+    if req.method in ("GET", "DELETE"):
+        return None
+    body: dict[str, Any] = dict(req.static_body or {})
+    if req.body is not None:
+        for key, param in req.body.items():
+            if param in args:
+                body[key] = args[param]
+    else:
+        for param, value in args.items():
+            if param not in used:
+                body[param] = value
+    return body or None
+
+
+def _resolve_request(decision: Decision, action: GraphAction, context: RespondContext) -> _Outcome:
+    if len(context.observations) >= MAX_TOOL_ROUNDS:
+        return _Ask(_TOOL_LIMIT)
+    checked = check_args(action, decision["args"])
+    if checked.missing:
+        return _Ask(f"What {checked.missing} should I use?")
+    built = _build_request_url(action, checked.args)
+    if built.missing is not None:
+        return _Ask(f"What {built.missing} should I use?")
+    if built.invalid or built.url is None:
+        return None
+    req = action.request
+    assert req is not None
+    body = _build_request_body(action, checked.args, built.used)
+    call: dict[str, Any] = {
+        "id": f"call_{len(context.observations) + 1}",
+        "action": action.name,
+        "args": checked.args,
+        "method": req.method,
+        "url": built.url,
+        "readOnly": is_read_only_action(action),
+    }
+    if body is not None:
+        call["body"] = body
+    if req.headers is not None:
+        call["headers"] = dict(req.headers)
+    if req.after:
+        call["after"] = req.after
+    message = decision.get("message")
+    if message:
+        call["message"] = message
+    reply: dict[str, Any] = {"type": "call", "calls": [call]}
+    if message:
+        reply["message"] = message
+    return _Resolved(reply=reply, label=decision.get("label") or action.description, action=action)
+
+
 def _resolve_do(decision: Decision, context: RespondContext) -> _Outcome:
     action = next((a for a in context.actions if a.name == decision["action"]), None)
     if action is None:
         return _resolve_where_it_lives(decision, context)
+    if is_request_action(action):
+        return _resolve_request(decision, action, context)
     checked = check_args(action, decision["args"])
     if checked.missing:
         return _Ask(f"What {checked.missing} should I use?")
@@ -314,6 +474,8 @@ def _reply_key(resolved: _Resolved) -> str:
     if reply["type"] == "navigate":
         action = resolved.action.name if resolved.action else None
         return js_stringify(["navigate", reply["path"], resolved.element, action])
+    if reply["type"] == "call":
+        return js_stringify(["call", [[c["action"], c["args"]] for c in reply["calls"]]])
     return js_stringify(["run", reply["action"], reply["args"]])
 
 
@@ -329,18 +491,36 @@ def _without_repeats(resolved: list[_Resolved]) -> list[_Resolved]:
 
 
 def _choose(decision: Decision, context: RespondContext) -> Responded:
-    outcomes = (_resolve(choice, context) for choice in decision["choices"])
+    outcomes = [_resolve(choice, context) for choice in decision["choices"]]
     resolved = _without_repeats([o for o in outcomes if isinstance(o, _Resolved)])[:_MAX_CHOICES]
-    if not resolved:
-        return _answer(NOT_FOUND)
-    choices = [{"label": r.label, "reply": r.reply} for r in resolved]
-    return {
-        "response": {"type": "offer", "message": decision["message"], "choices": choices},
-        "offered": [_offered_of(r) for r in resolved],
-    }
+    if resolved:
+        choices = [{"label": r.label, "reply": r.reply} for r in resolved]
+        return {
+            "response": {"type": "offer", "message": decision["message"], "choices": choices},
+            "offered": [_offered_of(r) for r in resolved],
+        }
+    missing = next((o for o in outcomes if isinstance(o, _Ask)), None)
+    if missing is not None:
+        message = decision["message"]
+        return _answer(message if message and message != "Which one?" else missing.message)
+    return _answer(NOT_FOUND)
 
 
-def respond(decision: Decision, context: RespondContext) -> Responded:
+def format_model_error(failure: ModelFailure | dict[str, Any]) -> str:
+    if failure.get("timedOut") or failure.get("timed_out"):
+        return MODEL_TIMED_OUT
+    redacted = _SECRET_PATTERN.sub("[redacted]", failure.get("error", ""))
+    cleaned = cut_text(inline(redacted), _MAX_ERROR_MESSAGE_CHARS)
+    if not cleaned:
+        return MODEL_FAILED
+    status = failure.get("status")
+    if status is not None:
+        stripped = re.sub(rf"^{re.escape(str(status))}\s*[:\-]?\s*", "", cleaned)
+        return f"AI request failed ({status}): {stripped}" if stripped else f"AI request failed ({status})."
+    return f"AI request failed: {cleaned}"
+
+
+def respond(decision: Decision | ModelFailure, context: RespondContext) -> Responded:
     """``decision`` is a parsed decision or a model failure (``{"type": "failed", "error": ...}``)."""
     kind = decision["type"]
     if kind in ("go", "do"):
@@ -351,4 +531,4 @@ def respond(decision: Decision, context: RespondContext) -> Responded:
         return _answer(decision["message"])
     if kind == "off_topic":
         return {"response": {"type": "unhandled", "query": context.query, "message": OFF_TOPIC}}
-    return {"response": {"type": "error", "message": MODEL_FAILED}, "error": decision["error"]}
+    return {"response": {"type": "error", "message": format_model_error(decision)}, "error": decision["error"]}

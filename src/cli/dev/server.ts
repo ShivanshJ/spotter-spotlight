@@ -8,7 +8,7 @@ import { errorMessage } from '../../errors'
 import { displayPath, requireConfig } from '../command'
 import { createDebugView } from './debug-view'
 import { BodyTooLargeError, proxyRequest, proxyUpgrade, readBody, sendJson } from './http-proxy'
-import { API_PATH, injectWidget, WIDGET_PATH, widgetScript } from './widget-script'
+import { API_PATH, API_PROXY_PATH, injectWidget, WIDGET_PATH, widgetScript } from './widget-script'
 
 const DEFAULT_PORT = 4400
 const NOT_JSON = 'request body is not JSON'
@@ -19,10 +19,43 @@ export type DevOptions = {
   configPath: string
   llm: { config: LLMConfig; keySource?: string }
   target?: string
+  api?: string
   port?: number
   widgetFile?: string
   quiet?: boolean
   logFile?: string
+}
+
+type ApiRouting = {
+  apiTarget?: URL
+  widgetApiBaseUrl?: string
+}
+
+function parseUrlInput(raw: string): URL {
+  return new URL(/^https?:\/\//.test(raw) ? raw : `http://${raw}`)
+}
+
+function resolveApiRouting(explicit?: string, configApiBaseUrl?: string): ApiRouting {
+  if (explicit) {
+    return { apiTarget: parseUrlInput(explicit), widgetApiBaseUrl: API_PROXY_PATH }
+  }
+  const configured = configApiBaseUrl?.trim()
+  if (!configured) return {}
+  if (/^https?:\/\//.test(configured)) {
+    return { apiTarget: new URL(configured), widgetApiBaseUrl: API_PROXY_PATH }
+  }
+  return { widgetApiBaseUrl: configured }
+}
+
+function isApiProxyRequest(pathname: string): boolean {
+  return pathname === API_PROXY_PATH || pathname.startsWith(`${API_PROXY_PATH}/`)
+}
+
+function rewriteApiProxyPath(rawUrl: string, apiTarget: URL): string {
+  const stripped = rawUrl.slice(API_PROXY_PATH.length) || '/'
+  const suffix = stripped.startsWith('/') ? stripped : `/${stripped}`
+  const basePath = apiTarget.pathname.replace(/\/+$/, '')
+  return basePath ? `${basePath}${suffix}` : suffix
 }
 
 function probe(url: string): Promise<boolean> {
@@ -51,13 +84,13 @@ async function findTarget(explicit?: string): Promise<URL> {
 
 function outcome(event: SpotterEvent): string {
   if (event.responseType === 'navigate') return ` ${event.routePath ?? ''}${event.element ? ` · ${event.element}` : ''}`
-  if (event.responseType === 'run') return ` ${event.actionName ?? ''}`
+  if (event.responseType === 'run' || event.responseType === 'call') return ` ${event.actionName ?? ''}`
   if (event.responseType === 'offer') return ` ${(event.offered ?? []).map(o => o.routePath ?? o.actionName).join(' | ')}`
   return ''
 }
 
-function logQuery(event: SpotterEvent): void {
-  console.log(`  "${event.query}" → ${event.responseType}${outcome(event)}${event.error ? ` (LLM error: ${event.error})` : ''}`)
+function formatQueryLog(event: SpotterEvent): string {
+  return `"${event.query}" → ${event.responseType}${outcome(event)}${event.error ? ` (LLM error: ${event.error})` : ''}`
 }
 
 type QueryHandler = { handle: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>; stop: () => void }
@@ -72,14 +105,14 @@ function createQueryHandler(options: DevOptions): QueryHandler {
     llm: options.llm.config,
     onDebug: view ? debug => view.show(debug) : undefined,
     onAnalytics: async event => {
-      if (!options.quiet) { view?.freeze(); logQuery(event) }
+      if (!options.quiet) view?.log(formatQueryLog(event))
       await writeLog?.(event)
     },
   })
   let proxy = createProxy()
   const reload = () => { proxy = createProxy() }
   fs.watchFile(options.configPath, { interval: CONFIG_POLL_MS }, reload)
-  return { handle: answerWith(() => proxy), stop: () => fs.unwatchFile(options.configPath, reload) }
+  return { handle: answerWith(() => proxy), stop: () => { fs.unwatchFile(options.configPath, reload); view?.dispose() } }
 }
 
 function answerWith(current: () => ReturnType<typeof createDevProxy>): QueryHandler['handle'] {
@@ -117,13 +150,19 @@ function listen(server: http.Server, port: number): Promise<void> {
   })
 }
 
-type Banner = { server: http.Server; target: URL; pages: number }
+type Banner = { server: http.Server; target: URL; pages: number; apiTarget?: URL; widgetApiBaseUrl?: string }
 
-function printBanner(options: DevOptions, { server, target, pages }: Banner): void {
+function printBanner(options: DevOptions, { server, target, pages, apiTarget, widgetApiBaseUrl }: Banner): void {
   const { port } = server.address() as net.AddressInfo
   const { config, keySource } = options.llm
+  const apiLine = apiTarget
+    ? `  API       ${apiTarget.href.replace(/\/+$/, '')} (proxied via ${API_PROXY_PATH})\n`
+    : widgetApiBaseUrl
+      ? `  API       ${widgetApiBaseUrl}\n`
+      : ''
   console.log(`\nSpotter dev proxy\n` +
     `  Open      http://localhost:${port}   (your app at ${target.origin}, with the widget added)\n` +
+    apiLine +
     `  Config    ${displayPath(options.configPath)} (${pages} pages, reloaded on every question)\n` +
     `  Model     ${config.model ?? DEFAULT_MODEL}${keySource ? ` via ${keySource}` : ''}\n` +
     (options.logFile ? `  Log       ${displayPath(options.logFile)} (spotter-sdk report / eval read it)\n` : '') + '\n' +
@@ -132,26 +171,44 @@ function printBanner(options: DevOptions, { server, target, pages }: Banner): vo
 
 export async function startDevServer(options: DevOptions): Promise<http.Server> {
   const graph = await requireConfig(options.configPath)
-  const widget = widgetScript(options.widgetFile)
+  const { apiTarget, widgetApiBaseUrl } = resolveApiRouting(options.api, graph.app?.apiBaseUrl)
+  const widget = widgetScript(options.widgetFile, { apiBaseUrl: widgetApiBaseUrl })
   const target = await findTarget(options.target)
   const port = options.port ?? DEFAULT_PORT
   const queries = createQueryHandler(options)
 
   const server = http.createServer(async (req, res) => {
-    const pathname = (req.url ?? '/').split('?')[0]
+    const rawUrl = req.url ?? '/'
+    const pathname = rawUrl.split('?')[0]
+    const proxyOrigin = `http://${req.headers.host ?? `localhost:${port}`}`
     if (pathname === WIDGET_PATH) {
       res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store' })
       res.end(widget)
     } else if (pathname === API_PATH) {
       await queries.handle(req, res)
+    } else if (apiTarget && isApiProxyRequest(pathname)) {
+      proxyRequest(req, res, {
+        target: apiTarget,
+        proxyOrigin,
+        pathOverride: rewriteApiProxyPath(rawUrl, apiTarget),
+        rewriteHost: true,
+      })
     } else {
-      proxyRequest(req, res, { target, proxyOrigin: `http://${req.headers.host ?? `localhost:${port}`}`, transformHtml: injectWidget })
+      proxyRequest(req, res, { target, proxyOrigin, transformHtml: injectWidget })
     }
   })
   server.on('upgrade', (req, socket, head) => proxyUpgrade(req, { socket: socket as net.Socket, head }, target))
   server.on('close', queries.stop)
   await listen(server, port).catch(err => { queries.stop(); throw err })
 
-  if (!options.quiet) printBanner(options, { server, target, pages: graph.pages.filter(p => p.hidden !== true).length })
+  if (!options.quiet) {
+    printBanner(options, {
+      server,
+      target,
+      pages: graph.pages.filter(p => p.hidden !== true).length,
+      apiTarget,
+      widgetApiBaseUrl,
+    })
+  }
   return server
 }

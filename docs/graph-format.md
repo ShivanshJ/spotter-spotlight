@@ -160,7 +160,10 @@ Something that can be done without visiting a page.
 | `page` | no | Where the same thing is done in the UI. For a click or form action, the page its `element` is on; left out when the element is in a surface |
 | `element` | no | The control on `page` (or in a surface) that does it |
 | `confirm` | no | Ask before running |
-| `run` | no | How the file alone runs it. `"click"`: pressing `element` is the action, and `element` is then required. `"form"`: filling each param's `element` and then pressing `element` (the submit control) is the action; `element` and every param's `element` are then required. Other values are kept but not run |
+| `run` | no | `"click"`, `"form"`, or `"request"`. `"click"`: pressing `element` is the action (`element` required). `"form"`: filling each param's `element` then pressing `element` (`element` and every param's `element` required). `"request"`: calling the HTTP API described by `request` (`request` required) |
+| `request` | no | HTTP API spec for `"run": "request"`: `{ "method": "GET"\|"POST"\|"PUT"\|"PATCH"\|"DELETE", "url": "/api/...", "query"?: {...}, "body"?: {...}, "staticBody"?: {...}, "headers"?: {...}, "after"?: "reload"\|"/path" }` |
+| `readOnly` | no | `true` for safe read APIs the agent may chain automatically (defaults to `request.method === "GET"` when `run` is `"request"`) |
+| `returns` | no | Short summary of what a `"request"` action returns (e.g. `"Array of projects with id and name"`), so the agent knows how to chain calls |
 
 ```json
 { "name": "log_out", "description": "Log out of your account", "element": "log_out", "run": "click" }
@@ -230,9 +233,9 @@ Pages:
       controls: change_plan "Change plan" (button): Upgrade or downgrade the subscription plan; invoices_tab "Invoices" (tab)
 
 Shared controls:
-  app_shell (every page):
+  surface app_shell (every page):
       controls: billing_link "Billing" (link → /settings/billing); account "Account" (button, opens account_menu)
-  account_menu:
+  surface account_menu:
       controls: log_out "Log out" (menuitem)
 
 Actions:
@@ -274,7 +277,8 @@ What the endpoint sends the widget:
 |---|---|---|
 | `navigate` | `message`, `steps`, `path`, `breadcrumb` | Shows the message, runs the steps |
 | `run` | `action`, `args` | Runs the browser action, shows its result |
-| `offer` | `message`, `choices: [{ label, reply }]` (`reply` is a `navigate` or `run` response) | Shows the message and numbered choices, and remembers the offer |
+| `call` | `calls: [{ id, action, args, method, url, body?, headers?, readOnly, after?, message? }]`, `message?` | Runs each HTTP API call in the browser with the user's session, then either reloads/navigates (`after`) or sends bounded `observations` back to the endpoint for the next step (up to 5 rounds) |
+| `offer` | `message`, `choices: [{ label, reply }]` (`reply` is a `navigate`, `run` or `call` response) | Shows the message and numbered choices, and remembers the offer |
 | `answer` | `message` | Shows the message |
 | `unhandled` | `query`, `message` | Calls `onUnhandled(query)` if set, otherwise shows the message |
 | `error` | `message` | Shows `message`: a fixed text that never carries error detail |

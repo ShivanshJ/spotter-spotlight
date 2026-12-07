@@ -1,16 +1,35 @@
 import { describe, it, expect } from 'vitest'
-import { formatDebug, renderSections } from './debug-print'
+import { formatDebug, renderEntries, renderSections } from './debug-print'
 
 describe('formatDebug', () => {
-  it('prints Prompt, Request and Response sections with indented bodies', () => {
-    const out = formatDebug({ prompt: 'line1\nline2', request: { model: 'm' }, host: 'h.com', response: '{}' })
+  it('prints Prompt, Request, Response and Widget Reply sections with indented bodies', () => {
+    const out = formatDebug({
+      prompt: 'line1\nline2',
+      request: { model: 'm' },
+      host: 'h.com',
+      response: '{}',
+      reply: { type: 'answer', message: 'Hi' },
+    })
     expect(out).toContain('▾ [1] Prompt\n      line1\n      line2')
     expect(out).toContain('"host": "h.com"')
     expect(out).toContain('▾ [3] Response\n      {}')
+    expect(out).toContain('▾ [4] Widget Reply\n      {\n        "type": "answer"')
   })
 
   it('shows the error in place of the response', () => {
     expect(formatDebug({ prompt: 'p', error: 'boom' })).toContain('Error: boom')
+  })
+})
+
+describe('renderEntries', () => {
+  it('separates entries with a divider and highlights the selected entry', () => {
+    const lines = renderEntries([
+      { header: '"q1" → answer', sections: [{ title: 'Prompt', body: 'a', open: false }] },
+      { header: '"q2" → navigate /billing', sections: [{ title: 'Prompt', body: 'b', open: false }] },
+    ], 0, 40)
+    expect(lines[0]).toContain('› "q1" → answer')
+    expect(lines.some(line => line.includes('────────'))).toBe(true)
+    expect(lines.some(line => line.includes('  "q2" → navigate /billing'))).toBe(true)
   })
 })
 

@@ -18,16 +18,27 @@ class Offered(TypedDict, total=False):
     actionName: str
 
 
+class ToolResultSummary(TypedDict):
+    action: str
+    ok: bool
+    status: int
+    error: NotRequired[str]
+
+
 class SpotterEvent(TypedDict):
     """One line of the event log. Fields are only ever added."""
 
     type: Literal["query"]
     query: str
-    responseType: Literal["navigate", "run", "offer", "answer", "unhandled", "error"]
+    responseType: Literal["navigate", "run", "call", "offer", "answer", "unhandled", "error"]
     url: str
     role: NotRequired[str]
     ts: NotRequired[str]
     latencyMs: NotRequired[int]
+    message: NotRequired[str]
+    notFound: NotRequired[bool]
+    round: NotRequired[int]
+    toolResults: NotRequired[list[ToolResultSummary]]
     routePath: NotRequired[str]
     actionName: NotRequired[str]
     element: NotRequired[str]

@@ -1,4 +1,5 @@
 import http from 'http'
+import https from 'https'
 import net from 'net'
 import zlib from 'zlib'
 
@@ -59,22 +60,30 @@ function forwardHeaders(headers: http.IncomingHttpHeaders, target: URL, proxyOri
 export interface ProxyTarget {
   target: URL
   proxyOrigin: string
-  transformHtml: (html: string) => string
+  transformHtml?: (html: string) => string
+  pathOverride?: string
+  rewriteHost?: boolean
 }
 
 export function proxyRequest(req: http.IncomingMessage, res: http.ServerResponse, upstreamTarget: ProxyTarget): void {
-  const { target, proxyOrigin, transformHtml } = upstreamTarget
-  const headers = { ...req.headers }
+  const { target, proxyOrigin, transformHtml, pathOverride, rewriteHost } = upstreamTarget
+  const headers: http.IncomingHttpHeaders = { ...req.headers }
   delete headers['accept-encoding']
-  const upstream = http.request({
+  if (rewriteHost) {
+    headers.host = target.host
+    if (headers.origin) headers.origin = target.origin
+  }
+  const transport = target.protocol === 'https:' ? https : http
+  const defaultPort = target.protocol === 'https:' ? 443 : 80
+  const upstream = transport.request({
     hostname: target.hostname,
-    port: target.port || 80,
+    port: target.port || defaultPort,
     method: req.method,
-    path: req.url,
+    path: pathOverride ?? req.url,
     headers,
   }, up => {
-    const isHtml = String(up.headers['content-type'] ?? '').includes('text/html')
-    if (!isHtml) {
+    const isHtml = Boolean(transformHtml) && String(up.headers['content-type'] ?? '').includes('text/html')
+    if (!isHtml || !transformHtml) {
       res.writeHead(up.statusCode ?? 502, forwardHeaders(up.headers, target, proxyOrigin))
       up.pipe(res)
       return

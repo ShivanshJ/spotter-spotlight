@@ -1,7 +1,9 @@
 import { createLLMClient, type LLMConfig } from '../llm/client'
-import { emitEvent, noopAnalytics, type AnalyticsHandler } from './analytics'
+import { emitEvent, noopAnalytics, type AnalyticsHandler, type ToolResultSummary } from './analytics'
 import { recordLLM, type SpotterDebug } from './debug'
-import { answerMessage, parseHistory, parseManifest } from '../agent/answer'
+import { answerMessage, parseHistory, parseManifest, parseObservations } from '../agent/answer'
+import { NOT_FOUND } from '../agent/decide'
+import type { AgentResponse, ToolObservation } from '../agent/types'
 import { loadGraph, parseGraph } from '../graph/load'
 import { errorMessage } from '../errors'
 import { cutText, trimText } from '../agent/text'
@@ -24,13 +26,30 @@ export type DevProxyOptions<Req extends RequestLike = RequestLike> = SpotterProx
   onDebug?: (debug: SpotterDebug) => void
 }
 
-type Body = { query?: unknown; url?: unknown; role?: unknown; history?: unknown; actions?: unknown }
+type Body = { query?: unknown; url?: unknown; role?: unknown; history?: unknown; actions?: unknown; observations?: unknown }
 type ResolveGraph = () => Promise<Graph>
 
 export const PROCESSING_FAILED = 'Something went wrong. Please try again.'
 export const EMPTY_QUERY = 'Ask me where to go or what to do.'
 const MAX_FIELD_CHARS = 2000
 const MAX_ROLE_CHARS = 100
+const MAX_LOG_MESSAGE_CHARS = 500
+
+function responseMessage(response: AgentResponse): string | undefined {
+  if ('message' in response && typeof response.message === 'string' && response.message) {
+    return cutText(response.message, MAX_LOG_MESSAGE_CHARS)
+  }
+  return undefined
+}
+
+function summarizeToolResults(observations: ToolObservation[]): ToolResultSummary[] {
+  return observations.map(({ action, ok, status, error }) => ({
+    action,
+    ok,
+    status,
+    ...(error ? { error: cutText(error, MAX_LOG_MESSAGE_CHARS) } : {}),
+  }))
+}
 
 function text(value: unknown, max: number): string {
   return typeof value === 'string' ? cutText(value, max) : ''
@@ -94,17 +113,38 @@ export function createDevProxy<Req extends RequestLike = RequestLike>(
       const graph = await resolveGraph()
       const allow = await allowedPages(graph, options.routeFilter, req)
       const recorder = options.onDebug ? recordLLM(llmClient) : undefined
+      const observations = parseObservations(body.observations)
       const answer = await answerMessage(recorder?.client ?? llmClient, graph, {
         query,
         url,
         history: parseHistory(body.history),
         actions: parseManifest(body.actions),
+        observations,
         allow,
         model: options.llm.model,
+        timeoutMs: options.llm.timeoutMs,
       })
       const { response, latencyMs, routePath, actionName, element, offered, error } = answer
-      await emitEvent(analytics, { ...base, responseType: response.type, ts: now(), latencyMs, routePath, actionName, element, offered, error })
-      if (recorder) options.onDebug?.(recorder.snapshot())
+      const message = responseMessage(response)
+      const notFound = response.type === 'answer' && response.message === NOT_FOUND ? true : undefined
+      const round = observations.length > 0 ? observations.length + 1 : undefined
+      const toolResults = observations.length > 0 ? summarizeToolResults(observations) : undefined
+      await emitEvent(analytics, {
+        ...base,
+        responseType: response.type,
+        ts: now(),
+        latencyMs,
+        ...(message ? { message } : {}),
+        ...(notFound ? { notFound } : {}),
+        ...(round ? { round } : {}),
+        ...(toolResults ? { toolResults } : {}),
+        routePath,
+        actionName,
+        element,
+        offered,
+        error,
+      })
+      if (recorder) options.onDebug?.({ ...recorder.snapshot(), reply: response })
       res.json(response)
     } catch (err) {
       const detail = errorMessage(err)

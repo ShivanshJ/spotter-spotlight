@@ -17,6 +17,11 @@ function resolve(entry: string): string[] {
   return jsModuleResolver.resolveUiImports(path.join(dir, entry), dir, reader).map(f => path.relative(dir, f))
 }
 
+function resolveCode(entry: string): string[] {
+  const reader = new SourceReader()
+  return jsModuleResolver.resolveCodeImports!(path.join(dir, entry), dir, reader).map(f => path.relative(dir, f))
+}
+
 beforeEach(async () => { dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'spotter-resolver-')) })
 afterEach(async () => { await fsp.rm(dir, { recursive: true, force: true }) })
 
@@ -199,5 +204,59 @@ describe('jsModuleResolver', () => {
     await write('src/Target.tsx', 'export const Target = () => <button>Target</button>')
 
     expect(resolve('src/Page.tsx')).toEqual(['src/Target.tsx'])
+  })
+
+  it('resolveCodeImports follows non-JSX .ts/.js/.mjs/.vue modules and skips assets, types, and node_modules', async () => {
+    await write('src/Page.tsx', `
+      import { listProjects } from './api/projects'
+      import { useProjects } from './hooks/useProjects'
+      import { helper } from './services/helper.mjs'
+      import Panel from './Panel.vue'
+      import './styles.css'
+      import data from './data.json'
+      import type { Project } from './types'
+      import { ext } from '../node_modules/pkg/index'
+      export default () => <div />
+    `)
+    await write('src/api/projects.ts', `export const listProjects = () => fetch('/api/projects')`)
+    await write('src/hooks/useProjects.js', `export function useProjects() { return [] }`)
+    await write('src/services/helper.mjs', `export const helper = () => 1`)
+    await write('src/Panel.vue', `<template><div>Panel</div></template>`)
+    await write('src/styles.css', `.a { color: red; }`)
+    await write('src/data.json', `{}`)
+    await write('src/types.ts', `export type Project = { id: string }`)
+    await write('node_modules/pkg/index.js', `export const ext = 1`)
+
+    expect(resolveCode('src/Page.tsx')).toEqual([
+      'src/api/projects.ts',
+      'src/hooks/useProjects.js',
+      'src/services/helper.mjs',
+      'src/Panel.vue',
+    ])
+  })
+
+  it('resolveCodeImports follows barrel re-exports to API modules while keeping mixed barrels', async () => {
+    await write('src/Page.tsx', `
+      import { getProject } from './api'
+      import { logout } from './auth'
+      export default () => <div />
+    `)
+    await write('src/api/index.ts', `
+      export { getProject } from './projects'
+      export { unused } from './other'
+    `)
+    await write('src/api/projects.ts', `export const getProject = (id: string) => fetch('/api/projects/' + id)`)
+    await write('src/api/other.ts', `export const unused = () => fetch('/api/other')`)
+    await write('src/auth/index.ts', `
+      export const API_BASE = '/api'
+      export { logout } from './logout'
+    `)
+    await write('src/auth/logout.ts', `export const logout = () => fetch('/api/auth/logout', { method: 'POST' })`)
+
+    expect(resolveCode('src/Page.tsx')).toEqual([
+      'src/api/projects.ts',
+      'src/auth/index.ts',
+      'src/auth/logout.ts',
+    ])
   })
 })

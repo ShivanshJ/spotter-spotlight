@@ -81,31 +81,45 @@ function latencyOf(events: SpotterEvent[]): ReportData['latency'] {
   return sorted.length ? { p50: percentile(sorted, 50), p95: percentile(sorted, 95), samples: sorted.length } : undefined
 }
 
-// A run or a confirm offer reaches its action; a revealed control counts on its page.
+// A run, call or confirm offer reaches its action; a revealed control counts on its page.
 function actionReached(e: SpotterEvent): string | undefined {
-  if (e.responseType === 'run') return e.actionName
+  if (e.responseType === 'run' || e.responseType === 'call') return e.actionName
   if (e.responseType === 'offer' && e.offered?.length === 1 && !e.offered[0].routePath) return e.offered[0].actionName
   return e.element && e.routePath ? `${e.element} on ${e.routePath}` : undefined
 }
 
+function errorLabels(events: SpotterEvent[]): string[] {
+  const labels: string[] = []
+  for (const event of events) {
+    if (event.error) labels.push(event.error)
+    for (const result of event.toolResults ?? []) {
+      if (!result.ok) labels.push(`tool ${result.action}: ${result.error ?? `HTTP ${result.status}`}`)
+    }
+  }
+  return labels
+}
+
 export function buildReport(events: SpotterEvent[], skippedLines = 0, graph?: Graph): ReportData {
-  const byType = { navigate: 0, run: 0, offer: 0, answer: 0, unhandled: 0, error: 0 }
+  const byType = { navigate: 0, run: 0, call: 0, offer: 0, answer: 0, unhandled: 0, error: 0 }
   for (const e of events) if (e.responseType in byType) byType[e.responseType]++
   const times = events.map(e => e.ts).filter((t): t is string => !!t).sort()
-  const unanswered = events.filter(e => e.responseType === 'unhandled' && !e.error)
+  const unanswered = events.filter(e => (e.responseType === 'unhandled' || e.notFound === true) && !e.error)
   const reached = new Set(events.map(e => e.routePath))
+  const total = events.filter(e => !(e.round && e.round > 1)).length
+  const errors = countBy(errorLabels(events), { keyOf: label => label })
+  const failed = events.filter(e => e.responseType === 'error' || !!e.error || (e.toolResults ?? []).some(r => !r.ok)).length
   return {
-    total: events.length,
+    total,
     skippedLines,
     from: times[0],
     to: times[times.length - 1],
     byType,
     couldntHelp: unanswered.length,
-    failed: events.filter(e => e.responseType === 'error' || !!e.error).length,
+    failed,
     unhandled: unansweredQuestions(unanswered),
     destinations: countBy(events, { keyOf: e => e.routePath }),
     actions: countBy(events, { keyOf: actionReached }),
-    errors: countBy(events, { keyOf: e => e.error }),
+    errors,
     days: countBy(events, { keyOf: e => e.ts?.slice(0, 10) }).sort((a, b) => a.label.localeCompare(b.label)),
     latency: latencyOf(events),
     unreached: graph?.pages.filter(p => p.hidden !== true && !reached.has(p.path)).map(p => p.path),

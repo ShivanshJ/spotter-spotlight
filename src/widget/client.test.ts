@@ -32,8 +32,25 @@ describe('sendQuery', () => {
     expect(result).toEqual(mockResponse)
   })
 
-  it('throws on non-ok response', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500 }))
-    await expect(sendQuery('/api/spotter', { query: 'test', url: 'https://app.com' })).rejects.toThrow('500')
+  it('throws on non-ok response including error body detail', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: () => Promise.resolve(JSON.stringify({ error: 'Invalid model name' })),
+    }))
+    await expect(sendQuery('/api/spotter', { query: 'test', url: 'https://app.com' }))
+      .rejects.toThrow('Spotter request failed (400): Invalid model name')
+  })
+
+  it('throws a timeout message when the proxy request aborts', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        const err = new Error('aborted')
+        err.name = 'AbortError'
+        reject(err)
+      })
+    })))
+    await expect(sendQuery('/api/spotter', { query: 'test', url: 'https://app.com' }, { timeoutMs: 20 }))
+      .rejects.toThrow('Spotter request timed out. Please try again.')
   })
 })

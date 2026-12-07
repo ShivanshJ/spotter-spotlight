@@ -293,3 +293,60 @@ describe('inspectApp barrel resolution and depth/file limits', () => {
     ])
   })
 })
+
+describe('inspectApp API discovery', () => {
+  it('walks non-JSX code imports from pages and shell and merges OpenAPI metadata', async () => {
+    await write('src/api/auth.ts', `export const signOut = () => fetch('/api/auth/logout', { method: 'POST' })`)
+    await write('src/api/projects.ts', `
+      const API_BASE = '/api'
+      export const listProjects = () => fetch(\`\${API_BASE}/projects\`)
+      export const getProject = (projectId: string) => fetch(\`\${API_BASE}/projects/details/\${projectId}\`)
+    `)
+    await write('src/hooks/useProjects.ts', `
+      import { listProjects, getProject } from '../api/projects'
+      export function useProjects() { return { listProjects, getProject } }
+    `)
+    await write('src/components/Shell.tsx', `
+      import { signOut } from '../api/auth'
+      export const Shell = () => <nav><button onClick={signOut}>Log out</button></nav>
+    `)
+    await write('src/pages/Projects.tsx', `
+      import { Shell } from '../components/Shell'
+      import { useProjects } from '../hooks/useProjects'
+      export default function Projects() { useProjects(); return <><Shell /><button>New</button></> }
+    `)
+    await write('src/pages/Settings.tsx', `
+      import { Shell } from '../components/Shell'
+      export default function Settings() { return <><Shell /><button>Save</button></> }
+    `)
+    await write('openapi.json', JSON.stringify({
+      openapi: '3.0.3',
+      paths: {
+        '/api/projects': {
+          get: {
+            operationId: 'listProjects',
+            summary: 'List every project',
+            responses: { '200': { description: 'Array of projects' } },
+          },
+        },
+      },
+    }))
+
+    const scan = inspectApp([
+      route('/projects', 'src/pages/Projects.tsx'),
+      route('/settings', 'src/pages/Settings.tsx'),
+    ], dir)
+
+    expect(scan.apis.map(a => ({
+      method: a.method,
+      url: a.url,
+      pages: a.pages,
+      description: a.description,
+      pathParams: a.pathParams,
+    }))).toEqual([
+      { method: 'GET', url: '/api/projects', pages: ['/projects'], description: 'List every project', pathParams: [] },
+      { method: 'GET', url: '/api/projects/details/{project_id}', pages: ['/projects'], description: undefined, pathParams: ['project_id'] },
+      { method: 'POST', url: '/api/auth/logout', pages: [], description: undefined, pathParams: [] },
+    ])
+  })
+})

@@ -80,6 +80,14 @@ def _choose_of(raw: dict[str, Any]) -> Decision:
     return {"type": "choose", "message": _text(raw.get("message")) or "Which one?", "choices": choices}
 
 
+def _inferred_decision_of(raw: dict[str, Any]) -> Decision | None:
+    if isinstance(raw.get("choices"), list):
+        message = _text(raw.get("message")) or _text(raw.get("choose"))
+        return _choose_of({**raw, "message": message})
+    say = _text(raw.get("say"))
+    return {"type": "say", "message": say} if say else None
+
+
 def _decision_of(raw: dict[str, Any]) -> Decision | None:
     kind = raw.get("type")
     if kind == "go":
@@ -90,7 +98,9 @@ def _decision_of(raw: dict[str, Any]) -> Decision | None:
         return _choose_of(raw)
     if kind == "say":
         return _say_of(raw)
-    return {"type": "off_topic"} if kind == "off_topic" else None
+    if kind == "off_topic":
+        return {"type": "off_topic"}
+    return _inferred_decision_of(raw)
 
 
 def parse_decision(raw: Any) -> Decision:

@@ -22,6 +22,7 @@ export interface FlowHighlighter {
 export interface FlowLocation {
   href: string
   assign(url: string): void
+  reload?: () => void
 }
 
 export interface FlowRunnerDeps {

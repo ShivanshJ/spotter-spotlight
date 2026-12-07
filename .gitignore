@@ -7,3 +7,5 @@ __pycache__/
 .DS_Store
 .vitest/
 .env.local
+docs/mvp-roadmap.md
+docs/superpowers/

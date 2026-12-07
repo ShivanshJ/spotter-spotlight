@@ -1,4 +1,4 @@
-import { trimText } from '../agent/text'
+import { inline, trimText } from '../agent/text'
 
 type Speaker = 'user' | 'assistant'
 
@@ -6,14 +6,28 @@ export interface ChoicesHandle {
   disable: () => void
 }
 
+export interface StepOutputDisplay {
+  label: string
+  preview: string
+  detail: string
+  failed?: boolean
+}
+
 export interface UIController {
   container: HTMLElement
   onSubmit: (handler: (query: string) => Promise<void>) => void
   showUser: (text: string) => void
   showMessage: (text: string) => void
+  showError: (text: string) => void
+  showWorking: (text?: string) => void
+  clearWorking: () => void
+  showStepOutput: (step: StepOutputDisplay) => void
   showChoices: (choices: { label: string }[], onPick: (index: number) => Promise<void>) => ChoicesHandle
   destroy: () => void
 }
+
+const DEFAULT_WORKING_TEXT = 'Working...'
+const STEP_ARROW = '>'
 
 export function createUI(): UIController {
   const container = document.createElement('div')
@@ -56,6 +70,7 @@ export function createUI(): UIController {
   })
 
   let submitHandler: ((query: string) => Promise<void>) | null = null
+  let workingEl: HTMLElement | null = null
 
   async function oneAtATime(task: () => Promise<void>): Promise<void> {
     input.disabled = true
@@ -63,6 +78,7 @@ export function createUI(): UIController {
     try {
       await task()
     } finally {
+      clearWorking()
       input.disabled = false
       submit.disabled = false
       input.focus()
@@ -78,18 +94,49 @@ export function createUI(): UIController {
     void oneAtATime(() => handler(query))
   })
 
-  function appendBubble(speaker: Speaker, node: Node): void {
+  function scrollToBottom(): void {
+    messages.scrollTop = messages.scrollHeight
+  }
+
+  function clearWorking(): void {
+    workingEl?.remove()
+    workingEl = null
+  }
+
+  function showWorking(text = DEFAULT_WORKING_TEXT): void {
+    if (!workingEl) {
+      workingEl = document.createElement('div')
+      workingEl.setAttribute('data-spotter-working', '')
+      workingEl.setAttribute('role', 'status')
+    }
+    workingEl.textContent = text
+    messages.appendChild(workingEl)
+    scrollToBottom()
+  }
+
+  function appendBubble(speaker: Speaker, node: Node): HTMLElement {
+    clearWorking()
     const bubble = document.createElement('div')
     bubble.setAttribute('data-spotter-bubble', speaker)
     bubble.appendChild(node)
     messages.appendChild(bubble)
-    messages.scrollTop = messages.scrollHeight
+    scrollToBottom()
+    return bubble
   }
 
-  function textNode(text: string): HTMLElement {
-    const span = document.createElement('span')
-    span.textContent = text
-    return span
+  function showError(text: string): void {
+    const bubble = appendBubble('assistant', textNode(text))
+    bubble.setAttribute('data-spotter-error', 'true')
+  }
+
+  function showStepOutput(step: StepOutputDisplay): void {
+    const details = buildStepElement(step)
+    if (workingEl && workingEl.parentNode === messages) {
+      messages.insertBefore(details, workingEl)
+    } else {
+      messages.appendChild(details)
+    }
+    scrollToBottom()
   }
 
   function choiceList(choices: { label: string }[], onPick: (index: number) => Promise<void>): { list: HTMLElement; handle: ChoicesHandle } {
@@ -121,11 +168,53 @@ export function createUI(): UIController {
     onSubmit(handler) { submitHandler = handler },
     showUser(text) { appendBubble('user', textNode(text)) },
     showMessage(text) { appendBubble('assistant', textNode(text)) },
+    showError,
+    showWorking,
+    clearWorking,
+    showStepOutput,
     showChoices(choices, onPick) {
       const { list, handle } = choiceList(choices, onPick)
       appendBubble('assistant', list)
       return handle
     },
-    destroy() { container.remove() },
+    destroy() {
+      clearWorking()
+      container.remove()
+    },
   }
+}
+
+function textNode(text: string): HTMLElement {
+  const span = document.createElement('span')
+  span.textContent = text
+  return span
+}
+
+function buildStepElement(step: StepOutputDisplay): HTMLDetailsElement {
+  const details = document.createElement('details')
+  details.setAttribute('data-spotter-step', '')
+  if (step.failed) details.setAttribute('data-spotter-step-failed', 'true')
+
+  const summary = document.createElement('summary')
+  summary.setAttribute('data-spotter-step-summary', '')
+
+  const preview = document.createElement('span')
+  preview.setAttribute('data-spotter-step-preview', '')
+  preview.textContent = inline(`${step.label}: ${step.preview}`)
+
+  const arrow = document.createElement('span')
+  arrow.setAttribute('data-spotter-step-arrow', '')
+  arrow.setAttribute('aria-hidden', 'true')
+  arrow.textContent = STEP_ARROW
+
+  summary.appendChild(preview)
+  summary.appendChild(arrow)
+
+  const body = document.createElement('pre')
+  body.setAttribute('data-spotter-step-body', '')
+  body.textContent = step.detail
+
+  details.appendChild(summary)
+  details.appendChild(body)
+  return details
 }

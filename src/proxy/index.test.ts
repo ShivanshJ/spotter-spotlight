@@ -7,7 +7,6 @@ vi.mock('../llm/client', async importOriginal => ({ ...(await importOriginal<obj
 vi.mock('../agent/model', () => ({ askAgent: vi.fn() }))
 
 import { askAgent } from '../agent/model'
-import { MODEL_FAILED } from '../agent/respond'
 import { loadConformanceGraph, readConformanceJson } from '../test-helpers/conformance'
 import { createDevProxy, createSpotterProxy, EMPTY_QUERY, PROCESSING_FAILED } from './index'
 import type { Page } from '../graph/schema'
@@ -79,16 +78,16 @@ describe('createSpotterProxy', () => {
     expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('session lookup failed'))
   })
 
-  it('tells the developer to re-run analyze for a pre-release config', async () => {
-    const { response, event } = await ask(question, { config: { version: '1', routes: [], actions: [] } })
+  it('errors and logs the cause for an invalid config', async () => {
+    const { response, event } = await ask(question, { config: { version: '2', pages: [] } })
     expect(response).toEqual({ type: 'error', message: PROCESSING_FAILED })
-    expect(event.error).toContain('Re-run `spotter-sdk analyze`')
+    expect(event.error).toContain('Unsupported graph version "2"')
   })
 
-  it('answers with MODEL_FAILED and logs the cause when the model call fails', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'failed', error: '401 bad key' })
+  it('surfaces the model error to the client and logs the cause when the model call fails', async () => {
+    vi.mocked(askAgent).mockResolvedValue({ type: 'failed', error: '401 bad key', status: 401 })
     const { response, event } = await ask(question)
-    expect(response).toEqual({ type: 'error', message: MODEL_FAILED })
+    expect(response).toEqual({ type: 'error', message: 'AI request failed (401): bad key' })
     expect(event).toMatchObject({ responseType: 'error', error: '401 bad key' })
   })
 

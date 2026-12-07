@@ -29,7 +29,7 @@ export const analyzeCommand: Command = {
   summary: "Map your app's pages into spotter.config.json",
   flags: {
     '--output': 'value', '--routes': 'list', '--exclude': 'list', '--dry-run': 'boolean', '--json': 'boolean',
-    '--no-llm': 'boolean', '--model': 'value', '--locale': 'value',
+    '--no-llm': 'boolean', '--model': 'value', '--locale': 'value', '--openapi': 'value', '--preview': 'boolean',
   },
   options: `
   --output <path>           Config file to write (default: <root>/${CONFIG_FILE})
@@ -40,7 +40,9 @@ export const analyzeCommand: Command = {
   --json                    Dry run with JSON output (for scripts and coding agents)
   --no-llm                  Don't call an LLM, even if a key is set
   --model <name>            Model for page descriptions and keywords (default: ${DEFAULT_MODEL})
-  --locale <code>           Translation files to read button labels from (default: en; "none" to skip)`,
+  --locale <code>           Translation files to read button labels from (default: en; "none" to skip)
+  --openapi <file>          OpenAPI/Swagger JSON file to discover API actions from
+  --preview                 Write a static HTML visual map preview next to the config`,
 
   async run({ flags, rootDir }) {
     const outputPath = path.resolve(flags.value('--output') ?? path.join(rootDir, CONFIG_FILE))
@@ -60,6 +62,8 @@ export const analyzeCommand: Command = {
       dryRun,
       json,
       locale: flags.value('--locale'),
+      openapi: flags.value('--openapi'),
+      preview: flags.has('--preview'),
     })
   },
 }

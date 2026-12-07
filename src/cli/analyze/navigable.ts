@@ -22,7 +22,9 @@ export function ruleVerdict(route: Pick<InspectedRoute, 'path' | 'resourceOnly'>
 
 export function nameVerdict(routePath: string): Verdict | null {
   const segments = routePath.toLowerCase().split('/').filter(Boolean)
+  const hasParam = segments.some(s => s.startsWith(':'))
   for (const segment of segments) {
+    if (segment === 'maintenance' && hasParam) continue
     for (const [pattern, note] of NAME_HINTS) {
       if (pattern.test(segment)) return { navigable: false, hiddenReason: `${note} (guessed from the path)` }
     }

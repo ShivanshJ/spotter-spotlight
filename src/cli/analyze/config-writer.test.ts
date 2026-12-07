@@ -79,10 +79,10 @@ describe('writeGraph', () => {
 
   it('replaces a file that does not parse, with a warning', async () => {
     await fsp.mkdir(path.dirname(outputPath), { recursive: true })
-    await fsp.writeFile(outputPath, JSON.stringify({ version: '1', routes: [] }))
+    await fsp.writeFile(outputPath, JSON.stringify({ version: '2', pages: [] }))
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     await write([draft('/')])
-    expect(log.mock.calls[0][0]).toMatch(/^! Replacing .*spotter\.config\.json: This config was written by a pre-release/)
+    expect(log.mock.calls[0][0]).toMatch(/^! Replacing .*spotter\.config\.json: Unsupported graph version "2"/)
     expect((await readFile()).pages).toHaveLength(1)
   })
 
@@ -499,5 +499,69 @@ describe('hasReviewedPages', () => {
     expect(await hasReviewedPages(outputPath)).toBe(false)
     await editFile(raw => { raw.pages[0].description = 'Pay bills' })
     expect(await hasReviewedPages(outputPath)).toBe(true)
+  })
+})
+
+describe('writeGraph request actions', () => {
+  const logoutBtn: Control = { key: 'logoutButton', selector: '#logout', label: 'Log out', role: 'button' }
+  const markReadBtn: Control = { key: 'markAllReadButton', selector: '#read', label: 'Mark all read', role: 'button' }
+  const exportBtn: Control = { key: 'exportCsv', selector: '#csv', label: 'Export CSV', role: 'button' }
+
+  const signOutApi = {
+    name: 'sign_out',
+    description: 'Sign out of your account',
+    keywords: ['logout', 'log out'],
+    run: 'request',
+    readOnly: false,
+    request: { method: 'POST' as const, url: '/api/auth/logout', after: 'reload' },
+  }
+  const markReadApi = {
+    name: 'mark_all_read',
+    description: 'Mark all notifications as read',
+    run: 'request',
+    readOnly: false,
+    request: { method: 'POST' as const, url: '/api/notifications/read-all' },
+  }
+
+  it('writes request actions and suppresses redundant click actions for logout and matching operations', async () => {
+    const result = await writeGraph([
+      draft('/inbox', {
+        controls: [markReadBtn, exportBtn],
+        doing: { mark_all_read_button: 'Mark all read', export_csv: 'Export CSV' },
+      }),
+    ], {
+      outputPath,
+      rootDir: '/app',
+      shell: {
+        controls: [logoutBtn],
+        pages: ['/inbox'],
+        files: [],
+        forms: [],
+        controlDescriptions: {},
+        doing: { logout_button: 'Log out of your account' },
+        formActions: [],
+      },
+      apiActions: [signOutApi, markReadApi],
+    })
+    expect(result.newActions).toBe(3)
+    expect(result.graph.actions.map(a => [a.name, a.run])).toEqual([
+      ['sign_out', 'request'],
+      ['mark_all_read', 'request'],
+      ['export_csv', 'click'],
+    ])
+  })
+
+  it('preserves hand-edited request actions on re-run without duplicating by method and URL', async () => {
+    await writeGraph([draft('/inbox')], { outputPath, rootDir: '/app', apiActions: [signOutApi] })
+    await editFile(raw => {
+      const action = (raw.actions as Record<string, unknown>[])[0]
+      action.name = 'custom_logout'
+      action.description = 'Hand-edited logout'
+    })
+    const second = await writeGraph([draft('/inbox')], { outputPath, rootDir: '/app', apiActions: [signOutApi] })
+    expect(second.newActions).toBe(0)
+    expect(second.graph.actions).toEqual([
+      expect.objectContaining({ name: 'custom_logout', description: 'Hand-edited logout', run: 'request' }),
+    ])
   })
 })

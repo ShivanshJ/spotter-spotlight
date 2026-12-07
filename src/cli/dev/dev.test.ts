@@ -170,4 +170,75 @@ describe('spotter-sdk dev', () => {
       rootDir: dir, configPath: path.join(dir, 'missing.json'), llm: { config: { apiKey: 'k' } }, quiet: true,
     })).rejects.toThrow('Run `spotter-sdk analyze` first')
   })
+
+  it('proxies /__spotter/api-proxy/* to --api and passes apiBaseUrl to the widget', async () => {
+    const apiServer = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ url: req.url, host: req.headers.host, method: req.method }))
+    })
+    const apiPort = await listen(apiServer)
+    const appPort = (app.address() as net.AddressInfo).port
+    const llmPort = (llm.address() as net.AddressInfo).port
+    const devWithApi = await startDevServer({
+      rootDir: dir,
+      configPath: path.join(dir, 'spotter.config.json'),
+      llm: { config: { apiKey: 'k', baseURL: `http://127.0.0.1:${llmPort}/v1` } },
+      target: `http://127.0.0.1:${appPort}`,
+      api: `http://127.0.0.1:${apiPort}/v2`,
+      port: 0,
+      widgetFile: path.join(dir, 'widget.js'),
+      quiet: true,
+    })
+    devWithApi.on('connection', c => sockets.add(c))
+    const baseUrl = `http://127.0.0.1:${(devWithApi.address() as net.AddressInfo).port}`
+
+    try {
+      const js = await (await fetch(`${baseUrl}/__spotter/widget.js`)).text()
+      expect(js).toContain('apiBaseUrl: "/__spotter/api-proxy"')
+
+      const apiRes = await (await fetch(`${baseUrl}/__spotter/api-proxy/api/policies?limit=5`)).json()
+      expect(apiRes).toEqual({ url: '/v2/api/policies?limit=5', host: `127.0.0.1:${apiPort}`, method: 'GET' })
+
+      const pageHtml = await (await fetch(`${baseUrl}/`)).text()
+      expect(pageHtml).toContain('<script src="/__spotter/widget.js" defer></script>')
+    } finally {
+      await new Promise(r => devWithApi.close(r))
+      await new Promise(r => apiServer.close(r))
+    }
+  })
+
+  it('falls back to app.apiBaseUrl from spotter.config.json when --api is omitted', async () => {
+    const apiServer = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, path: req.url }))
+    })
+    const apiPort = await listen(apiServer)
+    const cfgPath = path.join(dir, 'api-base.config.json')
+    await fsp.writeFile(cfgPath, JSON.stringify({
+      version: '1',
+      app: { apiBaseUrl: `http://127.0.0.1:${apiPort}` },
+      pages: [{ path: '/billing', description: 'Billing' }],
+    }))
+    const appPort = (app.address() as net.AddressInfo).port
+    const llmPort = (llm.address() as net.AddressInfo).port
+    const devWithConfigApi = await startDevServer({
+      rootDir: dir,
+      configPath: cfgPath,
+      llm: { config: { apiKey: 'k', baseURL: `http://127.0.0.1:${llmPort}/v1` } },
+      target: `http://127.0.0.1:${appPort}`,
+      port: 0,
+      widgetFile: path.join(dir, 'widget.js'),
+      quiet: true,
+    })
+    devWithConfigApi.on('connection', c => sockets.add(c))
+    const baseUrl = `http://127.0.0.1:${(devWithConfigApi.address() as net.AddressInfo).port}`
+
+    try {
+      const apiRes = await (await fetch(`${baseUrl}/__spotter/api-proxy/api/policies`)).json()
+      expect(apiRes).toEqual({ ok: true, path: '/api/policies' })
+    } finally {
+      await new Promise(r => devWithConfigApi.close(r))
+      await new Promise(r => apiServer.close(r))
+    }
+  })
 })

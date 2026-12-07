@@ -72,4 +72,23 @@ describe('report', () => {
     const { events } = readEvents(line({ query: 'delete it', responseType: 'offer', offered: [{ actionName: 'delete_project' }] }))
     expect(buildReport(events).actions).toEqual([{ label: 'delete_project', count: 1 }])
   })
+
+  it('counts notFound answers as unhandled, avoids double-counting tool follow-up rounds, and records tool failures', () => {
+    const { events } = readEvents([
+      line({ query: 'mine policies', responseType: 'answer', notFound: true, message: "I couldn't find that" }),
+      line({ query: 'list repos', responseType: 'call', actionName: 'list_repos' }),
+      line({
+        query: 'list repos',
+        responseType: 'answer',
+        round: 2,
+        toolResults: [{ action: 'list_repos', ok: false, status: 200, error: 'Expected JSON, got HTML' }],
+      }),
+    ].join('\n'))
+    const data = buildReport(events)
+    expect(data.total).toBe(2)
+    expect(data.couldntHelp).toBe(1)
+    expect(data.failed).toBe(1)
+    expect(data.unhandled[0].label).toBe('mine policies')
+    expect(data.errors).toEqual([{ label: 'tool list_repos: Expected JSON, got HTML', count: 1 }])
+  })
 })

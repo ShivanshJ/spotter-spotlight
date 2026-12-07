@@ -1,6 +1,6 @@
 """The actions the agent may run this request. Mirrors ``src/agent/actions.ts``."""
 
-from .graph import GraphAction, presses_element
+from .graph import GraphAction, is_request_action, presses_element
 from .lookup import Located, find_element
 from .steps import PressTarget
 from .types import ActionManifest
@@ -73,13 +73,25 @@ def press_target(view: GraphView, action: GraphAction) -> PressTarget | None:
     return PressTarget(intended, page)
 
 
+def is_request_runnable(view: GraphView, action: GraphAction) -> bool:
+    """A request action is runnable from any page unless its owning page is hidden or denied by routeFilter."""
+    if not is_request_action(action) or action.request is None:
+        return False
+    return not action.page or action.page not in view.denied_patterns
+
+
 def runnable_actions(view: GraphView, manifest: list[ActionManifest] | None = None) -> list[GraphAction]:
     """Only the manifest's declared fields are read, so nothing else a page registers can leak through.
     A browser action takes its wording and UI location from the file action of the same name.
     A repeated name replaces the earlier registration, which keeps its position.
-    Click and form actions the user can reach follow, in file order; a registered action of the same name wins."""
+    Request, click and form actions the user can reach follow, in file order;
+    a registered action of the same name wins."""
     file_actions = view.graph.actions
     by_name = {m.name: m for m in manifest or []}
     registered = [_merge(m, next((a for a in file_actions if a.name == m.name), None)) for m in by_name.values()]
-    clicks = [a for a in file_actions if a.name not in by_name and press_target(view, a) is not None]
-    return [*registered, *clicks]
+    file_runnable = [
+        a
+        for a in file_actions
+        if a.name not in by_name and (is_request_runnable(view, a) or press_target(view, a) is not None)
+    ]
+    return [*registered, *file_runnable]

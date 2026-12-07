@@ -1,5 +1,5 @@
 import { findElement, type Located } from '../graph/lookup'
-import { pressesElement, type GraphAction } from '../graph/schema'
+import { isRequestAction, pressesElement, type GraphAction } from '../graph/schema'
 import type { PressTarget } from './steps'
 import type { ActionManifest } from './types'
 import { currentContext, pageContext, pageOfPattern, type View } from './view'
@@ -58,14 +58,22 @@ export function pressTarget(view: View, action: GraphAction): PressTarget | null
   return same ? { located: here, fills: [] } : { located: intended, page, fills: [] }
 }
 
+// A request action is runnable from any page unless its owning page is hidden or denied by routeFilter.
+export function isRequestRunnable(view: View, action: GraphAction): boolean {
+  if (!isRequestAction(action) || !action.request) return false
+  return !action.page || !view.deniedPatterns.has(action.page)
+}
+
 // Only the manifest's declared fields are read, so nothing else a page registers can leak through.
 // A browser action takes its wording and UI location from the file action of the same name.
 // A repeated name replaces the earlier registration, which keeps its position.
-// Click and form actions the user can reach follow, in file order; a registered action of the same name wins.
+// Request, click and form actions the user can reach follow, in file order; a registered action of the same name wins.
 export function runnableActions(view: View, manifest: ActionManifest[] = []): GraphAction[] {
   const fileActions = view.graph.actions
   const byName = new Map(manifest.map(m => [m.name, m]))
   const registered = [...byName.values()].map(m => merge(m, fileActions.find(a => a.name === m.name)))
-  const clicks = fileActions.filter(a => !byName.has(a.name) && pressTarget(view, a) !== null)
-  return [...registered, ...clicks]
+  const fileRunnable = fileActions.filter(
+    a => !byName.has(a.name) && (isRequestRunnable(view, a) || pressTarget(view, a) !== null),
+  )
+  return [...registered, ...fileRunnable]
 }

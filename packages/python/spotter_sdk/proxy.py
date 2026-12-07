@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from .analytics import AnalyticsHandler, SpotterEvent, emit_event, noop_analytics
-from .answer import AgentInput, answer_message, parse_history, parse_manifest
+from .analytics import AnalyticsHandler, SpotterEvent, ToolResultSummary, emit_event, noop_analytics
+from .answer import AgentInput, answer_message, parse_history, parse_manifest, parse_observations
+from .decide import NOT_FOUND
 from .graph import Graph, Page, load_graph, parse_graph
 from .llm_client import LLMConfig, create_llm_client
 from .text import cut_text, trim_text
@@ -24,6 +25,22 @@ PROCESSING_FAILED = "Something went wrong. Please try again."
 EMPTY_QUERY = "Ask me where to go or what to do."
 _MAX_FIELD_CHARS = 2000
 _MAX_ROLE_CHARS = 100
+_MAX_LOG_MESSAGE_CHARS = 500
+
+
+def _response_message(response: dict[str, Any]) -> str | None:
+    msg = response.get("message")
+    return cut_text(msg, _MAX_LOG_MESSAGE_CHARS) if isinstance(msg, str) and msg else None
+
+
+def _summarize_tool_results(observations: list[Any]) -> list[ToolResultSummary]:
+    out: list[ToolResultSummary] = []
+    for obs in observations:
+        summary: ToolResultSummary = {"action": obs.action, "ok": obs.ok, "status": obs.status}
+        if obs.error:
+            summary["error"] = cut_text(obs.error, _MAX_LOG_MESSAGE_CHARS)
+        out.append(summary)
+    return out
 
 _logger = logging.getLogger("spotter_sdk")
 
@@ -115,18 +132,30 @@ def create_spotter_proxy(options: SpotterProxyOptions) -> Handler:
             return {"type": "answer", "message": EMPTY_QUERY}
         try:
             graph = await graphs.get()
+            observations = parse_observations(body.get("observations"))
             request_input = AgentInput(
                 query=event["query"],
                 url=event["url"],
                 history=parse_history(body.get("history")),
                 actions=parse_manifest(body.get("actions")),
+                observations=observations,
                 allow=await _allowed_pages(graph, route_filter, request),
                 model=llm.model,
+                timeout_ms=llm.timeout_ms,
             )
             answer = await answer_message(client, graph, request_input)
             response = answer["response"]
             fields = {k: answer.get(k) for k in ("latencyMs", "routePath", "actionName", "element", "offered", "error")}
-            await emit_event(analytics, _finished(event, {"responseType": response["type"], **fields}))
+            extra: dict[str, Any] = {}
+            msg = _response_message(response)
+            if msg:
+                extra["message"] = msg
+            if response["type"] == "answer" and response.get("message") == NOT_FOUND:
+                extra["notFound"] = True
+            if observations:
+                extra["round"] = len(observations) + 1
+                extra["toolResults"] = _summarize_tool_results(observations)
+            await emit_event(analytics, _finished(event, {"responseType": response["type"], **fields, **extra}))
             return response
         except Exception as err:
             detail = str(err) or type(err).__name__

@@ -6,8 +6,8 @@ from spotter_sdk.actions import runnable_actions
 from spotter_sdk.decide import parse_decision
 from spotter_sdk.graph import parse_graph
 from spotter_sdk.js_json import js_stringify
-from spotter_sdk.respond import MODEL_FAILED, RespondContext, check_args, respond
-from spotter_sdk.types import ActionManifest
+from spotter_sdk.respond import MODEL_FAILED, MODEL_TIMED_OUT, RespondContext, check_args, format_model_error, respond
+from spotter_sdk.types import ActionManifest, ToolObservation
 from spotter_sdk.view import build_view
 from tests.helpers import read_conformance_json
 
@@ -35,13 +35,37 @@ def test_respond_cases(case):
     assert _json_text(respond(parse_decision(case["decision"]), context)) == _json_text(case["expected"])
 
 
-def test_a_failed_model_call_is_an_error_with_the_cause():
+def test_a_failed_model_call_is_an_error_with_the_cause_status_or_timeout():
     view = build_view(parse_graph({"version": "1", "pages": []}))
     context = RespondContext(view=view, query="x", actions=[], file_actions=[])
     assert respond({"type": "failed", "error": "400 bad"}, context) == {
-        "response": {"type": "error", "message": MODEL_FAILED},
+        "response": {"type": "error", "message": "AI request failed: 400 bad"},
         "error": "400 bad",
     }
+    assert respond({"type": "failed", "error": "400 invalid model", "status": 400}, context) == {
+        "response": {"type": "error", "message": "AI request failed (400): invalid model"},
+        "error": "400 invalid model",
+    }
+    assert respond({"type": "failed", "error": "LLM request timed out after 20s", "timedOut": True}, context) == {
+        "response": {"type": "error", "message": MODEL_TIMED_OUT},
+        "error": "LLM request timed out after 20s",
+    }
+    redacted = respond(
+        {"type": "failed", "error": "Invalid key sk-1234567890abcdef and Bearer secret_tok", "status": 401}, context
+    )
+    assert redacted["response"] == {
+        "type": "error",
+        "message": "AI request failed (401): Invalid key [redacted] and [redacted]",
+    }
+
+
+def test_format_model_error_handles_status_only_blank_and_truncation():
+    assert format_model_error({"type": "failed", "error": "400", "status": 400}) == "AI request failed (400)."
+    assert format_model_error({"type": "failed", "error": "400: bad param", "status": 400}) == (
+        "AI request failed (400): bad param"
+    )
+    assert format_model_error({"type": "failed", "error": "  \n\t  "}) == MODEL_FAILED
+    assert format_model_error({"type": "failed", "error": "x" * 250}) == f"AI request failed: {'x' * 200}"
 
 
 def _respond_in(view, decision):
@@ -84,3 +108,268 @@ def test_navigates_as_usual_when_the_in_place_control_shares_its_id_with_another
 def test_numbers_become_text_as_javascript_writes_them(value, text):
     action = ActionManifest.model_validate({"name": "a", "description": "A", "params": {"s": {"type": "string"}}})
     assert check_args(action, {"s": value}).args == {"s": text}
+
+
+def test_surface_id_fallback_resolves_single_locatable_control():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/metrics", "title": "Metrics"}],
+            "surfaces": [
+                {
+                    "id": "filter_file_paths",
+                    "on": ["/metrics"],
+                    "elements": [{"id": "enter_regex", "label": "Enter regex pattern", "role": "textbox"}],
+                }
+            ],
+        }
+    )
+    view = build_view(graph, "https://app.com/metrics")
+    decision = {"type": "go", "page": "/metrics", "element": "filter_file_paths", "message": "Here's the regex input."}
+    res = respond(decision, RespondContext(view=view, query="highlight", actions=[], file_actions=[]))
+    assert res["routePath"] == "/metrics"
+    assert res["element"] == "enter_regex"
+    assert res["response"]["message"] == "Here's the regex input."
+    assert res["response"]["steps"] == [
+        {
+            "selector": 'role=textbox[name="Enter regex pattern"]',
+            "description": "Enter regex pattern",
+            "interactionType": "none",
+        }
+    ]
+
+
+def test_surface_id_fallback_does_not_resolve_multi_control_surface():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/metrics", "title": "Metrics"}],
+            "surfaces": [
+                {
+                    "id": "toolbar",
+                    "on": ["/metrics"],
+                    "elements": [
+                        {"id": "a", "label": "A", "role": "button"},
+                        {"id": "b", "label": "B", "role": "button"},
+                    ],
+                }
+            ],
+        }
+    )
+    view = build_view(graph, "https://app.com/metrics")
+    decision = {"type": "go", "page": "/metrics", "element": "toolbar", "message": "Here it is."}
+    res = respond(decision, RespondContext(view=view, query="toolbar", actions=[], file_actions=[]))
+    assert "element" not in res
+    assert res["response"]["message"] == "You're already on Metrics."
+
+
+def test_navigates_to_concrete_path_matching_allowed_dynamic_route():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/dashboard"}, {"path": "/projects/:projectId", "title": "Project"}],
+            "actions": [
+                {
+                    "name": "list_projects",
+                    "description": "List projects",
+                    "run": "request",
+                    "request": {"method": "GET", "url": "/api/projects"},
+                }
+            ],
+        }
+    )
+    view = build_view(graph, "https://app.com/dashboard")
+    decision = {"type": "go", "page": "/projects/proj_hindenburg", "message": "Opening Project Hindenburg."}
+    ctx = RespondContext(view=view, query="open project", actions=graph.actions, file_actions=graph.actions)
+    res = respond(decision, ctx)
+    assert res["routePath"] == "/projects/:projectId"
+    assert res["response"]["type"] == "navigate"
+    assert res["response"]["path"] == "/projects/proj_hindenburg"
+    assert res["response"]["message"] == "Opening Project Hindenburg."
+
+
+def test_concrete_dynamic_go_rejected_when_route_is_denied():
+    graph = parse_graph({"version": "1", "pages": [{"path": "/dashboard"}, {"path": "/projects/:projectId"}]})
+    view = build_view(graph, "https://app.com/dashboard", lambda p: p.path != "/projects/:projectId")
+    res = _respond_in(view, {"type": "go", "page": "/projects/proj_99"})
+    assert res["response"]["type"] == "answer"
+
+
+def _request_graph():
+    return parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/dashboard"}, {"path": "/projects/:projectId"}],
+            "actions": [
+                {
+                    "name": "get_project_details",
+                    "description": "Get details for a project",
+                    "run": "request",
+                    "readOnly": True,
+                    "page": "/projects/:projectId",
+                    "params": {
+                        "project_id": {"type": "string"},
+                        "verbose": {"type": "boolean"},
+                    },
+                    "required": ["project_id"],
+                    "request": {"method": "GET", "url": "/api/projects/details/{project_id}"},
+                },
+                {
+                    "name": "search_projects",
+                    "description": "Search projects",
+                    "run": "request",
+                    "params": {"term": {"type": "string"}, "page": {"type": "number"}},
+                    "request": {"method": "GET", "url": "/api/projects?active=1", "query": {"q": "term"}},
+                },
+                {
+                    "name": "set_theme",
+                    "description": "Set theme",
+                    "run": "request",
+                    "params": {"theme": {"type": "string", "enum": ["light", "dark"]}},
+                    "required": ["theme"],
+                    "request": {
+                        "method": "PATCH",
+                        "url": "/api/preferences",
+                        "staticBody": {"source": "chat"},
+                        "headers": {"X-App": "spotter"},
+                    },
+                },
+                {
+                    "name": "sign_out",
+                    "description": "Sign out",
+                    "run": "request",
+                    "request": {"method": "POST", "url": "/api/auth/logout", "after": "reload"},
+                },
+                {
+                    "name": "delete_project",
+                    "description": "Delete a project",
+                    "run": "request",
+                    "confirm": True,
+                    "params": {"project_id": {"type": "string"}},
+                    "required": ["project_id"],
+                    "request": {"method": "DELETE", "url": "/api/projects/{project_id}"},
+                },
+            ],
+        }
+    )
+
+
+def test_request_get_builds_encoded_url_and_query():
+    graph = _request_graph()
+    view = build_view(graph, "https://app.com/dashboard")
+    ctx = RespondContext(view=view, query="details", actions=graph.actions, file_actions=graph.actions)
+    decision = {"type": "do", "action": "get_project_details", "args": {"project_id": "proj 1", "verbose": True}}
+    res = respond(decision, ctx)
+    assert res["actionName"] == "get_project_details"
+    assert res["response"] == {
+        "type": "call",
+        "calls": [
+            {
+                "id": "call_1",
+                "action": "get_project_details",
+                "args": {"project_id": "proj 1", "verbose": True},
+                "method": "GET",
+                "url": "/api/projects/details/proj%201?verbose=true",
+                "readOnly": True,
+            }
+        ],
+    }
+
+
+def test_request_get_appends_mapped_and_default_query_to_existing_query():
+    graph = _request_graph()
+    view = build_view(graph, "https://app.com/dashboard")
+    ctx = RespondContext(view=view, query="search", actions=graph.actions, file_actions=graph.actions)
+    res = respond({"type": "do", "action": "search_projects", "args": {"term": "a b", "page": 2}}, ctx)
+    assert res["response"]["calls"][0]["url"] == "/api/projects?active=1&q=a+b&page=2"
+
+
+def test_request_patch_merges_static_body_and_omits_absent_after():
+    graph = _request_graph()
+    view = build_view(graph, "https://app.com/dashboard")
+    ctx = RespondContext(view=view, query="dark mode on", actions=graph.actions, file_actions=graph.actions)
+    decision = {"type": "do", "action": "set_theme", "args": {"theme": "dark"}, "message": "Switching to dark mode."}
+    res = respond(decision, ctx)
+    assert res["response"] == {
+        "type": "call",
+        "message": "Switching to dark mode.",
+        "calls": [
+            {
+                "id": "call_1",
+                "action": "set_theme",
+                "args": {"theme": "dark"},
+                "method": "PATCH",
+                "url": "/api/preferences",
+                "body": {"source": "chat", "theme": "dark"},
+                "headers": {"X-App": "spotter"},
+                "readOnly": False,
+                "message": "Switching to dark mode.",
+            }
+        ],
+    }
+
+
+def test_request_post_keeps_after_reload():
+    graph = _request_graph()
+    view = build_view(graph, "https://app.com/dashboard")
+    ctx = RespondContext(view=view, query="sign out", actions=graph.actions, file_actions=graph.actions)
+    res = respond({"type": "do", "action": "sign_out", "args": {}}, ctx)
+    assert res["response"]["calls"][0]["after"] == "reload"
+
+
+def test_request_confirm_wraps_call_reply_in_offer():
+    graph = _request_graph()
+    view = build_view(graph, "https://app.com/dashboard")
+    ctx = RespondContext(view=view, query="delete p1", actions=graph.actions, file_actions=graph.actions)
+    res = respond({"type": "do", "action": "delete_project", "args": {"project_id": "p1"}}, ctx)
+    assert res["response"]["type"] == "offer"
+    assert res["response"]["message"] == "Delete a project?"
+    assert res["response"]["choices"][0]["label"] == "Yes"
+    assert res["response"]["choices"][0]["reply"]["type"] == "call"
+    assert res["response"]["choices"][0]["reply"]["calls"][0]["url"] == "/api/projects/p1"
+
+
+@pytest.mark.parametrize("bad_id", [".", ".."])
+def test_request_rejects_traversal_path_params(bad_id):
+    graph = _request_graph()
+    view = build_view(graph, "https://app.com/dashboard")
+    ctx = RespondContext(view=view, query="hack", actions=graph.actions, file_actions=graph.actions)
+    res = respond({"type": "do", "action": "get_project_details", "args": {"project_id": bad_id}}, ctx)
+    assert res["response"]["type"] == "answer"
+
+
+def test_request_stops_at_max_tool_rounds():
+    graph = _request_graph()
+    view = build_view(graph, "https://app.com/dashboard")
+    observations = [
+        ToolObservation(
+            call_id=f"call_{i + 1}",
+            action="get_project_details",
+            args={"project_id": "p1"},
+            ok=True,
+            status=200,
+        )
+        for i in range(5)
+    ]
+    ctx = RespondContext(
+        view=view, query="details", actions=graph.actions, file_actions=graph.actions, observations=observations
+    )
+    res = respond({"type": "do", "action": "get_project_details", "args": {"project_id": "p1"}}, ctx)
+    assert res["response"]["type"] == "answer"
+    assert "maximum number of lookups" in res["response"]["message"]
+
+
+def test_choose_deduplicates_identical_call_choices():
+    graph = _request_graph()
+    view = build_view(graph, "https://app.com/dashboard")
+    ctx = RespondContext(view=view, query="sign out", actions=graph.actions, file_actions=graph.actions)
+    decision = {
+        "type": "choose",
+        "message": "Sign out?",
+        "choices": [
+            {"type": "do", "action": "sign_out", "args": {}, "label": "Sign out"},
+            {"type": "do", "action": "sign_out", "args": {}, "label": "Log out"},
+        ],
+    }
+    res = respond(decision, ctx)
+    assert len(res["response"]["choices"]) == 1

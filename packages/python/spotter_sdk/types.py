@@ -3,10 +3,15 @@
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+from typing_extensions import NotRequired, TypedDict
 
-from .graph import Identifier, Param, StrictModel
+from .graph import HttpMethod, Identifier, Param, StrictModel
 
 MAX_TURNS = 6
+MAX_TOOL_ROUNDS = 5
+
+FieldValue = str | int | float | bool
 
 
 class ActionManifest(StrictModel):
@@ -28,8 +33,39 @@ class Turn(BaseModel):
     text: str
 
 
+class CallRequest(TypedDict):
+    id: str
+    action: str
+    args: dict[str, FieldValue]
+    method: HttpMethod
+    url: str
+    body: NotRequired[dict[str, Any]]
+    headers: NotRequired[dict[str, str]]
+    readOnly: bool
+    after: NotRequired[str]
+    message: NotRequired[str]
+
+
+class CallReply(TypedDict):
+    type: Literal["call"]
+    calls: list[CallRequest]
+    message: NotRequired[str]
+
+
+class ToolObservation(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, strict=True)
+
+    call_id: str
+    action: str
+    args: dict[str, Any] = Field(default_factory=dict)
+    ok: bool
+    status: int | float = 0
+    data: Any = None
+    error: str | None = None
+
+
 class AgentQuery(StrictModel):
-    """``history`` and ``actions`` stay raw: the endpoint drops a bad turn or entry instead of failing the query."""
+    """``history``, ``actions`` and ``observations`` stay raw: the endpoint drops a bad entry instead of failing."""
 
     query: str
     url: str
@@ -37,3 +73,4 @@ class AgentQuery(StrictModel):
     role: str | None = None
     history: list[Any] = Field(default_factory=list)
     actions: list[Any] = Field(default_factory=list)
+    observations: list[Any] = Field(default_factory=list)

@@ -17,9 +17,9 @@ Pages:
       controls: add_rule_button "Add rule" (button)
 
 Shared controls:
-  app_shell (every page): Sidebar
+  surface app_shell (every page): Sidebar
       controls: projects_link "Projects" (link → /projects); account "Account" (button, opens account_menu)
-  account_menu:
+  surface account_menu:
       controls: billing_item "Billing" (menuitem → /settings/billing); log_out "Log out" (menuitem)
 
 Actions:

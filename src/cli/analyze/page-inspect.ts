@@ -7,6 +7,16 @@ import path from 'path'
 import { readText } from '../files'
 import { snakeCase } from '../../graph/ids'
 import { dialogOpener, extractControls, formOf, type Control, type Form } from './analyzers/extract'
+import {
+  dedupeApiCandidates,
+  extractApiCallsFromSource,
+  extractBackendRoutes,
+  extractFileEnv,
+  extractOpenApiCandidates,
+  mergeFileEnvs,
+  type ApiCandidate,
+  type FileEnv,
+} from './analyzers/apis'
 import { detectSemantics, type ComponentSemantics } from './analyzers/semantics'
 import type { DiscoveredRoute } from './analyzers/types'
 import { translatorFor, type Translations } from './i18n'
@@ -19,6 +29,7 @@ export type InspectOptions = {
   maxFilesPerPage?: number
   resolver?: ModuleResolver
   semantics?: ComponentSemantics
+  openapi?: string
 }
 
 // UI several pages show, scanned once: `files` are the components its controls come from, `pages` the pages that import them.
@@ -28,7 +39,7 @@ export type SurfaceScan = { controls: Control[]; forms: Form[]; pages: string[];
 // through its opener) and `pages` the pages that show the opener. `main` is the file with the most controls, which names the surface.
 export type SharedScan = SurfaceScan & { main: string; on: string[] | undefined }
 
-export type AppScan = { pages: InspectedRoute[]; shell: SurfaceScan | null; shared: SharedScan[] }
+export type AppScan = { pages: InspectedRoute[]; shell: SurfaceScan | null; shared: SharedScan[]; apis: ApiCandidate[] }
 
 export type InspectedRoute = DiscoveredRoute & {
   files: string[]
@@ -40,6 +51,8 @@ export type InspectedRoute = DiscoveredRoute & {
 
 const DEFAULT_MAX_DEPTH = 4
 const DEFAULT_MAX_FILES_PER_PAGE = 30
+const API_WALK_MAX_DEPTH = 3
+const API_MAX_FILES_PER_SCOPE = 40
 const MAX_FILE_BYTES = 200_000
 
 export class SourceReader {
@@ -224,11 +237,85 @@ export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: 
   const groups = sharedGroups(importers, routes.length)
   const skip = new Set([...shellFiles, ...groups.flatMap(g => g.files), ...dialogFiles])
   const pages = routes.map(r => inspectPage(r, { ...baseWalk, skip }, context))
-  return {
-    pages,
-    shell: shellOf({ walks, shellFiles }, context),
-    shared: [...groups.flatMap(g => sharedOf(g, context) ?? []), ...[...dialogFiles].map(file => dialogOf(file, walks, context))],
+  const shell = shellOf({ walks, shellFiles }, context)
+  const shared = [...groups.flatMap(g => sharedOf(g, context) ?? []), ...[...dialogFiles].map(file => dialogOf(file, walks, context))]
+  const apis = collectAppApis({ pages, shell, shared, shellFiles, sharedFiles: skip }, baseWalk, options.openapi)
+  return { pages, shell, shared, apis }
+}
+
+type ApiCollectionInput = {
+  pages: InspectedRoute[]
+  shell: SurfaceScan | null
+  shared: SharedScan[]
+  shellFiles: Set<string>
+  sharedFiles: Set<string>
+}
+
+function codeFilesFrom(seeds: string[], walk: FileWalk): string[] {
+  const resolveCode = walk.resolver.resolveCodeImports
+  const skip = walk.skip ?? new Set<string>()
+  const files = [...new Set(seeds)]
+  if (!resolveCode) return files
+  let frontier = [...files]
+  for (let depth = 0; depth < walk.maxDepth && frontier.length; depth++) {
+    const next: string[] = []
+    for (const file of frontier) {
+      for (const imported of resolveCode(file, walk.rootDir, walk.reader)) {
+        if (files.length >= walk.maxFilesPerPage) return files
+        if (files.includes(imported) || skip.has(imported)) continue
+        files.push(imported)
+        next.push(imported)
+      }
+    }
+    frontier = next
   }
+  return files
+}
+
+type ApiFileScanContext = {
+  pagePaths: string[]
+  cache: Map<string, ApiCandidate[]>
+  reader: SourceReader
+  sharedEnv: FileEnv
+}
+
+function apisInFiles(files: string[], ctx: ApiFileScanContext): ApiCandidate[] {
+  const out: ApiCandidate[] = []
+  for (const file of files) {
+    if (!ctx.cache.has(file)) ctx.cache.set(file, extractApiCallsFromSource(ctx.reader.read(file), file, ctx.sharedEnv))
+    for (const candidate of ctx.cache.get(file)!) {
+      out.push(ctx.pagePaths.length > 0 ? { ...candidate, pages: ctx.pagePaths } : candidate)
+    }
+  }
+  return out
+}
+
+function collectAppApis(input: ApiCollectionInput, baseWalk: FileWalk, openapiPath?: string): ApiCandidate[] {
+  const apiWalk: FileWalk = {
+    ...baseWalk,
+    maxDepth: API_WALK_MAX_DEPTH,
+    maxFilesPerPage: API_MAX_FILES_PER_SCOPE,
+  }
+  const scopes: { files: string[]; pagePaths: string[] }[] = input.pages.map(page => ({
+    files: codeFilesFrom(page.files, { ...apiWalk, skip: input.sharedFiles }),
+    pagePaths: [page.path],
+  }))
+  if (input.shellFiles.size > 0) {
+    scopes.push({ files: codeFilesFrom([...input.shellFiles], apiWalk), pagePaths: [] })
+  }
+  for (const surface of input.shared) {
+    scopes.push({ files: codeFilesFrom(surface.files, apiWalk), pagePaths: surface.pages })
+  }
+  const allFiles = [...new Set(scopes.flatMap(s => s.files))]
+  const sharedEnv = mergeFileEnvs(allFiles.map(file => extractFileEnv(baseWalk.reader.read(file))))
+  const cache = new Map<string, ApiCandidate[]>()
+  const collected: ApiCandidate[] = []
+  for (const scope of scopes) {
+    collected.push(...apisInFiles(scope.files, { pagePaths: scope.pagePaths, cache, reader: baseWalk.reader, sharedEnv }))
+  }
+  collected.push(...extractOpenApiCandidates(baseWalk.rootDir, openapiPath))
+  collected.push(...extractBackendRoutes(baseWalk.rootDir, baseWalk.reader))
+  return dedupeApiCandidates(collected)
 }
 
 function inspectPage(route: DiscoveredRoute, walk: FileWalk, context: ScanContext): InspectedRoute {

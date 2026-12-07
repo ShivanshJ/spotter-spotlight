@@ -19,6 +19,11 @@ export type View = {
   opened: Set<string>
   surfacesWith: Map<string, string[]>
   current: { page: Page; pattern: string }
+  // Pages hidden or denied by routeFilter; used to gate request actions without blocking unfilled dynamic routes.
+  deniedPatterns: Set<string>
+  // Allowed dynamic pages whose params weren't in the current URL, so concrete paths discovered via API can navigate to them.
+  dynamicPages: Page[]
+  staticPaths: Set<string>
 }
 export type ViewOptions = { url?: string; allow?: (page: Page) => boolean }
 
@@ -109,13 +114,19 @@ export function buildView(graph: Graph, options: ViewOptions = {}): View {
   const staticPaths = new Set(graph.pages.map(p => p.path).filter(p => !isDynamic(p)))
   const concrete = concreteFor(graph, pathname, staticPaths)
   const shown = graph.pages.map(p => p.hidden !== true && (!options.allow || options.allow(p)))
+  const deniedPatterns = new Set(graph.pages.filter((_, i) => !shown[i]).map(p => p.path))
   const trimmed = withoutUnseenLinks(graph, new Set(graph.pages.filter((_, i) => shown[i]).map(p => p.path)))
   const patternOf = new Map<string, string>()
   const collected: Page[] = []
+  const dynamicPages: Page[] = []
   trimmed.pages.forEach((page, i) => {
     if (!shown[i]) return
     const path = concrete(page.path)
-    if (path === null || patternOf.has(path)) return
+    if (path === null) {
+      if (isDynamic(page.path) && !page.path.includes('*')) dynamicPages.push(page)
+      return
+    }
+    if (patternOf.has(path)) return
     if (isDynamic(page.path) && staticPaths.has(path)) return
     patternOf.set(path, page.path)
     collected.push(concretePage(page, path, concrete))
@@ -127,6 +138,9 @@ export function buildView(graph: Graph, options: ViewOptions = {}): View {
     opened: openedSurfaces(graph),
     surfacesWith: surfacesWithElements(graph),
     current: currentOf(trimmed, pathname, concrete),
+    deniedPatterns,
+    dynamicPages,
+    staticPaths,
   }
 }
 

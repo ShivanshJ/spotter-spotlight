@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { respond, MODEL_FAILED } from './respond'
+import { parseDecision } from './decide'
+import { respond, MODEL_TIMED_OUT } from './respond'
 import { buildView, type View } from './view'
 import { parseGraph } from '../graph/load'
 import { loadConformanceGraph } from '../test-helpers/conformance'
@@ -8,10 +9,17 @@ const go = (page: string, element: string) => ({ type: 'go' as const, page, elem
 const respondIn = (view: View, decision: ReturnType<typeof go>) => respond(decision, { view, query: 'x', actions: [], fileActions: [] })
 
 describe('respond', () => {
-  it('turns a failed model call into an error with the cause', () => {
+  it('turns a failed model call into a visible error with the cause, status, or timeout', () => {
     const view = buildView(parseGraph({ version: '1', pages: [] }), {})
-    expect(respond({ type: 'failed', error: '400 bad' }, { view, query: 'x', actions: [], fileActions: [] }))
-      .toEqual({ response: { type: 'error', message: MODEL_FAILED }, error: '400 bad' })
+    const ctx = { view, query: 'x', actions: [], fileActions: [] }
+    expect(respond({ type: 'failed', error: '400 bad' }, ctx))
+      .toEqual({ response: { type: 'error', message: 'AI request failed: 400 bad' }, error: '400 bad' })
+    expect(respond({ type: 'failed', error: '400 invalid model', status: 400 }, ctx))
+      .toEqual({ response: { type: 'error', message: 'AI request failed (400): invalid model' }, error: '400 invalid model' })
+    expect(respond({ type: 'failed', error: 'LLM request timed out after 20s', timedOut: true }, ctx))
+      .toEqual({ response: { type: 'error', message: MODEL_TIMED_OUT }, error: 'LLM request timed out after 20s' })
+    expect(respond({ type: 'failed', error: 'Invalid key sk-1234567890abcdef and Bearer secret_tok', status: 401 }, ctx).response)
+      .toEqual({ type: 'error', message: 'AI request failed (401): Invalid key [redacted] and [redacted]' })
   })
   it('navigates as usual when the user is on a page the view leaves out', () => {
     const options = { url: 'https://app.com/alerts', allow: (p: { path: string }) => p.path !== '/alerts' }
@@ -45,6 +53,209 @@ describe('respond', () => {
     it('keeps the fixed text when the control it describes is not in the map', () => {
       expect(said({ element: 'made_up', message: 'Add Rule is highlighted.' }))
         .toMatchObject({ response: { message: "You're already on Rules." } })
+    })
+  })
+
+  describe('surface id fallback and dynamic concrete navigation', () => {
+    it('resolves a surface id to its sole locatable control instead of dropping it', () => {
+      const graph = parseGraph({
+        version: '1',
+        pages: [{ path: '/metrics', title: 'Metrics' }],
+        surfaces: [{
+          id: 'filter_file_paths',
+          on: ['/metrics'],
+          elements: [{ id: 'enter_regex', label: 'Enter regex pattern', role: 'textbox' }],
+        }],
+      })
+      const view = buildView(graph, { url: 'https://app.com/metrics' })
+      const res = respond(
+        { type: 'go', page: '/metrics', element: 'filter_file_paths', message: "Here's the regex input." },
+        { view, query: 'highlight something', actions: [], fileActions: [] },
+      )
+      expect(res).toMatchObject({
+        routePath: '/metrics',
+        element: 'enter_regex',
+        response: { type: 'navigate', message: "Here's the regex input.", steps: [{ selector: 'role=textbox[name="Enter regex pattern"]' }] },
+      })
+    })
+
+    it('navigates to a concrete path matching an allowed dynamic route discovered via API', () => {
+      const graph = parseGraph({
+        version: '1',
+        pages: [{ path: '/dashboard' }, { path: '/projects/:projectId', title: 'Project' }],
+        actions: [{
+          name: 'list_projects',
+          description: 'List projects',
+          run: 'request',
+          request: { method: 'GET', url: '/api/projects' },
+        }],
+      })
+      const view = buildView(graph, { url: 'https://app.com/dashboard' })
+      const res = respond(
+        { type: 'go', page: '/projects/proj_hindenburg', message: 'Opening Project Hindenburg.' },
+        { view, query: 'open project hindenburg', actions: graph.actions, fileActions: graph.actions },
+      )
+      expect(res).toMatchObject({
+        routePath: '/projects/:projectId',
+        response: { type: 'navigate', path: '/projects/proj_hindenburg', message: 'Opening Project Hindenburg.' },
+      })
+    })
+  })
+
+  describe('choose shorthand and missing required args', () => {
+    it('parses choose shorthand without type and preserves the clarifying question when choices lack required args', () => {
+      const graph = parseGraph({
+        version: '1',
+        pages: [{ path: '/rules', title: 'Rules' }],
+        actions: [
+          {
+            name: 'create_mine_policies',
+            description: 'Create suggested policies for a repository',
+            run: 'request',
+            params: { repository_id: { type: 'string' } },
+            required: ['repository_id'],
+            request: { method: 'POST', url: '/api/suggested-policies/mine-policies/{repository_id}' },
+          },
+          {
+            name: 'get_mine_policies',
+            description: 'Retrieve suggested policies for a repository',
+            run: 'request',
+            readOnly: true,
+            params: { repository_id: { type: 'string' } },
+            required: ['repository_id'],
+            request: { method: 'GET', url: '/api/suggested-policies/mine-policies/{repository_id}' },
+          },
+        ],
+      })
+      const decision = parseDecision({
+        choose: 'Would you like to create or retrieve suggested policies for a repository?',
+        choices: [
+          { type: 'do', action: 'create_mine_policies', args: { repository_id: '' }, label: 'Create' },
+          { type: 'do', action: 'get_mine_policies', args: { repository_id: '' }, label: 'Retrieve' },
+        ],
+      })
+      const view = buildView(graph, { url: 'https://app.com/rules' })
+      const res = respond(decision, { view, query: 'can you mine policies', actions: graph.actions, fileActions: graph.actions })
+      expect(res).toEqual({
+        response: {
+          type: 'answer',
+          message: 'Would you like to create or retrieve suggested policies for a repository?',
+        },
+      })
+    })
+  })
+
+  describe('request actions', () => {
+    const graph = parseGraph({
+      version: '1',
+      pages: [{ path: '/dashboard' }, { path: '/projects/:projectId' }],
+      actions: [
+        {
+          name: 'get_project_details',
+          description: 'Get details for a project',
+          run: 'request',
+          readOnly: true,
+          page: '/projects/:projectId',
+          params: { project_id: { type: 'string' }, verbose: { type: 'boolean' } },
+          required: ['project_id'],
+          request: { method: 'GET', url: '/api/projects/details/{project_id}' },
+          returns: 'Project details',
+        },
+        {
+          name: 'set_theme',
+          description: 'Change theme',
+          run: 'request',
+          params: { theme: { enum: ['light', 'dark'] } },
+          required: ['theme'],
+          request: { method: 'PATCH', url: '/api/preferences', staticBody: { source: 'chat' } },
+        },
+        {
+          name: 'delete_project',
+          description: 'Delete a project',
+          run: 'request',
+          confirm: true,
+          params: { project_id: { type: 'string' } },
+          required: ['project_id'],
+          request: { method: 'DELETE', url: '/api/projects/{project_id}' },
+        },
+      ],
+    })
+    const view = buildView(graph, { url: 'https://app.com/dashboard' })
+
+    it('builds a GET CallReply with encoded path params and query params', () => {
+      const res = respond(
+        { type: 'do', action: 'get_project_details', args: { project_id: 'proj 1', verbose: true } },
+        { view, query: 'details', actions: graph.actions, fileActions: graph.actions },
+      )
+      expect(res).toMatchObject({
+        actionName: 'get_project_details',
+        response: {
+          type: 'call',
+          calls: [{
+            id: 'call_1',
+            action: 'get_project_details',
+            method: 'GET',
+            url: '/api/projects/details/proj%201?verbose=true',
+            readOnly: true,
+          }],
+        },
+      })
+    })
+
+    it('builds a PATCH CallReply merging staticBody with dynamic args', () => {
+      const res = respond(
+        { type: 'do', action: 'set_theme', args: { theme: 'dark' }, message: 'Switching to dark mode.' },
+        { view, query: 'dark mode on', actions: graph.actions, fileActions: graph.actions },
+      )
+      expect(res.response).toEqual({
+        type: 'call',
+        message: 'Switching to dark mode.',
+        calls: [{
+          id: 'call_1',
+          action: 'set_theme',
+          args: { theme: 'dark' },
+          method: 'PATCH',
+          url: '/api/preferences',
+          body: { source: 'chat', theme: 'dark' },
+          readOnly: false,
+          message: 'Switching to dark mode.',
+        }],
+      })
+    })
+
+    it('wraps a confirm request action in an offer', () => {
+      const res = respond(
+        { type: 'do', action: 'delete_project', args: { project_id: 'p1' } },
+        { view, query: 'delete p1', actions: graph.actions, fileActions: graph.actions },
+      )
+      expect(res.response).toMatchObject({
+        type: 'offer',
+        message: 'Delete a project?',
+        choices: [{ label: 'Yes', reply: { type: 'call', calls: [{ method: 'DELETE', url: '/api/projects/p1' }] } }],
+      })
+    })
+
+    it('rejects path traversal params like ".."', () => {
+      const res = respond(
+        { type: 'do', action: 'get_project_details', args: { project_id: '..' } },
+        { view, query: 'hack', actions: graph.actions, fileActions: graph.actions },
+      )
+      expect(res.response.type).toBe('answer')
+    })
+
+    it('stops issuing calls once MAX_TOOL_ROUNDS observations have been collected', () => {
+      const observations = Array.from({ length: 5 }, (_, i) => ({
+        callId: `call_${i + 1}`,
+        action: 'get_project_details',
+        args: { project_id: 'p1' },
+        ok: true,
+        status: 200,
+      }))
+      const res = respond(
+        { type: 'do', action: 'get_project_details', args: { project_id: 'p1' } },
+        { view, query: 'details', actions: graph.actions, fileActions: graph.actions, observations },
+      )
+      expect(res.response.type).toBe('answer')
     })
   })
 })

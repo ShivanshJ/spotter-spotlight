@@ -1,6 +1,8 @@
 import pytest
 
+from spotter_sdk.actions import is_request_runnable, runnable_actions
 from spotter_sdk.graph import parse_graph
+from spotter_sdk.types import ActionManifest
 from spotter_sdk.view import build_view, path_of_pattern
 from tests.helpers import read_conformance_json
 
@@ -51,3 +53,59 @@ def test_no_url_gives_an_empty_current_page():
 def test_path_of_pattern_fills_from_the_view():
     view = build_view(GRAPH, "https://app.com/projects/42")
     assert path_of_pattern(view, "/projects/:projectId/settings") == "/projects/42/settings"
+
+
+def test_view_tracks_denied_patterns_dynamic_pages_and_static_paths():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [
+                {"path": "/dashboard"},
+                {"path": "/projects/:projectId"},
+                {"path": "/docs/*"},
+                {"path": "/admin", "hidden": True},
+                {"path": "/secret/:id"},
+            ],
+        }
+    )
+    view = build_view(graph, "https://app.com/dashboard", lambda p: p.path != "/secret/:id")
+    assert view.denied_patterns == {"/admin", "/secret/:id"}
+    assert [p.path for p in view.dynamic_pages] == ["/projects/:projectId"]
+    assert view.static_paths == {"/dashboard", "/admin"}
+
+
+def test_parameterized_request_action_respects_route_filter_and_manifest_precedence():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/dashboard"}, {"path": "/projects/:projectId"}, {"path": "/admin", "hidden": True}],
+            "actions": [
+                {
+                    "name": "get_project_details",
+                    "description": "Get details",
+                    "run": "request",
+                    "page": "/projects/:projectId",
+                    "params": {"project_id": {"type": "string"}},
+                    "request": {"method": "GET", "url": "/api/projects/{project_id}"},
+                },
+                {
+                    "name": "admin_reset",
+                    "description": "Admin reset",
+                    "run": "request",
+                    "page": "/admin",
+                    "request": {"method": "POST", "url": "/api/admin/reset"},
+                },
+            ],
+        }
+    )
+    allowed_view = build_view(graph, "https://app.com/dashboard")
+    assert is_request_runnable(allowed_view, graph.actions[0]) is True
+    assert is_request_runnable(allowed_view, graph.actions[1]) is False
+    assert [a.name for a in runnable_actions(allowed_view)] == ["get_project_details"]
+
+    denied_view = build_view(graph, "https://app.com/dashboard", lambda p: p.path != "/projects/:projectId")
+    assert runnable_actions(denied_view) == []
+
+    override = ActionManifest.model_validate({"name": "get_project_details", "description": "Browser override"})
+    merged = runnable_actions(allowed_view, [override])
+    assert len(merged) == 1 and merged[0].run is None

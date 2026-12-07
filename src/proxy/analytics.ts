@@ -1,15 +1,21 @@
 import fs from 'fs/promises'
 import path from 'path'
 
+export type ToolResultSummary = { action: string; ok: boolean; status: number; error?: string }
+
 // One line of the event log. Fields are only ever added, so old logs stay readable.
 export type SpotterEvent = {
   type: 'query'
   query: string
-  responseType: 'navigate' | 'run' | 'offer' | 'answer' | 'unhandled' | 'error'
+  responseType: 'navigate' | 'run' | 'call' | 'offer' | 'answer' | 'unhandled' | 'error'
   url: string
   role?: string
   ts?: string          // ISO time the answer was sent
   latencyMs?: number   // time spent choosing the answer, mostly the LLM call
+  message?: string     // assistant text shown to the user
+  notFound?: boolean   // true when the reply fell back to the not-found message
+  round?: number       // tool-loop turn number (>1 for follow-ups after browser tool calls)
+  toolResults?: ToolResultSummary[]  // outcomes of browser tool calls fed into this turn
   routePath?: string   // page chosen, as written in the graph (e.g. /projects/:projectId)
   actionName?: string  // action chosen
   element?: string     // control a navigate reveals

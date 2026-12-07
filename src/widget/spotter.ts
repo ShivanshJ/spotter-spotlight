@@ -1,14 +1,25 @@
-import { createUI } from './ui'
+import { createUI, type ChoicesHandle, type StepOutputDisplay } from './ui'
 import { NavigatorController } from './navigator'
-import { sendQuery } from './client'
+import { sendQuery, SpotterRequestError } from './client'
 import { createFlowStore } from './flow-store'
 import { waitForElement } from './element-waiter'
 import { createFlowRunner } from './flow-runner'
 import type { FlowEvent, FlowLocation, FlowMode, FlowRunner } from './flow-runner'
 import { createActionRegistry, type ActionRegistry, type BrowserAction } from './actions'
-import type { ChoicesHandle } from './ui'
 import { createConversation, matchReply } from './conversation'
-import type { AgentQuery, AgentResponse, Choice, NavigateReply, RunReply } from '../agent/types'
+import { executeCall, isSafeRelativeUrl, type RequestRunnerOptions } from './request-runner'
+import {
+  MAX_TOOL_ROUNDS,
+  type AgentQuery,
+  type AgentResponse,
+  type CallReply,
+  type CallRequest,
+  type Choice,
+  type NavigateReply,
+  type RunReply,
+  type ToolObservation,
+  type Turn,
+} from '../agent/types'
 
 export interface SpotterInitOptions {
   proxyUrl: string
@@ -17,6 +28,8 @@ export interface SpotterInitOptions {
   onUnhandled?: (query: string) => void
   mode?: FlowMode
   onFlowEvent?: (event: FlowEvent) => void
+  apiBaseUrl?: string
+  fetch?: typeof fetch
 }
 
 export interface SpotterEnvironment {
@@ -25,23 +38,51 @@ export interface SpotterEnvironment {
   waitTimeoutMs?: number
 }
 
+const STEP_NOT_FOUND = "I couldn't find that on this page, so I can't point to it. My map of the app may be out of date."
+const UNREACHABLE = "Couldn't reach Spotter. Check your connection."
+const DEFAULT_DONE_MESSAGE = 'Done.'
+
 interface Instance {
   ui: ReturnType<typeof createUI>
   navigator: NavigatorController
   runner: FlowRunner
+  location: FlowLocation
 }
 
-function safely(handler: ((event: FlowEvent) => void) | undefined): (event: FlowEvent) => void {
-  return (event) => {
-    try {
-      handler?.(event)
-    } catch {
-      return
-    }
+type Reply = NavigateReply | RunReply | CallReply
+type NonCallResponse = Exclude<AgentResponse, CallReply>
+
+export function createSpotter(getEnvironment: () => SpotterEnvironment) {
+  let instance: Instance | null = null
+  const registry = createActionRegistry()
+
+  return {
+    init(options: SpotterInitOptions): void {
+      if (instance) return
+
+      const env = getEnvironment()
+      const navigator = new NavigatorController()
+      const ui = createUI()
+      const runner = buildRunner(options, { navigator, ui }, env)
+      instance = { ui, navigator, runner, location: env.location }
+      document.body.appendChild(ui.container)
+
+      ui.onSubmit(createChat(instance, options, registry))
+      void runner.resume()
+    },
+
+    action(action: BrowserAction): void {
+      registry.register(action)
+    },
+
+    destroy(): void {
+      instance?.runner.cancel()
+      instance?.navigator.clear()
+      instance?.ui.destroy()
+      instance = null
+    },
   }
 }
-
-const STEP_NOT_FOUND = "I couldn't find that on this page, so I can't point to it. My map of the app may be out of date."
 
 function buildRunner(options: SpotterInitOptions, parts: Pick<Instance, 'navigator' | 'ui'>, env: SpotterEnvironment): FlowRunner {
   const { navigator, ui } = parts
@@ -60,16 +101,13 @@ function buildRunner(options: SpotterInitOptions, parts: Pick<Instance, 'navigat
   })
 }
 
-type Reply = NavigateReply | RunReply
-
-// The model sees what the user saw, so a later "the second one" can be read from history.
-function offerText(message: string, choices: Choice[]): string {
-  return [message, ...choices.map((choice, i) => `${i + 1}. ${choice.label}`)].join('\n')
-}
-
 function createChat(instance: Instance, options: SpotterInitOptions, registry: ActionRegistry) {
-  const { ui, runner } = instance
+  const { ui, runner, location } = instance
   const conversation = createConversation()
+  const runnerOptions: RequestRunnerOptions = {
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.apiBaseUrl !== undefined ? { apiBaseUrl: options.apiBaseUrl } : {}),
+  }
   let activeChoices: ChoicesHandle | null = null
 
   function clearOffer(): void {
@@ -83,13 +121,88 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     conversation.record({ role: 'assistant', text })
   }
 
-  async function perform(reply: Reply): Promise<void> {
-    if (reply.type === 'navigate') {
-      say(reply.message)
-      void runner.start(reply.steps)
+  function sayError(text: string): void {
+    ui.showError(text)
+    conversation.record({ role: 'assistant', text })
+  }
+
+  function buildQuery(text: string, history: Turn[]): AgentQuery {
+    return {
+      query: text,
+      url: location.href,
+      sessionToken: options.sessionToken?.(),
+      role: options.role,
+      history,
+      actions: registry.manifest(),
+    }
+  }
+
+  async function executeBatch(calls: CallRequest[]): Promise<ToolObservation[]> {
+    const results: ToolObservation[] = []
+    for (const call of calls) {
+      results.push(await executeCall(call, runnerOptions))
+    }
+    return results
+  }
+
+  async function handleNonCall(response: NonCallResponse, query: string): Promise<void> {
+    switch (response.type) {
+      case 'navigate':
+        say(response.message)
+        void runner.start(response.steps)
+        return
+      case 'run':
+        say(await registry.run(response.action, response.args))
+        return
+      case 'offer': return offer(response.message, response.choices)
+      case 'answer': return say(response.message)
+      case 'unhandled': return unhandled(response.message, query)
+      case 'error': return sayError(response.message)
+    }
+  }
+
+  async function runCallLoop(initial: CallReply, baseQuery: AgentQuery): Promise<void> {
+    const observations: ToolObservation[] = []
+    let current: AgentResponse = initial
+    let rounds = 0
+
+    while (current.type === 'call') {
+      if (current.calls.length === 0 || rounds >= MAX_TOOL_ROUNDS) {
+        say(current.message ?? DEFAULT_DONE_MESSAGE)
+        return
+      }
+      ui.showWorking(workingText(current))
+      const batch = await executeBatch(current.calls)
+      for (const obs of batch) ui.showStepOutput(formatStepOutput(obs))
+      const post = afterAction(current, batch)
+      if (post) {
+        say(post.message)
+        triggerAfter(location, post.after)
+        return
+      }
+      observations.push(...batch)
+      rounds += 1
+      ui.showWorking()
+      current = await sendQuery(options.proxyUrl, { ...baseQuery, observations: [...observations] })
+    }
+
+    await handleNonCall(current, baseQuery.query)
+  }
+
+  async function dispatch(response: AgentResponse, query: AgentQuery): Promise<void> {
+    if (response.type === 'call') {
+      await runCallLoop(response, query)
       return
     }
-    say(await registry.run(reply.action, reply.args))
+    await handleNonCall(response, query.query)
+  }
+
+  async function perform(reply: Reply, query: AgentQuery): Promise<void> {
+    try {
+      await dispatch(reply, query)
+    } catch (err) {
+      sayError(transportError(err))
+    }
   }
 
   function userSaid(text: string): void {
@@ -99,9 +212,10 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
 
   async function pick(choice: Choice): Promise<void> {
     if (!conversation.offer().includes(choice)) return
+    const query = buildQuery(choice.label, conversation.history())
     ui.showUser(choice.label)
     userSaid(choice.label)
-    return perform(choice.reply)
+    return perform(choice.reply, query)
   }
 
   function offer(message: string, choices: Choice[]): void {
@@ -113,76 +227,92 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
 
   function unhandled(message: string, query: string): void {
     if (!options.onUnhandled) return say(message)
+    ui.clearWorking()
     conversation.record({ role: 'assistant', text: message })
     options.onUnhandled(query)
   }
 
-  async function handle(response: AgentResponse, query: string): Promise<void> {
-    switch (response.type) {
-      case 'navigate':
-      case 'run': return perform(response)
-      case 'offer': return offer(response.message, response.choices)
-      case 'answer': return say(response.message)
-      case 'unhandled': return unhandled(response.message, query)
-      case 'error': return say(response.message)
-    }
-  }
-
   return async (text: string): Promise<void> => {
     ui.showUser(text)
+    const historyBefore = conversation.history()
     const match = matchReply(text, conversation.offer())
     if (match.kind === 'choice') {
       userSaid(text)
-      return perform(match.choice.reply)
+      return perform(match.choice.reply, buildQuery(text, historyBefore))
     }
     if (match.kind === 'cancel') {
       userSaid(text)
       return say('OK.')
     }
-    const body: AgentQuery = {
-      query: text,
-      url: window.location.href,
-      sessionToken: options.sessionToken?.(),
-      role: options.role,
-      history: conversation.history(),
-      actions: registry.manifest(),
-    }
+    const body = buildQuery(text, historyBefore)
     userSaid(text)
+    ui.showWorking()
     try {
-      await handle(await sendQuery(options.proxyUrl, body), text)
-    } catch {
-      say("Couldn't reach Spotter. Check your connection.")
+      const response = await sendQuery(options.proxyUrl, body)
+      await dispatch(response, body)
+    } catch (err) {
+      sayError(transportError(err))
     }
   }
 }
 
-export function createSpotter(getEnvironment: () => SpotterEnvironment) {
-  let instance: Instance | null = null
-  const registry = createActionRegistry()
+function workingText(reply: CallReply): string {
+  if (reply.message) return reply.message
+  const first = reply.calls[0]?.action
+  return first ? `Working · ${first}...` : 'Working...'
+}
 
-  return {
-    init(options: SpotterInitOptions): void {
-      if (instance) return
+function formatStepOutput(obs: ToolObservation): StepOutputDisplay {
+  const label = obs.ok ? obs.action : `${obs.action} (${obs.status || 'error'})`
+  const value = obs.ok ? obs.data : (obs.error ?? obs.data ?? `HTTP ${obs.status}`)
+  const compact = typeof value === 'string' ? value : (safeJson(value, false) || (obs.ok ? 'OK' : 'Failed'))
+  const pretty = typeof value === 'string' ? value : (safeJson(value, true) || compact)
+  return { label, preview: compact, detail: pretty, failed: !obs.ok }
+}
 
-      const navigator = new NavigatorController()
-      const ui = createUI()
-      const runner = buildRunner(options, { navigator, ui }, getEnvironment())
-      instance = { ui, navigator, runner }
-      document.body.appendChild(ui.container)
+function safeJson(value: unknown, pretty: boolean): string {
+  if (value === undefined) return ''
+  try {
+    return JSON.stringify(value, null, pretty ? 2 : undefined) ?? ''
+  } catch {
+    return String(value)
+  }
+}
 
-      ui.onSubmit(createChat(instance, options, registry))
-      void runner.resume()
-    },
+function transportError(err: unknown): string {
+  if (err instanceof SpotterRequestError) return err.message
+  return UNREACHABLE
+}
 
-    action(action: BrowserAction): void {
-      registry.register(action)
-    },
+function afterAction(reply: CallReply, observations: ToolObservation[]): { after: string; message: string } | null {
+  const lastCall = reply.calls.at(-1)
+  const lastObs = observations.at(-1)
+  if (!lastCall || !lastObs || !lastObs.ok || lastCall.readOnly || !lastCall.after) return null
+  const { after } = lastCall
+  if (after !== 'reload' && !isSafeRelativeUrl(after)) return null
+  return { after, message: reply.message ?? lastCall.message ?? DEFAULT_DONE_MESSAGE }
+}
 
-    destroy(): void {
-      instance?.runner.cancel()
-      instance?.navigator.clear()
-      instance?.ui.destroy()
-      instance = null
-    },
+function triggerAfter(location: FlowLocation, after: string): void {
+  if (after === 'reload') {
+    if (location.reload) location.reload()
+    else location.assign(location.href)
+    return
+  }
+  location.assign(after)
+}
+
+// The model sees what the user saw, so a later "the second one" can be read from history.
+function offerText(message: string, choices: Choice[]): string {
+  return [message, ...choices.map((choice, i) => `${i + 1}. ${choice.label}`)].join('\n')
+}
+
+function safely(handler: ((event: FlowEvent) => void) | undefined): (event: FlowEvent) => void {
+  return (event) => {
+    try {
+      handler?.(event)
+    } catch {
+      return
+    }
   }
 }

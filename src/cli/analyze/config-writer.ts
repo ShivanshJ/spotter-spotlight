@@ -1,7 +1,7 @@
 import fsp from 'fs/promises'
 import path from 'path'
 import { loadGraph, parseGraph } from '../../graph/load'
-import { ElementSchema, PageSchema, SurfaceSchema, type Graph, type GraphAction, type GraphElement, type Page, type Surface } from '../../graph/schema'
+import { ElementSchema, isRequestAction, PageSchema, SurfaceSchema, type Graph, type GraphAction, type GraphElement, type Page, type Surface } from '../../graph/schema'
 import { claimId, snakeCase } from '../../graph/ids'
 import { surfacesOn } from '../../graph/lookup'
 import { errorMessage } from '../../errors'
@@ -10,6 +10,7 @@ import { isGenerated, toElements } from './elements'
 import { displayPath } from '../command'
 import { listWithMore, plural, relativeTo } from '../util'
 import { surfaceIdOf, surfaceSelectorsOn, type InspectedRoute, type SharedScan, type SurfaceScan } from './page-inspect'
+import { structuralApiKey } from './analyzers/apis'
 import type { Control } from './analyzers/extract'
 import type { ControlNotes, PageInsight, SurfaceNotes } from './enrich'
 
@@ -19,7 +20,13 @@ export type ShellDraft = SurfaceScan & SurfaceNotes
 
 export type SharedDraft = SharedScan & SurfaceNotes
 
-export type WriteOptions = { outputPath: string; rootDir: string; shell?: ShellDraft | null; shared?: SharedDraft[] }
+export type WriteOptions = {
+  outputPath: string
+  rootDir: string
+  shell?: ShellDraft | null
+  shared?: SharedDraft[]
+  apiActions?: GraphAction[]
+}
 
 export type WriteResult = { graph: Graph; newActions: number }
 
@@ -247,6 +254,53 @@ function actionName(control: PressControl, taken: Set<string>): string {
   return claimId(`${control.name}_${snakeCase(control.page) || 'home'}`, taken)
 }
 
+const LOGOUT_ACTION_RE = /(?:^|[/_\s-])(log[\s_-]?out|sign[\s_-]?out)(?:$|[/_\s-])/i
+const CONTROL_SUFFIX_RE = /_(?:button|btn|link|item|menu_item|action)$/i
+
+function isLogoutText(text: string | undefined): boolean {
+  return !!text && LOGOUT_ACTION_RE.test(text)
+}
+
+function isLogoutRequest(action: GraphAction): boolean {
+  return isLogoutText(action.name)
+    || isLogoutText(action.request?.url)
+    || isLogoutText(action.description)
+    || (action.keywords ?? []).some(isLogoutText)
+}
+
+function isLogoutControl(control: PressControl): boolean {
+  return isLogoutText(control.name) || isLogoutText(control.element) || isLogoutText(control.description)
+}
+
+function baseOperationName(name: string): string {
+  return name.replace(CONTROL_SUFFIX_RE, '')
+}
+
+function supersededByApi(control: PressControl, requests: GraphAction[]): boolean {
+  if (control.form || requests.length === 0) return false
+  if (isLogoutControl(control) && requests.some(isLogoutRequest)) return true
+  const op = baseOperationName(control.name)
+  return requests.some(a => a.name === control.name || a.name === op || baseOperationName(a.name) === op)
+}
+
+// Prior request actions are preserved as written (even if renamed or hand-edited), matched by method + structural URL
+// or by action name for registered code actions.
+function newApiActions(prior: GraphAction[], incoming: GraphAction[]): GraphAction[] {
+  const existingKeys = new Set(
+    prior.filter(a => isRequestAction(a) && a.request).map(a => structuralApiKey(a.request!.method, a.request!.url)),
+  )
+  const taken = new Set(prior.map(p => p.name))
+  const added: GraphAction[] = []
+  for (const action of incoming) {
+    if (!isRequestAction(action) || !action.request) continue
+    const key = structuralApiKey(action.request.method, action.request.url)
+    if (existingKeys.has(key) || prior.some(p => p.name === action.name && !p.element)) continue
+    existingKeys.add(key)
+    added.push(clean({ ...action, name: claimId(action.name, taken) }))
+  }
+  return added
+}
+
 // Prior actions are kept as written, so removing `run` stops Spotter pressing a button. A control gets no new action
 // when a prior one already presses it (even renamed or edited) or when an action registered in code (no `element`) has its name.
 // A prior action with a `page` never blocks a surface control's action, even for the same element id.
@@ -313,10 +367,14 @@ export async function writeGraph(drafts: PageDraft[], options: WriteOptions): Pr
   const surfaces = mergeSurfaces(prior, plan, drafts.map(d => d.path))
   const shown = drafts.filter((_, n) => pages[n].hidden !== true)
   const priorActions = prior?.actions ?? []
-  const added = newPressActions(priorActions, [
+  const addedApis = newApiActions(priorActions, options.apiActions ?? [])
+  const activeRequests = [...priorActions, ...addedApis].filter(isRequestAction)
+  const candidateControls = [
     ...surfacePressControls(plan, surfaces),
     ...shown.flatMap(d => pressControls({ ...d, page: d.path })),
-  ])
+  ].filter(c => !supersededByApi(c, activeRequests))
+  const addedPress = newPressActions([...priorActions, ...addedApis], candidateControls)
+  const added = [...addedApis, ...addedPress]
   const graph = parseGraph({
     ...prior,
     version: '1',

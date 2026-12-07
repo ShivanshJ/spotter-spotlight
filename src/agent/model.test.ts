@@ -35,6 +35,12 @@ describe('askAgent', () => {
   it('fails with the message when the call throws', async () => {
     expect(await askAgent(fakeClient(new Error('400 bad')).client, request)).toEqual({ type: 'failed', error: '400 bad' })
   })
+  it('captures HTTP status and timeout flags on failures', async () => {
+    const bad = Object.assign(new Error('400 Invalid request'), { status: 400 })
+    expect(await askAgent(fakeClient(bad).client, request)).toEqual({ type: 'failed', error: '400 Invalid request', status: 400 })
+    const slow: ChatClient = { chat: { completions: { create: () => new Promise(() => {}) } } }
+    expect(await askAgent(slow, { ...request, timeoutMs: 20 })).toMatchObject({ type: 'failed', timedOut: true })
+  })
   it('fails on empty content', async () => {
     expect(await askAgent(fakeClient('').client, request)).toEqual({ type: 'failed', error: 'empty response from the model' })
   })

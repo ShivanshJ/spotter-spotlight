@@ -5,13 +5,20 @@ import { fileURLToPath } from 'url'
 const SPOTTER_PREFIX = '/__spotter'
 export const WIDGET_PATH = `${SPOTTER_PREFIX}/widget.js`
 export const API_PATH = `${SPOTTER_PREFIX}/api`
+export const API_PROXY_PATH = `${SPOTTER_PREFIX}/api-proxy`
 
-const BOOTSTRAP = `
+export type WidgetScriptOptions = {
+  apiBaseUrl?: string
+}
+
+function buildBootstrap(apiBaseUrl?: string): string {
+  const apiOption = apiBaseUrl ? `, apiBaseUrl: ${JSON.stringify(apiBaseUrl)}` : ''
+  return `
 ;(function () {
   var S = window.Spotter
   if (!S || window.__spotterDev) return
   window.__spotterDev = true
-  var options = { proxyUrl: '${API_PATH}' }
+  var options = { proxyUrl: '${API_PATH}'${apiOption} }
   var queued = false
   function ensure() {
     queued = false
@@ -29,6 +36,7 @@ const BOOTSTRAP = `
   else window.addEventListener('load', function () { setTimeout(start, 300) })
 })();
 `
+}
 
 export function injectWidget(html: string): string {
   const tag = `<script src="${WIDGET_PATH}" defer></script>`
@@ -46,6 +54,6 @@ function findWidgetBundle(explicit?: string): string {
   return found
 }
 
-export function widgetScript(explicitBundle?: string): string {
-  return fs.readFileSync(findWidgetBundle(explicitBundle), 'utf-8') + BOOTSTRAP
+export function widgetScript(explicitBundle?: string, options?: WidgetScriptOptions): string {
+  return fs.readFileSync(findWidgetBundle(explicitBundle), 'utf-8') + buildBootstrap(options?.apiBaseUrl)
 }

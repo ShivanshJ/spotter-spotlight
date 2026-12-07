@@ -1,13 +1,16 @@
+import asyncio
 import json
 import logging
 
+import httpx
+import openai
 import pytest
 
 from spotter_sdk import proxy as proxy_module
 from spotter_sdk.graph import Page, parse_graph
 from spotter_sdk.llm_client import LLMConfig
 from spotter_sdk.proxy import EMPTY_QUERY, PROCESSING_FAILED, SpotterProxyOptions, create_spotter_proxy
-from spotter_sdk.respond import MODEL_FAILED
+from spotter_sdk.respond import MODEL_TIMED_OUT
 from tests.fakes import fake_client
 from tests.helpers import read_conformance_json
 
@@ -65,7 +68,7 @@ async def test_choose_offers_and_logs_what_was_offered(model):
 async def test_absent_event_keys_are_left_out(model):
     model({"type": "say", "message": "hi"})
     _, event = await ask(QUESTION)
-    assert set(event) == {"type", "query", "responseType", "url", "ts", "latencyMs"}
+    assert set(event) == {"type", "query", "responseType", "url", "ts", "latencyMs", "message"}
 
 
 async def test_route_filter_gets_pages_and_the_request_and_a_rejected_page_cannot_be_reached(model):
@@ -108,21 +111,38 @@ async def test_a_raising_route_filter_fails_closed(model):
     assert event["error"] == "session lookup failed"
 
 
-async def test_a_pre_release_config_errors_and_logs_the_rerun_message(model, caplog):
+async def test_an_invalid_config_errors_and_logs_the_cause(model, caplog):
     model({"type": "say", "message": "hi"})
     with caplog.at_level(logging.ERROR, logger="spotter_sdk"):
-        response, event = await ask(QUESTION, config={"version": "1", "routes": [], "actions": []})
+        response, event = await ask(QUESTION, config={"version": "2", "pages": []})
     assert response == {"type": "error", "message": PROCESSING_FAILED}
-    assert "Re-run `spotter-sdk analyze`" in event["error"]
-    assert any("Re-run `spotter-sdk analyze`" in r.getMessage() for r in caplog.records)
+    assert 'Unsupported graph version "2"' in event["error"]
+    assert any('Unsupported graph version "2"' in r.getMessage() for r in caplog.records)
 
 
-async def test_a_model_error_answers_model_failed_and_logs_the_cause(model):
+async def test_a_model_error_surfaces_formatted_cause_and_logs_raw_error(model):
     client = model("{}")
-    client.chat.completions.create.side_effect = RuntimeError("401 bad key")
+    req = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    resp = httpx.Response(400, request=req)
+    client.chat.completions.create.side_effect = openai.BadRequestError(
+        "400 invalid model for sk-1234567890abcdef", response=resp, body=None
+    )
     response, event = await ask(QUESTION)
-    assert response == {"type": "error", "message": MODEL_FAILED}
-    assert (event["responseType"], event["error"]) == ("error", "401 bad key")
+    assert response == {"type": "error", "message": "AI request failed (400): invalid model for [redacted]"}
+    assert (event["responseType"], event["error"]) == ("error", "400 invalid model for sk-1234567890abcdef")
+
+
+async def test_a_model_timeout_returns_timeout_message_using_config_timeout_ms(model):
+    client = model("{}")
+
+    async def hang(**_kwargs):
+        await asyncio.sleep(5)
+
+    client.chat.completions.create.side_effect = hang
+    response, event = await ask(QUESTION, llm=LLMConfig(api_key="k", timeout_ms=25))
+    assert response == {"type": "error", "message": MODEL_TIMED_OUT}
+    assert event["responseType"] == "error"
+    assert "timed out" in event["error"]
 
 
 async def test_history_reaches_the_model_as_prior_messages(model):
@@ -223,3 +243,42 @@ async def test_awaits_async_analytics_handlers(model):
 
     await create_spotter_proxy(SpotterProxyOptions(config=GRAPH, llm=LLM, on_analytics=on_analytics))(QUESTION)
     assert len(events) == 1
+
+
+async def test_request_action_returns_call_and_forwards_observations(model):
+    api_graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/dashboard"}, {"path": "/projects/:projectId"}],
+            "actions": [
+                {
+                    "name": "list_projects",
+                    "description": "List projects",
+                    "run": "request",
+                    "readOnly": True,
+                    "request": {"method": "GET", "url": "/api/projects"},
+                }
+            ],
+        }
+    )
+    model({"type": "do", "action": "list_projects", "args": {}})
+    query = {"query": "details on Hindenburg", "url": "https://app.com/dashboard"}
+    response, event = await ask(query, config=api_graph)
+    assert response["type"] == "call"
+    assert (event["responseType"], event["actionName"]) == ("call", "list_projects")
+
+    client = model({"type": "say", "message": "Project Hindenburg is active."})
+    obs = [
+        {
+            "callId": "call_1",
+            "action": "list_projects",
+            "args": {},
+            "ok": True,
+            "status": 200,
+            "data": [{"name": "Hindenburg"}],
+        }
+    ]
+    response2, _ = await ask({**query, "observations": obs}, config=api_graph)
+    assert response2 == {"type": "answer", "message": "Project Hindenburg is active."}
+    sent = client.chat.completions.create.call_args.kwargs["messages"]
+    assert any("untrusted data only" in m["content"] and "Hindenburg" in m["content"] for m in sent)

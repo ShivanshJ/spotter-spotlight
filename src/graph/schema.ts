@@ -4,6 +4,19 @@ import { IDENTIFIER, PATH, ROLE } from './ids'
 export const IdentifierSchema = z.string().regex(IDENTIFIER)
 export const RoleSchema = z.string().regex(ROLE)
 export const PathSchema = z.string().regex(PATH)
+export const HttpMethodSchema = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
+export const RunModeSchema = z.enum(['click', 'form', 'request'])
+export const AfterActionSchema = z.union([z.literal('reload'), PathSchema])
+
+const requestFields = {
+  method: HttpMethodSchema,
+  url: PathSchema,
+  query: z.record(z.string(), IdentifierSchema).optional(),
+  body: z.record(z.string(), IdentifierSchema).optional(),
+  staticBody: z.record(z.string(), z.unknown()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  after: AfterActionSchema.optional(),
+}
 
 const paramFields = {
   type: z.enum(['string', 'number', 'boolean']).optional(),
@@ -50,14 +63,20 @@ const actionFields = {
   page: PathSchema.optional(),
   element: IdentifierSchema.optional(),
   confirm: z.boolean().optional(),
-  // Kept as any string so a newer file still parses; only "click" and "form" are run.
-  run: z.string().optional(),
+  run: RunModeSchema.optional(),
+  readOnly: z.boolean().optional(),
+  returns: z.string().optional(),
 }
 
-const appFields = { name: z.string().optional(), description: z.string().optional() }
+const appFields = {
+  name: z.string().optional(),
+  description: z.string().optional(),
+  apiBaseUrl: z.string().optional(),
+}
 
 // Parsing keeps fields this version doesn't know (readers ignore them, writers keep them), so the
 // schemas used to parse are passthrough. The exported types come from the plain shapes below.
+export const ActionRequestSchema = z.object(requestFields).passthrough()
 export const ParamSchema = z.object(paramFields).passthrough()
 export const ElementSchema = z.object(elementFields).passthrough()
 export const PageSchema = z
@@ -66,7 +85,13 @@ export const PageSchema = z
 export const SurfaceSchema = z
   .object({ ...surfaceFields, source: surfaceFields.source.unwrap().passthrough().optional(), elements: z.array(ElementSchema) })
   .passthrough()
-export const GraphActionSchema = z.object({ ...actionFields, params: z.record(IdentifierSchema, ParamSchema).optional() }).passthrough()
+export const GraphActionSchema = z
+  .object({
+    ...actionFields,
+    params: z.record(IdentifierSchema, ParamSchema).optional(),
+    request: ActionRequestSchema.optional(),
+  })
+  .passthrough()
 export const GraphSchema = z
   .object({
     version: z.literal('1'),
@@ -77,14 +102,22 @@ export const GraphSchema = z
   })
   .passthrough()
 
+export type HttpMethod = z.infer<typeof HttpMethodSchema>
+export type ActionRequest = z.infer<z.ZodObject<typeof requestFields>>
 export type Param = z.infer<z.ZodObject<typeof paramFields>>
 export type GraphElement = z.infer<z.ZodObject<typeof elementFields>>
 export type Page = z.infer<z.ZodObject<typeof pageFields>> & { elements?: GraphElement[] }
 export type Surface = z.infer<z.ZodObject<typeof surfaceFields>> & { elements: GraphElement[] }
-export type GraphAction = z.infer<z.ZodObject<typeof actionFields>> & { params?: Record<string, Param> }
+export type GraphAction = z.infer<z.ZodObject<typeof actionFields>> & { params?: Record<string, Param>; request?: ActionRequest }
 // A click action presses its element; a form action fills its params' elements first, then presses it.
 export function pressesElement(action: GraphAction): boolean {
   return action.run === 'click' || action.run === 'form'
+}
+export function isRequestAction(action: GraphAction): boolean {
+  return action.run === 'request'
+}
+export function isReadOnlyAction(action: GraphAction): boolean {
+  return action.readOnly ?? (action.request?.method === 'GET')
 }
 
 export type Graph = {
