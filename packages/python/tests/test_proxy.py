@@ -341,3 +341,91 @@ async def test_handles_flow_events_without_calling_the_model(model):
     invalid = await handle({"type": "flow", "event": "bad_event", "url": "/"})
     assert invalid["ok"] is False
     assert len(events) == 1
+
+
+async def test_handles_dom_step_without_loading_graph_and_emits_telemetry(model):
+    from types import SimpleNamespace
+
+    client = model({"op": "click", "index": 3, "reason": "Toggle dark mode"})
+    client.chat.completions.create.return_value.usage = SimpleNamespace(
+        prompt_tokens=210, completion_tokens=18, prompt_tokens_details=SimpleNamespace(cached_tokens=40)
+    )
+    events = []
+    handle = create_spotter_proxy(
+        SpotterProxyOptions(
+            config="/does/not/exist.json",
+            llm=LLMConfig(api_key="k", model="gpt-4o-mini"),
+            on_analytics=events.append,
+        )
+    )
+    response = await handle(
+        {
+            "type": "dom_step",
+            "goal": "Switch to dark mode",
+            "mode": "do",
+            "url": "https://app.com/rules",
+            "state": {"title": "Rules", "header": "", "content": "[3]<button>Dark mode</button>", "footer": ""},
+            "history": [{"op": "scroll", "down": True, "result": "scrolled"}],
+        }
+    )
+    assert response == {"op": "click", "index": 3, "reason": "Toggle dark mode"}
+    assert len(events) == 1
+    assert events[0]["type"] == "dom_step"
+    assert events[0]["url"] == "https://app.com/rules"
+    assert events[0]["goal"] == "Switch to dark mode"
+    assert events[0]["mode"] == "do"
+    assert events[0]["step"] == 2
+    assert events[0]["op"] == "click"
+    assert events[0]["index"] == 3
+    assert events[0]["model"] == "gpt-4o-mini"
+    assert events[0]["usage"] == {"promptTokens": 210, "completionTokens": 18, "cachedTokens": 40}
+    assert isinstance(events[0]["latencyMs"], int)
+    assert isinstance(events[0]["ts"], str)
+    assert "message" not in events[0]
+    assert "error" not in events[0]
+
+
+async def test_dom_step_logs_zero_index_message_and_model_errors(model):
+    client = model({"op": "highlight", "index": 0, "message": "Click here to switch themes."})
+    events = []
+    handle = create_spotter_proxy(SpotterProxyOptions(config=GRAPH, llm=LLM, on_analytics=events.append))
+    response = await handle(
+        {
+            "type": "dom_step",
+            "goal": "Find dark mode",
+            "mode": "locate",
+            "url": "https://app.com/rules",
+            "state": {"content": "[0]<button>Theme</button>"},
+        }
+    )
+    assert response == {"op": "highlight", "index": 0, "message": "Click here to switch themes."}
+    assert events[0]["step"] == 1
+    assert events[0]["index"] == 0
+    assert events[0]["message"] == "Click here to switch themes."
+
+    req = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    resp = httpx.Response(401, request=req)
+    client.chat.completions.create.side_effect = openai.AuthenticationError("401 bad key", response=resp, body=None)
+    failed = await handle(
+        {
+            "type": "dom_step",
+            "goal": "Find dark mode",
+            "mode": "do",
+            "url": "https://app.com/rules",
+            "state": {"content": "[0]<button>Theme</button>"},
+        }
+    )
+    assert failed["op"] == "fail"
+    assert events[1]["op"] == "fail"
+    assert events[1]["error"] == "401 bad key"
+    assert "index" not in events[1]
+
+
+async def test_rejects_invalid_dom_step_payload_without_calling_model(model):
+    client = model({"op": "done", "message": "Done"})
+    events = []
+    handle = create_spotter_proxy(SpotterProxyOptions(config=GRAPH, llm=LLM, on_analytics=events.append))
+    invalid = await handle({"type": "dom_step", "goal": "", "url": "https://app.com/rules"})
+    assert invalid == {"op": "fail", "message": "Invalid dom_step request"}
+    client.chat.completions.create.assert_not_called()
+    assert events == []

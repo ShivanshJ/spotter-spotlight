@@ -1,5 +1,6 @@
 import fs from 'fs/promises'
 import path from 'path'
+import type { ActMode, DomStepReply } from '../agent/types'
 import type { TokenUsage } from '../llm/client'
 
 export type { TokenUsage }
@@ -46,8 +47,24 @@ export type FlowLogEvent = {
   ts?: string
 }
 
+export type DomStepLogEvent = {
+  type: 'dom_step'
+  url: string
+  goal: string
+  mode: ActMode
+  step: number
+  op: DomStepReply['op']
+  index?: number
+  message?: string
+  latencyMs: number
+  model?: string
+  usage?: TokenUsage
+  error?: string
+  ts?: string
+}
+
 // One line of the event log. Fields are only ever added, so old logs stay readable.
-export type SpotterEvent = QueryEvent | FlowLogEvent
+export type SpotterEvent = QueryEvent | FlowLogEvent | DomStepLogEvent
 
 export type AnalyticsHandler = (event: SpotterEvent) => void | Promise<void>
 

@@ -11,6 +11,7 @@ from typing import Any, Literal
 from typing_extensions import NotRequired, TypedDict
 
 from .llm_client import TokenUsage
+from .types import ActMode
 
 _logger = logging.getLogger("spotter_sdk")
 
@@ -73,7 +74,28 @@ class FlowLogEvent(TypedDict):
     ts: NotRequired[str]
 
 
-SpotterEvent = QueryEvent | FlowLogEvent
+DomStepOp = Literal["click", "input", "select", "scroll", "highlight", "done", "fail"]
+
+
+class DomStepLogEvent(TypedDict):
+    """One live DOM step line of the event log."""
+
+    type: Literal["dom_step"]
+    url: str
+    goal: str
+    mode: ActMode
+    step: int
+    op: DomStepOp
+    index: NotRequired[int]
+    message: NotRequired[str]
+    latencyMs: int
+    model: NotRequired[str]
+    usage: NotRequired[TokenUsage]
+    error: NotRequired[str]
+    ts: NotRequired[str]
+
+
+SpotterEvent = QueryEvent | FlowLogEvent | DomStepLogEvent
 
 
 AnalyticsHandler = Callable[[SpotterEvent], Awaitable[None] | None]

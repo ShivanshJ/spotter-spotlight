@@ -2,7 +2,13 @@ import fs from 'fs'
 import http from 'http'
 import net from 'net'
 import { createDevProxy } from '../../proxy/index'
-import { createNdjsonLogger, type FlowLogEvent, type QueryEvent, type SpotterEvent } from '../../proxy/analytics'
+import {
+  createNdjsonLogger,
+  type DomStepLogEvent,
+  type FlowLogEvent,
+  type QueryEvent,
+  type SpotterEvent,
+} from '../../proxy/analytics'
 import { DEFAULT_MODEL, type LLMConfig } from '../../llm/client'
 import { currentPathname } from '../../graph/paths'
 import { errorMessage } from '../../errors'
@@ -100,8 +106,18 @@ function formatFlowLog(event: FlowLogEvent): string {
   return `${prefix} ${event.event}${where}${selector}${step}${detail}`
 }
 
+function formatDomStepLog(event: DomStepLogEvent): string {
+  const pathname = currentPathname(event.url)
+  const where = pathname ? `[${pathname}] ` : ''
+  const target = event.index !== undefined ? ` [${event.index}]` : ''
+  const detail = event.message ? `: ${event.message}` : ''
+  const err = event.error ? ` (LLM error: ${event.error})` : ''
+  return `${where}dom_step #${event.step} ("${event.goal}") → ${event.op}${target}${detail}${err}`
+}
+
 export function formatQueryLog(event: SpotterEvent): string {
   if (event.type === 'flow') return formatFlowLog(event)
+  if (event.type === 'dom_step') return formatDomStepLog(event)
   const pathname = currentPathname(event.url)
   const where = pathname ? `[${pathname}] ` : ''
   return `${where}"${event.query}" → ${event.responseType}${outcome(event)}${event.error ? ` (LLM error: ${event.error})` : ''}`

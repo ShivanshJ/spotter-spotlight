@@ -118,4 +118,39 @@ describe('report', () => {
     expect(data.byType.navigate).toBe(1)
     expect(data.flowFailures).toBe(1)
   })
+
+  it('ignores type dom_step lines without counting them as skipped malformed lines', () => {
+    const { events, skipped } = readEvents([
+      line({ query: 'switch to dark mode', responseType: 'act', routePath: '/rules' }),
+      JSON.stringify({
+        type: 'dom_step',
+        url: 'https://app.com/rules',
+        goal: 'Switch to dark mode',
+        mode: 'do',
+        step: 1,
+        op: 'click',
+        index: 3,
+        latencyMs: 130,
+        model: 'gpt-4o-mini',
+        usage: { promptTokens: 210, completionTokens: 18 },
+        ts: '2026-11-25T10:00:00Z',
+      }),
+      JSON.stringify({
+        type: 'dom_step',
+        url: 'https://app.com/rules',
+        goal: 'Switch to dark mode',
+        mode: 'do',
+        step: 2,
+        op: 'done',
+        message: 'Dark mode enabled.',
+        latencyMs: 95,
+      }),
+    ].join('\n'))
+    expect(skipped).toBe(0)
+    const data = buildReport(events, skipped)
+    expect(data.total).toBe(1)
+    expect(data.byType.act).toBe(1)
+    expect(data.failed).toBe(0)
+    expect(data.skippedLines).toBe(0)
+  })
 })

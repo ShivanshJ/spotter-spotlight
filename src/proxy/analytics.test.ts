@@ -54,4 +54,25 @@ describe('analytics', () => {
     expect(parsed).toMatchObject({ type: 'flow', event: 'flow_step_failed', selector: '#missing' })
     fs.rmSync(dir, { recursive: true, force: true })
   })
+
+  it('accepts dom_step log events', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spotter-dom-step-log-'))
+    const file = path.join(dir, 'events.ndjson')
+    const log = createNdjsonLogger(file)
+    await log({
+      type: 'dom_step',
+      url: 'https://app.com/rules',
+      goal: 'Switch to dark mode',
+      mode: 'do',
+      step: 1,
+      op: 'click',
+      index: 3,
+      latencyMs: 145,
+      model: 'gpt-4o-mini',
+      usage: { promptTokens: 200, completionTokens: 20 },
+    })
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8').trim())
+    expect(parsed).toMatchObject({ type: 'dom_step', step: 1, op: 'click', index: 3 })
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
 })

@@ -6,6 +6,7 @@ import path from 'path'
 vi.mock('../llm/client', async importOriginal => ({ ...(await importOriginal<object>()), createLLMClient: vi.fn(() => ({ chat: { completions: { create: vi.fn() } } })) }))
 vi.mock('../agent/model', () => ({ askAgentDetailed: vi.fn() }))
 
+import { createLLMClient } from '../llm/client'
 import { askAgentDetailed, type AgentCallResult } from '../agent/model'
 import { loadConformanceGraph, readConformanceJson } from '../test-helpers/conformance'
 import { createDevProxy, createSpotterProxy, EMPTY_QUERY, PROCESSING_FAILED } from './index'
@@ -241,5 +242,122 @@ describe('createSpotterProxy', () => {
     const onDebug = vi.fn()
     await ask(question, { onDebug } as object)
     expect(onDebug).not.toHaveBeenCalled()
+  })
+
+  it('routes dom_step requests without loading the graph and emits DomStepLogEvent', async () => {
+    const create = vi.fn().mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({ op: 'click', index: 3, reason: 'Toggle dark mode' }) } }],
+      usage: { prompt_tokens: 210, completion_tokens: 18, prompt_tokens_details: { cached_tokens: 40 } },
+    })
+    vi.mocked(createLLMClient).mockReturnValueOnce({ chat: { completions: { create } } })
+    const { response, event, status } = await ask(
+      {
+        type: 'dom_step',
+        goal: 'Switch to dark mode',
+        mode: 'do',
+        url: 'https://app.com/rules',
+        state: { title: 'Rules', header: '', content: '[3]<button>Dark mode</button>', footer: '' },
+        history: [{ op: 'scroll', down: true, result: 'scrolled' }],
+      },
+      { config: '/nonexistent/spotter.config.json' },
+    )
+    expect(status).toBeUndefined()
+    expect(response).toEqual({ op: 'click', index: 3, reason: 'Toggle dark mode' })
+    expect(askAgentDetailed).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledOnce()
+    expect(event).toMatchObject({
+      type: 'dom_step',
+      url: 'https://app.com/rules',
+      goal: 'Switch to dark mode',
+      mode: 'do',
+      step: 2,
+      op: 'click',
+      index: 3,
+      latencyMs: expect.any(Number),
+      model: 'gpt-4o-mini',
+      usage: { promptTokens: 210, completionTokens: 18, cachedTokens: 40 },
+      ts: expect.any(String),
+    })
+    expect(event).not.toHaveProperty('message')
+    expect(event).not.toHaveProperty('error')
+  })
+
+  it('logs index 0, message, and model errors on dom_step events', async () => {
+    const create = vi.fn()
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: JSON.stringify({ op: 'highlight', index: 0, message: 'Click here.' }) } }],
+      })
+      .mockRejectedValueOnce(Object.assign(new Error('401 bad key'), { status: 401 }))
+    vi.mocked(createLLMClient).mockReturnValueOnce({ chat: { completions: { create } } })
+    const onAnalytics = vi.fn()
+    const handler = createSpotterProxy({ config: graph, llm, onAnalytics })
+
+    const first = makeReqRes({
+      type: 'dom_step',
+      goal: 'Find dark mode',
+      mode: 'locate',
+      url: 'https://app.com/rules',
+      state: { content: '[0]<button>Theme</button>' },
+    })
+    await handler(first.req, first.res)
+    expect(first.jsonFn.mock.calls[0][0]).toEqual({ op: 'highlight', index: 0, message: 'Click here.' })
+    expect(onAnalytics.mock.calls[0][0]).toMatchObject({
+      type: 'dom_step',
+      step: 1,
+      op: 'highlight',
+      index: 0,
+      message: 'Click here.',
+    })
+
+    const second = makeReqRes({
+      type: 'dom_step',
+      goal: 'Find dark mode',
+      mode: 'do',
+      url: 'https://app.com/rules',
+      state: { content: '[0]<button>Theme</button>' },
+    })
+    await handler(second.req, second.res)
+    expect(second.jsonFn.mock.calls[0][0]).toMatchObject({ op: 'fail' })
+    expect(onAnalytics.mock.calls[1][0]).toMatchObject({
+      type: 'dom_step',
+      step: 1,
+      op: 'fail',
+      error: '401 bad key',
+    })
+    expect(onAnalytics.mock.calls[1][0]).not.toHaveProperty('index')
+  })
+
+  it('rejects invalid dom_step payloads with 400 and no LLM call or analytics event', async () => {
+    const create = vi.fn()
+    vi.mocked(createLLMClient).mockReturnValueOnce({ chat: { completions: { create } } })
+    const { response, event, status } = await ask({ type: 'dom_step', goal: '', url: 'https://app.com/rules' })
+    expect(status).toBe(400)
+    expect(response).toEqual({ op: 'fail', message: 'Invalid dom_step request' })
+    expect(event).toBeUndefined()
+    expect(create).not.toHaveBeenCalled()
+    expect(askAgentDetailed).not.toHaveBeenCalled()
+  })
+
+  it('the dev proxy records dom_step LLM calls to onDebug', async () => {
+    const create = vi.fn().mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({ op: 'done', message: 'Already dark.' }) } }],
+    })
+    vi.mocked(createLLMClient).mockReturnValueOnce({ chat: { completions: { create } } })
+    const onDebug = vi.fn()
+    const { req, res, jsonFn } = makeReqRes({
+      type: 'dom_step',
+      goal: 'Switch to dark mode',
+      mode: 'do',
+      url: 'https://app.com/rules',
+      state: { content: '[1]<button>Light</button>' },
+    })
+    await createDevProxy({ config: graph, llm, onDebug })(req, res)
+    expect(jsonFn).toHaveBeenCalledWith({ op: 'done', message: 'Already dark.' })
+    expect(onDebug).toHaveBeenCalledTimes(1)
+    expect(onDebug.mock.calls[0][0]).toMatchObject({
+      prompt: expect.stringContaining('indexed snapshot of the live DOM'),
+      response: JSON.stringify({ op: 'done', message: 'Already dark.' }),
+      reply: { op: 'done', message: 'Already dark.' },
+    })
   })
 })

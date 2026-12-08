@@ -13,6 +13,7 @@ from typing import Any
 
 from .analytics import (
     AnalyticsHandler,
+    DomStepLogEvent,
     FlowLogEvent,
     QueryEvent,
     SpotterEvent,
@@ -22,10 +23,11 @@ from .analytics import (
 )
 from .answer import AgentInput, answer_message, parse_history, parse_manifest, parse_observations
 from .decide import NOT_FOUND
+from .dom_step import DomStepAnswer, DomStepInput, decide_dom_step, parse_dom_step_request
 from .graph import Graph, Page, load_graph, parse_graph
 from .llm_client import LLMConfig, create_llm_client
 from .text import cut_text, trim_text
-from .types import AgentQuery
+from .types import AgentQuery, DomStepRequest
 
 ConfigSource = str | os.PathLike[str] | dict[str, Any] | Graph
 Handler = Callable[..., Awaitable[dict[str, Any]]]
@@ -187,6 +189,53 @@ async def _allowed_pages(
 
 
 @dataclass(frozen=True)
+class _DomStepRuntime:
+    client: Any
+    llm: LLMConfig
+    analytics: AnalyticsHandler
+
+
+def _build_dom_step_log_event(request: DomStepRequest, answer: DomStepAnswer) -> DomStepLogEvent:
+    reply = answer["reply"]
+    history = request.get("history") or []
+    event: DomStepLogEvent = {
+        "type": "dom_step",
+        "url": request["url"],
+        "goal": request["goal"],
+        "mode": request["mode"],
+        "step": len(history) + 1,
+        "op": reply["op"],
+        "latencyMs": answer["latencyMs"],
+        "model": answer["model"],
+        "ts": _now(),
+    }
+    if "index" in reply:
+        event["index"] = reply["index"]
+    message = _response_message(reply)
+    if message:
+        event["message"] = message
+    usage = answer.get("usage")
+    if usage is not None:
+        event["usage"] = usage
+    error = answer.get("error")
+    if error:
+        event["error"] = error
+    return event
+
+
+async def _handle_dom_step(body: dict[str, Any], runtime: _DomStepRuntime) -> dict[str, Any]:
+    request = parse_dom_step_request(body)
+    if request is None:
+        return {"op": "fail", "message": "Invalid dom_step request"}
+    answer = await decide_dom_step(
+        runtime.client,
+        DomStepInput(request=request, model=runtime.llm.model, timeout_ms=runtime.llm.timeout_ms),
+    )
+    await emit_event(runtime.analytics, _build_dom_step_log_event(request, answer))
+    return dict(answer["reply"])
+
+
+@dataclass(frozen=True)
 class SpotterProxyOptions:
     config: ConfigSource
     llm: LLMConfig
@@ -199,6 +248,7 @@ def create_spotter_proxy(options: SpotterProxyOptions) -> Handler:
     client = create_llm_client(llm)
     analytics = options.on_analytics or noop_analytics
     graphs = _GraphSource(options.config)
+    dom_step_runtime = _DomStepRuntime(client=client, llm=llm, analytics=analytics)
 
     async def handle(query: dict[str, Any] | AgentQuery, request: Any = None) -> dict[str, Any]:
         body = _body_of(query)
@@ -208,6 +258,8 @@ def create_spotter_proxy(options: SpotterProxyOptions) -> Handler:
                 return {"ok": False, "error": "Invalid flow event"}
             await emit_event(analytics, flow_event)
             return {"ok": True}
+        if body.get("type") == "dom_step":
+            return await _handle_dom_step(body, dom_step_runtime)
         event = _base_event(body)
         if trim_text(event["query"]) == "":
             await emit_event(analytics, _finished(event, {"responseType": "answer"}))

@@ -1,9 +1,10 @@
 import crypto from 'crypto'
-import { createLLMClient, type LLMClientConfig } from '../llm/client'
+import { createLLMClient, type ChatClient, type LLMClientConfig } from '../llm/client'
 import {
   emitEvent,
   noopAnalytics,
   type AnalyticsHandler,
+  type DomStepLogEvent,
   type FlowLogEvent,
   type FlowLogEventName,
   type ToolResultSummary,
@@ -11,7 +12,8 @@ import {
 import { recordLLM, type SpotterDebug } from './debug'
 import { answerMessage, parseHistory, parseManifest, parseObservations } from '../agent/answer'
 import { NOT_FOUND } from '../agent/decide'
-import type { AgentResponse, ToolObservation } from '../agent/types'
+import { decideDomStep, parseDomStepRequest, type DomStepAnswer } from '../agent/dom-step'
+import type { AgentResponse, DomStepRequest, ToolObservation } from '../agent/types'
 import { loadGraph, parseGraph } from '../graph/load'
 import { errorMessage } from '../errors'
 import { cutText, trimText } from '../agent/text'
@@ -149,6 +151,51 @@ function now(): string {
   return new Date().toISOString()
 }
 
+type DomStepRuntime = {
+  llmClient: ChatClient
+  llm: LLMClientConfig
+  analytics: AnalyticsHandler
+  onDebug?: (debug: SpotterDebug) => void
+}
+
+function buildDomStepLogEvent(request: DomStepRequest, answer: DomStepAnswer): DomStepLogEvent {
+  const { reply, latencyMs, model, usage, error } = answer
+  const index = 'index' in reply ? reply.index : undefined
+  const message = 'message' in reply && reply.message ? cutText(reply.message, MAX_LOG_MESSAGE_CHARS) : undefined
+  return {
+    type: 'dom_step',
+    url: request.url,
+    goal: request.goal,
+    mode: request.mode,
+    step: (request.history?.length ?? 0) + 1,
+    op: reply.op,
+    ...(index !== undefined ? { index } : {}),
+    ...(message ? { message } : {}),
+    latencyMs,
+    model,
+    ...(usage ? { usage } : {}),
+    ...(error ? { error } : {}),
+    ts: now(),
+  }
+}
+
+async function handleDomStep(body: unknown, res: ResponseLike, runtime: DomStepRuntime): Promise<void> {
+  const request = parseDomStepRequest(body)
+  if (!request) {
+    res.status(400).json({ op: 'fail', message: 'Invalid dom_step request' })
+    return
+  }
+  const recorder = runtime.onDebug ? recordLLM(runtime.llmClient) : undefined
+  const answer = await decideDomStep(recorder?.client ?? runtime.llmClient, {
+    request,
+    model: runtime.llm.model,
+    timeoutMs: runtime.llm.timeoutMs,
+  })
+  await emitEvent(runtime.analytics, buildDomStepLogEvent(request, answer))
+  if (recorder) runtime.onDebug?.({ ...recorder.snapshot(), reply: answer.reply })
+  res.json(answer.reply)
+}
+
 async function allowedPages<Req extends RequestLike>(
   graph: Graph,
   filter: RouteFilter<Req> | undefined,
@@ -184,6 +231,10 @@ export function createDevProxy<Req extends RequestLike = RequestLike>(
       }
       await emitEvent(analytics, flowEvent)
       res.json({ ok: true })
+      return
+    }
+    if (body.type === 'dom_step') {
+      await handleDomStep(body, res, { llmClient, llm: options.llm, analytics, onDebug: options.onDebug })
       return
     }
     const query = text(body.query, MAX_FIELD_CHARS)

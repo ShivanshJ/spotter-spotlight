@@ -1,7 +1,7 @@
 import fs from 'fs'
 import { currentPathname } from '../../graph/paths'
 import { listWithMore } from '../util'
-import type { FlowLogEvent, QueryEvent, SpotterEvent } from '../../proxy/analytics'
+import type { DomStepLogEvent, FlowLogEvent, QueryEvent, SpotterEvent } from '../../proxy/analytics'
 import type { Graph } from '../../graph/schema'
 
 export type Counted = { label: string; count: number; detail?: string }
@@ -25,6 +25,7 @@ export type ReportData = {
 }
 
 const FLOW_EVENT_NAMES = new Set(['flow_started', 'flow_completed', 'flow_step_failed', 'flow_abandoned'])
+const DOM_STEP_OPS = new Set(['click', 'input', 'select', 'scroll', 'highlight', 'done', 'fail'])
 
 function isQueryEvent(e: Partial<SpotterEvent>): e is QueryEvent {
   return e.type === 'query' && typeof e.query === 'string' && typeof e.responseType === 'string'
@@ -32,6 +33,10 @@ function isQueryEvent(e: Partial<SpotterEvent>): e is QueryEvent {
 
 function isFlowEvent(e: Partial<SpotterEvent>): e is FlowLogEvent {
   return e.type === 'flow' && typeof e.event === 'string' && FLOW_EVENT_NAMES.has(e.event) && typeof e.url === 'string'
+}
+
+function isDomStepEvent(e: Partial<SpotterEvent>): e is DomStepLogEvent {
+  return e.type === 'dom_step' && typeof e.goal === 'string' && typeof e.op === 'string' && DOM_STEP_OPS.has(e.op) && typeof e.url === 'string'
 }
 
 export function readEvents(text: string): { events: SpotterEvent[]; skipped: number } {
@@ -42,6 +47,7 @@ export function readEvents(text: string): { events: SpotterEvent[]; skipped: num
     try {
       const e = JSON.parse(line) as Partial<SpotterEvent>
       if (e && (isQueryEvent(e) || isFlowEvent(e))) events.push(e)
+      else if (e && isDomStepEvent(e)) continue
       else skipped++
     } catch {
       skipped++

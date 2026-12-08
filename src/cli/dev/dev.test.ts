@@ -105,6 +105,52 @@ describe('formatQueryLog', () => {
       selector: '#new-policy-icon-button',
       message: "I couldn't find that on this page.",
     })).toBe('✗ flow_step_failed on /integrations · selector "#new-policy-icon-button" (step 1/1): I couldn\'t find that on this page.')
+
+    expect(formatQueryLog({
+      type: 'dom_step',
+      url: 'http://localhost:4400/rules',
+      goal: 'Switch to dark mode',
+      mode: 'do',
+      step: 1,
+      op: 'click',
+      index: 3,
+      latencyMs: 120,
+    })).toBe('[/rules] dom_step #1 ("Switch to dark mode") → click [3]')
+
+    expect(formatQueryLog({
+      type: 'dom_step',
+      url: 'http://localhost:4400/rules',
+      goal: 'Find dark mode',
+      mode: 'locate',
+      step: 1,
+      op: 'highlight',
+      index: 0,
+      message: 'Use this toggle.',
+      latencyMs: 90,
+    })).toBe('[/rules] dom_step #1 ("Find dark mode") → highlight [0]: Use this toggle.')
+
+    expect(formatQueryLog({
+      type: 'dom_step',
+      url: 'http://localhost:4400/rules',
+      goal: 'Switch to dark mode',
+      mode: 'do',
+      step: 2,
+      op: 'done',
+      message: 'Dark mode is now on.',
+      latencyMs: 110,
+    })).toBe('[/rules] dom_step #2 ("Switch to dark mode") → done: Dark mode is now on.')
+
+    expect(formatQueryLog({
+      type: 'dom_step',
+      url: 'http://localhost:4400/rules',
+      goal: 'Switch to dark mode',
+      mode: 'do',
+      step: 1,
+      op: 'fail',
+      message: 'AI request failed (401): bad key',
+      error: '401 bad key',
+      latencyMs: 50,
+    })).toBe('[/rules] dom_step #1 ("Switch to dark mode") → fail: AI request failed (401): bad key (LLM error: 401 bad key)')
   })
 })
 
@@ -160,6 +206,16 @@ describe('spotter-sdk dev', () => {
     expect(await res.json()).toEqual({ ok: true })
     const lines = (await fsp.readFile(path.join(dir, 'logs', 'events.ndjson'), 'utf-8')).trim().split('\n').map(l => JSON.parse(l))
     expect(lines.at(-1)).toMatchObject({ type: 'flow', event: 'flow_step_failed', selector: '#missing' })
+  })
+
+  it('rejects invalid dom_step payloads posted to /__spotter/api with 400', async () => {
+    const res = await fetch(`${devUrl}/__spotter/api`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'dom_step', goal: '' }),
+    })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ op: 'fail', message: 'Invalid dom_step request' })
   })
 
   it.each([
