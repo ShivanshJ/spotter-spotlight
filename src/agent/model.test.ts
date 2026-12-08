@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { ChatClient } from '../llm/client'
 import { NOT_FOUND } from './decide'
-import { askAgent } from './model'
+import { askAgent, askAgentDetailed } from './model'
 
 function fakeClient(reply: string | null | Error) {
   const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => {
@@ -54,5 +54,19 @@ describe('askAgent', () => {
   })
   it('turns JSON of the wrong shape into not found, not a failure', async () => {
     expect(await askAgent(fakeClient('{"foo":1}').client, request)).toEqual({ type: 'say', message: NOT_FOUND })
+  })
+})
+
+describe('askAgentDetailed', () => {
+  it('returns parsed decision alongside token usage when reported', async () => {
+    const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => ({
+      choices: [{ message: { content: '{"type":"go","page":"/a"}' } }],
+      usage: { prompt_tokens: 90, completion_tokens: 12, prompt_tokens_details: { cached_tokens: 30 } },
+    }))
+    const client: ChatClient = { chat: { completions: { create } } }
+    expect(await askAgentDetailed(client, request)).toEqual({
+      decision: { type: 'go', page: '/a' },
+      usage: { promptTokens: 90, completionTokens: 12, cachedTokens: 30 },
+    })
   })
 })

@@ -19,11 +19,14 @@ function route(path: string, extra: Partial<InspectedRoute> = {}): InspectedRout
 
 function fakeClient(reply: (prompt: string) => unknown) {
   const prompts: string[] = []
+  const systemPrompts: string[] = []
   return {
     prompts,
+    systemPrompts,
     chat: {
       completions: {
         create: async (req: { messages: { role: string; content: string }[] }) => {
+          systemPrompts.push(req.messages[0].content)
           const prompt = req.messages[1].content
           prompts.push(prompt)
           const value = reply(prompt)
@@ -32,7 +35,7 @@ function fakeClient(reply: (prompt: string) => unknown) {
         },
       },
     },
-  } as never as { prompts: string[]; chat: never }
+  } as never as { prompts: string[]; systemPrompts: string[]; chat: never }
 }
 
 const options = { rootDir: '/app', reader: new SourceReader() }
@@ -143,24 +146,24 @@ describe('toInsight', () => {
     expect(insight.keywords).toEqual(['pay', 'a', 'b', 'c', 'd', 'e'])
   })
 
-  it('keeps at most 8 control descriptions', () => {
-    const controls = Array.from({ length: 10 }, (_, n) => ({ key: `c${n}`, selector: `#c${n}`, label: `C${n}` }))
+  it('keeps at most 20 control descriptions', () => {
+    const controls = Array.from({ length: 24 }, (_, n) => ({ key: `c${n}`, selector: `#c${n}`, label: `C${n}` }))
     const insight = toInsight({
       navigable: true,
       description: 'd',
       controls: controls.map(c => ({ id: c.key, description: 'x' })),
     }, route('/many', { controls }))
-    expect(Object.keys(insight.controlDescriptions)).toHaveLength(8)
+    expect(Object.keys(insight.controlDescriptions)).toHaveLength(20)
   })
 
-  it('keeps at most 8 controls that reveal more UI', () => {
-    const controls = Array.from({ length: 9 }, (_, n) => ({ key: `c${n}`, selector: `#c${n}`, label: `C${n}` }))
+  it('keeps at most 20 controls that reveal more UI', () => {
+    const controls = Array.from({ length: 22 }, (_, n) => ({ key: `c${n}`, selector: `#c${n}`, label: `C${n}` }))
     const insight = toInsight({
       navigable: true,
       description: 'd',
       controls: controls.map(c => ({ id: c.key, reveals: true })),
     }, route('/many', { controls }))
-    expect(insight.revealing).toHaveLength(8)
+    expect(insight.revealing).toHaveLength(20)
   })
 
   it('drops malformed keywords and control entries but keeps the rest', () => {
@@ -294,6 +297,19 @@ describe('enrichRoutes', () => {
     expect(failures[0].error).toBe('401 Incorrect API key')
     expect(insights.get('/b')?.description).toBe('B: Upgrade plan')
   })
+
+  it('instructs the model on modal openers, single-value option buttons, and non-navigable demo/tester routes', async () => {
+    const client = fakeClient(() => ({ navigable: true, description: 'Settings page' }))
+    await enrichRoutes([route('/settings')], { apiKey: 'k' }, { ...options, client: client as never })
+    const system = client.systemPrompts[0]
+    expect(system).toContain('New Policy')
+    expect(system).toContain('Add Rule')
+    expect(system).toContain('Switch to dark mode')
+    expect(system).toContain('binary toggles')
+    expect(system).toContain('Create a new policy')
+    expect(system).toContain('demo, clone, sandbox, playground, or mock pages')
+    expect(system).toContain('JSON-override or debug fixtures')
+  })
 })
 
 describe('enrichSurface', () => {
@@ -338,6 +354,30 @@ describe('enrichSurface', () => {
     const reader = { read: () => '' } as never as SourceReader
     const prompt = buildSurfacePrompt({ ...shell, pages: ['/metrics', '/ultrawatch'] }, { rootDir: '/app', reader })
     expect(prompt).toMatch(/^Shown on: \/metrics, \/ultrawatch\n/)
+  })
+
+  it('splits source budget fairly across files so a huge first file does not starve a smaller second file', () => {
+    const huge = `export function Big() {\n${'a'.repeat(4000)}\n}`
+    const small = 'export function Small() { return <button id="logout-button">Logout</button> }'
+    const files: Record<string, string> = {
+      '/app/src/Big.tsx': huge,
+      '/app/src/Small.tsx': small,
+    }
+    const reader = { read: (f: string) => files[f] ?? '' } as never as SourceReader
+    const maxSourceChars = 1200
+    const prompt = buildSurfacePrompt(
+      { ...shell, files: ['/app/src/Big.tsx', '/app/src/Small.tsx'] },
+      { rootDir: '/app', reader, maxSourceChars },
+    )
+    const code = prompt.split('\n\nCode:\n')[1]
+    const bigIndex = code.indexOf('--- src/Big.tsx\n')
+    const smallIndex = code.indexOf('--- src/Small.tsx\n')
+    expect(bigIndex).toBe(0)
+    expect(smallIndex).toBeGreaterThan(bigIndex)
+    expect(code).toContain('/* ...truncated */')
+    expect(code).toContain(small)
+    const bodies = code.split('\n\n').map(section => section.slice(section.indexOf('\n') + 1))
+    expect(bodies.reduce((sum, body) => sum + body.length, 0)).toBeLessThanOrEqual(maxSourceChars)
   })
 })
 

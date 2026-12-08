@@ -2,7 +2,7 @@ import { surfacesOn, titleOf } from '../graph/lookup'
 import { isReadOnlyAction, isRequestAction, type GraphAction, type GraphElement, type Page, type Param, type Surface } from '../graph/schema'
 import { pressTarget } from './actions'
 import { inline } from './text'
-import { currentPage, pageContext, pathOfPattern, type View } from './view'
+import { currentContext, currentPage, pageContext, pathOfPattern, type View } from './view'
 
 const MAX_CONTROLS = 40
 const MAX_LISTED_PAGES = 5
@@ -70,7 +70,7 @@ function surfaceLines(surface: Surface, note: string, listing: Listing): string[
   return [`  surface ${surface.id}${note}:${description ? ` ${description}` : ''}`, ...controlsLine(surface.elements, surface.id, listing)]
 }
 
-function sharedLines(view: View, listing: Listing): string[] {
+function sharedSection(view: View, listing: Listing): { lines: string[]; shownIds: Set<string> } {
   const presentIn = new Map<string, string[]>()
   for (const page of view.graph.pages) {
     for (const surface of surfacesOn(pageContext(view, page))) {
@@ -78,9 +78,18 @@ function sharedLines(view: View, listing: Listing): string[] {
       presentIn.get(surface.id)!.push(page.path)
     }
   }
-  return view.graph.surfaces
-    .filter(s => s.elements.length > 0 && presentIn.has(s.id))
-    .flatMap(s => surfaceLines(s, presence(s, view, presentIn.get(s.id)!), listing))
+  const shown = view.graph.surfaces.filter(s => s.elements.length > 0 && presentIn.has(s.id))
+  return {
+    lines: shown.flatMap(s => surfaceLines(s, presence(s, view, presentIn.get(s.id)!), listing)),
+    shownIds: new Set(shown.map(s => s.id)),
+  }
+}
+
+function directSurfacesHere(view: View, shownIds: Set<string>): string[] {
+  if (!view.current.page.path || shownIds.size === 0) return []
+  return surfacesOn(currentContext(view))
+    .filter(s => shownIds.has(s.id) && (s.on !== undefined || !view.opened.has(s.id)))
+    .map(s => s.id)
 }
 
 function paramText(name: string, param: Param, required: Set<string>): string {
@@ -123,19 +132,22 @@ function appLine(view: View): string {
   return `App: ${name}${description ? `. ${description}` : ''}\n\n`
 }
 
-function userLine(view: View): string {
+function userLine(view: View, hereSurfaces: string[]): string {
   const path = view.current.page.path
   if (!path) return ''
   const page = currentPage(view)
-  return `User is on: ${path}${page ? ` ${quoted(titleOf(page))}` : ''}\n\n`
+  const title = page ? ` ${quoted(titleOf(page))}` : ''
+  const here = hereSurfaces.length ? ` (shared here: ${hereSurfaces.join(', ')})` : ''
+  return `\n\nUser is on: ${path}${title}${here}`
 }
 
 export function summarizeView(view: View, actions: GraphAction[]): string {
   const listing = { pagePaths: new Set(view.graph.pages.map(p => p.path)), pressed: pressedControls(view, actions) }
   const pageText = view.graph.pages.flatMap(p => pageLines(p, listing)).join('\n') || '  (none)'
   const recordPages = recordPagesSection(view, actions)
-  const surfaceText = sharedLines(view, listing)
+  const { lines: surfaceText, shownIds } = sharedSection(view, listing)
   const shared = surfaceText.length ? `Shared controls:\n${surfaceText.join('\n')}\n\n` : ''
   const actionText = actions.map(a => actionLine(a, view)).join('\n') || '  (none)'
-  return `${appLine(view)}${userLine(view)}Pages:\n${pageText}\n\n${recordPages}${shared}Actions:\n${actionText}`
+  const hereSurfaces = directSurfacesHere(view, shownIds)
+  return `${appLine(view)}Pages:\n${pageText}\n\n${recordPages}${shared}Actions:\n${actionText}${userLine(view, hereSurfaces)}`
 }

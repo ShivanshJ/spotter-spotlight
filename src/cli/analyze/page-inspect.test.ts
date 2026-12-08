@@ -202,6 +202,88 @@ describe('inspectApp dialogs', () => {
   })
 })
 
+describe('inspectApp inline popovers', () => {
+  it('splits an inline dropdown into an opened shared surface and attaches opens to the trigger', async () => {
+    await write('app/components/Sidebar.tsx', `
+      const THEME_OPTIONS = [
+        { value: 'light', label: 'Light' },
+        { value: 'dark', label: 'Dark' },
+      ]
+      export function Sidebar() {
+        return (
+          <aside>
+            <Link to="/a">Home</Link>
+            <button id="user-profile-button" onClick={() => setShowUserDropdown(!showUserDropdown)}>Profile</button>
+            {showUserDropdown && (
+              <div>
+                {THEME_OPTIONS.map(o => <button key={o.value} role="radio">{o.label}</button>)}
+                <button id="billing-button">Billing</button>
+                <button id="logout-button">Logout</button>
+              </div>
+            )}
+          </aside>
+        )
+      }
+    `)
+    await write('app/routes/a.tsx', `import { Sidebar } from '../components/Sidebar'\nexport default () => <><Sidebar /><button>Action A</button></>`)
+    await write('app/routes/b.tsx', `import { Sidebar } from '../components/Sidebar'\nexport default () => <><Sidebar /><button>Action B</button></>`)
+
+    const scan = inspectApp([route('/a', 'app/routes/a.tsx'), route('/b', 'app/routes/b.tsx')], dir)
+    expect(scan.shell?.controls.map(c => ({ key: c.key, opens: c.opens }))).toEqual([
+      { key: 'homeLink', opens: undefined },
+      { key: 'userProfileButton', opens: 'user_dropdown' },
+    ])
+    expect(scan.shared).toHaveLength(1)
+    expect(scan.shared[0]).toMatchObject({
+      id: 'user_dropdown',
+      on: undefined,
+      pages: ['/a', '/b'],
+      main: path.join(dir, 'app/components/Sidebar.tsx'),
+      files: [path.join(dir, 'app/components/Sidebar.tsx')],
+    })
+    expect(scan.shared[0].controls.map(c => c.key)).toEqual(['billingButton', 'logoutButton', 'lightButton', 'darkButton'])
+  })
+
+  it('prefixes colliding popover ids across files and puts main first in sharedOf files', async () => {
+    await write('app/components/Helper.tsx', 'export const Helper = () => <button>Helper</button>')
+    await write('app/components/Primary.tsx', `
+      import { Helper } from './Helper'
+      export const Primary = () => (
+        <div>
+          <Helper />
+          <button>One</button>
+          <button>Two</button>
+          <button id="primary-user" onClick={() => setShowUserDropdown(!showUserDropdown)}>User</button>
+          {showUserDropdown && (<div><button id="primary-logout">Logout</button></div>)}
+        </div>
+      )
+    `)
+    await write('app/components/Other.tsx', `
+      export const Other = () => (
+        <div>
+          <button id="other-user" onClick={() => setShowUserDropdown(!showUserDropdown)}>User</button>
+          {showUserDropdown && (<div><button id="other-logout">Logout</button></div>)}
+        </div>
+      )
+    `)
+    for (const n of ['a', 'b', 'c', 'd', 'e']) {
+      const imports = n === 'a' || n === 'b'
+        ? "import { Helper } from '../components/Helper'\nimport { Primary } from '../components/Primary'\n"
+        : n === 'c'
+          ? "import { Other } from '../components/Other'\n"
+          : ''
+      const body = n === 'a' || n === 'b' ? '<Helper /><Primary />' : n === 'c' ? '<Other />' : '<button>Plain</button>'
+      await write(`app/routes/${n}.tsx`, `${imports}export default () => <>${body}</>`)
+    }
+
+    const scan = inspectApp(['a', 'b', 'c', 'd', 'e'].map(n => route(`/${n}`, `app/routes/${n}.tsx`)), dir)
+    const primaryGroup = scan.shared.find(s => s.on !== undefined)!
+    expect(path.relative(dir, primaryGroup.files[0])).toBe('app/components/Primary.tsx')
+    const popovers = scan.shared.filter(s => s.on === undefined)
+    expect(popovers.map(p => p.id).sort()).toEqual(['other_user_dropdown', 'primary_user_dropdown'])
+  })
+})
+
 describe('inspectApp barrel resolution and depth/file limits', () => {
   const rel = (f: string) => path.relative(dir, f)
 
@@ -229,22 +311,39 @@ describe('inspectApp barrel resolution and depth/file limits', () => {
     expect(billing.controls.map(c => c.label)).toEqual(['Upgrade'])
   })
 
-  it('walks up to depth 4 by default and respects custom maxDepth', async () => {
+  it('walks up to depth 5 by default and respects custom maxDepth', async () => {
     await write('app/routes/deep.tsx', `import { L1 } from '../c/L1'\nexport default () => <L1 />`)
     await write('app/c/L1.tsx', `import { L2 } from './L2'\nexport const L1 = () => <div><button>B1</button><L2 /></div>`)
     await write('app/c/L2.tsx', `import { L3 } from './L3'\nexport const L2 = () => <div><button>B2</button><L3 /></div>`)
     await write('app/c/L3.tsx', `import { L4 } from './L4'\nexport const L3 = () => <div><button>B3</button><L4 /></div>`)
     await write('app/c/L4.tsx', `import { L5 } from './L5'\nexport const L4 = () => <div><button>B4</button><L5 /></div>`)
-    await write('app/c/L5.tsx', `export const L5 = () => <button>B5</button>`)
+    await write('app/c/L5.tsx', `import { L6 } from './L6'\nexport const L5 = () => <div><button>B5</button><L6 /></div>`)
+    await write('app/c/L6.tsx', `export const L6 = () => <button>B6</button>`)
 
     const defaultPage = inspectApp([route('/deep', 'app/routes/deep.tsx')], dir).pages[0]
-    expect(defaultPage.controls.map(c => c.label)).toEqual(['B1', 'B2', 'B3', 'B4'])
+    expect(defaultPage.controls.map(c => c.label)).toEqual(['B1', 'B2', 'B3', 'B4', 'B5'])
 
     const shallowPage = inspectApp([route('/deep', 'app/routes/deep.tsx')], dir, { maxDepth: 2 }).pages[0]
     expect(shallowPage.controls.map(c => c.label)).toEqual(['B1', 'B2'])
 
-    const deeperPage = inspectApp([route('/deep', 'app/routes/deep.tsx')], dir, { maxDepth: 5 }).pages[0]
-    expect(deeperPage.controls.map(c => c.label)).toEqual(['B1', 'B2', 'B3', 'B4', 'B5'])
+    const deeperPage = inspectApp([route('/deep', 'app/routes/deep.tsx')], dir, { maxDepth: 6 }).pages[0]
+    expect(deeperPage.controls.map(c => c.label)).toEqual(['B1', 'B2', 'B3', 'B4', 'B5', 'B6'])
+  })
+
+  it('walks larger component graphs up to 60 files per page by default', async () => {
+    const names = Array.from({ length: 62 }, (_, n) => `C${n + 1}`)
+    const imports = names.map(name => `import { ${name} } from '../c/${name}'`).join('\n')
+    const jsx = names.map(name => `<${name} />`).join('')
+    await write('app/routes/large.tsx', `${imports}\nexport default () => <>${jsx}</>`)
+    for (const name of names) {
+      await write(`app/c/${name}.tsx`, `export const ${name} = () => <button>Btn ${name}</button>`)
+    }
+
+    const [page] = inspectApp([route('/large', 'app/routes/large.tsx')], dir).pages
+    expect(page.files).toHaveLength(60)
+    expect(page.controls).toHaveLength(59)
+    expect(page.controls.map(c => c.label)).toContain('Btn C40')
+    expect(page.controls.map(c => c.label)).toContain('Btn C59')
   })
 
   it('respects custom maxFilesPerPage', async () => {

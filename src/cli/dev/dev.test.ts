@@ -4,7 +4,7 @@ import http from 'http'
 import net from 'net'
 import os from 'os'
 import path from 'path'
-import { startDevServer } from './server'
+import { formatQueryLog, startDevServer } from './server'
 import { injectWidget } from './widget-script'
 
 const sockets = new Set<net.Socket>()
@@ -85,6 +85,29 @@ describe('injectWidget', () => {
   })
 })
 
+describe('formatQueryLog', () => {
+  it('includes current pathname on query logs and formats flow step failures clearly', () => {
+    expect(formatQueryLog({
+      type: 'query',
+      query: 'logout',
+      responseType: 'navigate',
+      url: 'http://localhost:4400/rules',
+      routePath: '/integrations',
+      element: 'log_out_button',
+    })).toBe('[/rules] "logout" → navigate /integrations · log_out_button')
+
+    expect(formatQueryLog({
+      type: 'flow',
+      event: 'flow_step_failed',
+      url: 'http://localhost:4400/integrations',
+      stepIndex: 0,
+      totalSteps: 1,
+      selector: '#new-policy-icon-button',
+      message: "I couldn't find that on this page.",
+    })).toBe('✗ flow_step_failed on /integrations · selector "#new-policy-icon-button" (step 1/1): I couldn\'t find that on this page.')
+  })
+})
+
 describe('spotter-sdk dev', () => {
   it('injects the widget into HTML pages', async () => {
     const html = await (await fetch(`${devUrl}/`)).text()
@@ -117,6 +140,26 @@ describe('spotter-sdk dev', () => {
     expect(body).toMatchObject({ type: 'navigate', message: expect.any(String), steps: expect.any(Array), path: '/billing', breadcrumb: expect.any(Array) })
     const logged = JSON.parse((await fsp.readFile(path.join(dir, 'logs', 'events.ndjson'), 'utf-8')).trim())
     expect(logged).toMatchObject({ query: 'change my plan', responseType: 'navigate', routePath: '/billing' })
+  })
+
+  it('logs flow failure events posted to /__spotter/api without calling the model', async () => {
+    const res = await fetch(`${devUrl}/__spotter/api`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        type: 'flow',
+        event: 'flow_step_failed',
+        url: 'http://x/billing',
+        stepIndex: 0,
+        totalSteps: 1,
+        selector: '#missing',
+        reason: 'selector_not_found',
+      }),
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+    const lines = (await fsp.readFile(path.join(dir, 'logs', 'events.ndjson'), 'utf-8')).trim().split('\n').map(l => JSON.parse(l))
+    expect(lines.at(-1)).toMatchObject({ type: 'flow', event: 'flow_step_failed', selector: '#missing' })
   })
 
   it.each([

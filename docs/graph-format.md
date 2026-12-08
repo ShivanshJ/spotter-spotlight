@@ -181,7 +181,7 @@ Something that can be done without visiting a page.
 
 **Implementations.** An action runs when the page registers a browser implementation with the same name (`Spotter.action`), or when it is a click or form action whose control the user can reach. A registered implementation wins over the click. Otherwise a file action is never offered as something to run. It still lets the agent take the user to its `page` and `element`.
 
-**Click actions.** A click action without `page` names a control in a surface, so its `element` must be an id only one surface uses (ids are unique only within a page or surface). It is runnable when that id, looked up from the user's page, finds the control in that surface, present there; when another surface uses the id too, it is not. A surface with no `on` that an element opens (a dialog) is shown only through its opener, so when the user's page doesn't reach its control, the action is still runnable when some page in the view does: it goes first to the first such page, then opens the dialog and presses the control. Otherwise, when the page's own control has the same id, it is not runnable. A click action with `page` names that page's control. It is runnable when the page is in the view and the element is found there. It is pressed in place when the user's page finds the same control (the same surface, or the user is on that page), and otherwise after going to the page; a control with the same id on the user's page is never pressed for it. An action that isn't runnable is left out, so the model never sees it. Doing it presses the real control, so the app's own code, session and confirm dialogs do the work. It takes no params.
+**Click actions.** A click action without `page` names a control in a surface. It is runnable on the user's current page whenever that `element` id, looked up from the user's page, finds the control in a surface present there (`here?.surface && holders.includes(here.surface.id)`), provided that either only one holding surface is present on the current page or all present holding surfaces are directly shown (not behind an opener) and resolve `element` to the same selector—even when another surface elsewhere in the graph also uses the same id (see [Case 1 in `map_cases.md`](map_cases.md#case-1-switch-to-dark-mode--called-update_policy-http-404--looped)). A surface with no `on` that an element opens (a dialog) is shown only through its opener, so when the user's page doesn't reach its control, auto-navigating to it still requires a unique holder (`holders.length === 1`): when only one surface uses that id and some page in the view reaches it, the action goes first to the first such page, then opens the dialog and presses the control. Otherwise, when the page's own control has the same id (shadowing the surface), multiple present surfaces disagree on the control, or no holding surface is reachable, it is not runnable. A click action with `page` names that page's control. It is runnable when the page is in the view and the element is found there. It is pressed in place when the user's page finds the same control (the same surface, or the user is on that page), and otherwise after going to the page; a control with the same id on the user's page is never pressed for it. An action that isn't runnable is left out, so the model never sees it. Doing it presses the real control, so the app's own code, session and confirm dialogs do the work. It takes no params.
 
 **Form actions.** A form action is a click action whose press is preceded by filling fields. `element` is the submit control, and each param's `element` is the field it fills, in the same place as the submit (one page, or one surface). It is runnable, and pressed in place or after going to `page`, by the same rules as a click action. A form in a dialog lives in a surface with no `on`, and its opener has `opens: "<surface id>"`, so the opener chain opens the dialog first. Fields have the roles `textbox`, `combobox`, `checkbox` or `spinbutton`; a `"boolean"` param checks or unchecks a checkbox. Filling and submitting the real form means the app's own validation and API calls do the work.
 
@@ -225,8 +225,6 @@ Browsers send already-normalized URLs, so there is no percent-decoding and no do
 The system message is the routing prompt (`conformance/agent-prompt.txt`) followed by a summary of the view. The last turns of the conversation follow as user and assistant messages (at most 6), then the new message.
 
 ```
-User is on: /settings "Settings"
-
 Pages:
   - /settings: "Settings" Account settings hub
   - /settings/billing: "Billing" Change your plan, update your card and download past invoices (also: pay, upgrade, subscription) [in: /settings]
@@ -240,6 +238,8 @@ Shared controls:
 
 Actions:
   - change_theme(theme: "light" | "dark"): Change the application theme [in the UI: /settings/appearance]
+
+User is on: /settings "Settings" (shared here: app_shell)
 ```
 
 Only what the user can reach is listed:
@@ -248,7 +248,7 @@ Only what the user can reach is listed:
 - `[in: <parent>]` appears only when the parent is in the view, and `→ <path>` only when the target is.
 - A surface is listed only when it is present on at least one page in the view. Its header says `(every page)` when it is on all of them, `(on <paths>)` with up to 5 view paths, or `(on N pages)`. A surface with no `on` that some element opens has no header note: it is shown where its opener is.
 - `[in the UI: <path>]` names the action page's path in the view, and is left out when that page isn't in the view.
-- `User is on:` opens the map (after the `App:` line, when there is one) with the current page's concrete path and, when that page is in the view, its title. A hidden, filtered or unknown page shows the path only. With no URL, the line is left out.
+- `User is on:` closes the map (at the end, after `Actions:`) so the preceding static map stays prefix-cacheable across page navigations (see [Cases 1 and 5 in `map_cases.md`](map_cases.md)). It shows the current page's concrete path and, when that page is in the view, its title (a hidden, filtered or unknown page shows the path only). When shared surfaces are present on the user's current page, it appends `(shared here: <surface ids>)` so the model still knows which shared surfaces—including those collapsed to `(on N pages)`—are active on the current page. With no URL, the line is left out.
 - `Actions:` lists only runnable actions: those registered in the browser, in manifest order, then the click and form actions the user can reach, in file order. A name in both is listed once, as the registered action. With none, it reads `Actions:` then `  (none)`.
 - A param that isn't required is written `name?`.
 
@@ -357,22 +357,52 @@ The conversation lives in the page's memory, so a full page load clears it.
 
 ## Event log
 
-One JSON object per line (NDJSON), one line per question. `spotter-sdk report` and `spotter-sdk eval` read it. Fields are only ever added. Readers ignore fields they don't know and lines that aren't `"type": "query"`.
+One JSON object per line (NDJSON). The endpoint writes `"type": "query"` events for each turn it answers and `"type": "flow"` events beaconed by the widget when client-side flow execution reports an outcome such as a missing selector (see [Case 3 in `map_cases.md`](map_cases.md#case-3-widget-shows-step_not_found-invisible-in-cli--logs)). `spotter-sdk report` and `spotter-sdk eval` read it. Fields are only ever added. Readers ignore fields they don't know, and query-only readers ignore lines that aren't `"type": "query"`.
+
+### Query events (`"type": "query"`)
 
 | Field | Required | Meaning |
 |---|---|---|
 | `type` | yes | `"query"` |
 | `query` | yes | What the user typed |
-| `responseType` | yes | `navigate`, `run`, `offer`, `answer`, `unhandled` or `error` |
+| `responseType` | yes | `navigate`, `run`, `call`, `offer`, `answer`, `unhandled` or `error` |
 | `url` | yes | The page the user was on |
 | `role` | no | The role hint the widget sent |
 | `ts` | no | ISO 8601 time the answer was sent |
 | `latencyMs` | no | Time spent choosing the answer |
+| `traceId` | no | Correlation id linking multi-round turns and proxy traces |
+| `model` | no | Model identifier that produced the decision |
+| `usage` | no | Token usage reported by the model provider |
+| `decision` | no | Validated model decision before response translation |
+| `message` | no | Assistant text shown to the user |
+| `notFound` | no | `true` when the reply fell back to the not-found message |
+| `round` | no | Tool-loop turn number (`> 1` for follow-ups after browser tool calls) |
+| `toolResults` | no | Outcomes of browser tool calls fed into this turn, as `[{ action, ok, status, error? }]` |
 | `routePath` | no | Page a `navigate` goes to, as written in the graph (`/projects/:projectId`) |
-| `actionName` | no | Action a `run` runs, or the click action a `navigate` presses |
+| `actionName` | no | Action a `run` or `call` runs, or the click/form action a `navigate` presses |
+| `actionArgs` | no | Checked arguments passed to the chosen action |
+| `requestUrl` | no | Concrete HTTP URL executed by a `"request"` action (`call` response) |
 | `element` | no | Control a `navigate` reveals or presses |
 | `offered` | no | Choices of an `offer`, as `[{ routePath?, actionName? }]` |
 | `error` | no | Why the model call or the request failed |
+
+### Flow events (`"type": "flow"`)
+
+Emitted when the widget beacons a client-side flow lifecycle failure (such as `flow_step_failed` after `FlowRunner` times out waiting for a selector with no `path` fallback) back to the proxy.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `type` | yes | `"flow"` |
+| `event` | yes | Flow event name (e.g. `"flow_step_failed"`) |
+| `url` | yes | The page URL where the flow event occurred |
+| `stepIndex` | no | Zero-based index of the step in the flow |
+| `totalSteps` | no | Total number of steps in the flow |
+| `selector` | no | Selector the widget tried to locate |
+| `reason` | no | Why the step failed |
+| `message` | no | User-facing message shown by the widget |
+| `query` | no | User query that triggered the flow |
+| `path` | no | Target navigation path associated with the flow or step |
+| `ts` | no | ISO 8601 time the event was recorded |
 
 ## Question file
 

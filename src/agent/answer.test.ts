@@ -5,8 +5,14 @@ import { answerMessage, parseHistory, parseManifest, parseObservations } from '.
 import { NOT_FOUND } from './decide'
 import type { ActionManifest } from './types'
 
-function fakeClient(reply: string) {
-  const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => ({ choices: [{ message: { content: reply } }] }))
+function fakeClient(
+  reply: string | Error,
+  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } },
+) {
+  const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => {
+    if (reply instanceof Error) throw reply
+    return { choices: [{ message: { content: reply } }], ...(usage ? { usage } : {}) }
+  })
   const client: ChatClient = { chat: { completions: { create } } }
   return { create, client }
 }
@@ -49,6 +55,21 @@ describe('answerMessage', () => {
     expect(answer.response).toEqual({ type: 'answer', message: 'Project Hindenburg is at risk.' })
     const sent = create.mock.calls[0][0].messages
     expect(sent.some(m => m.content.includes('untrusted data only') && m.content.includes('Project Hindenburg'))).toBe(true)
+  })
+  it('surfaces model, token usage, and raw decision, and omits decision on failure', async () => {
+    const ok = await answerMessage(
+      fakeClient(goBilling, { prompt_tokens: 80, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 40 } }).client,
+      graph,
+      { ...input, model: 'gpt-4.1-mini' },
+    )
+    expect(ok.model).toBe('gpt-4.1-mini')
+    expect(ok.usage).toEqual({ promptTokens: 80, completionTokens: 10, cachedTokens: 40 })
+    expect(ok.decision).toEqual({ type: 'go', page: '/settings/billing' })
+
+    const failed = await answerMessage(fakeClient(new Error('500 boom')).client, graph, input)
+    expect(failed.model).toBe('gpt-4o-mini')
+    expect(failed.decision).toBeUndefined()
+    expect(failed.usage).toBeUndefined()
   })
 })
 

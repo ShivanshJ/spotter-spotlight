@@ -4,29 +4,35 @@ import os from 'os'
 import path from 'path'
 
 vi.mock('../llm/client', async importOriginal => ({ ...(await importOriginal<object>()), createLLMClient: vi.fn(() => ({ chat: { completions: { create: vi.fn() } } })) }))
-vi.mock('../agent/model', () => ({ askAgent: vi.fn() }))
+vi.mock('../agent/model', () => ({ askAgentDetailed: vi.fn() }))
 
-import { askAgent } from '../agent/model'
+import { askAgentDetailed, type AgentCallResult } from '../agent/model'
 import { loadConformanceGraph, readConformanceJson } from '../test-helpers/conformance'
 import { createDevProxy, createSpotterProxy, EMPTY_QUERY, PROCESSING_FAILED } from './index'
+import { parseGraph } from '../graph/load'
 import type { Page } from '../graph/schema'
 
 const graph = loadConformanceGraph()
 const manifest = readConformanceJson<object[]>('manifest.json')
 const llm = { apiKey: 'test' }
 
+function mockDecision(decision: AgentCallResult['decision'], usage?: AgentCallResult['usage']) {
+  vi.mocked(askAgentDetailed).mockResolvedValue({ decision, ...(usage ? { usage } : {}) })
+}
+
 function makeReqRes(body: object) {
   const req = { body }
   const jsonFn = vi.fn()
-  const res = { json: jsonFn, status: vi.fn().mockReturnThis() }
-  return { req, res, jsonFn }
+  const statusFn = vi.fn().mockReturnThis()
+  const res = { json: jsonFn, status: statusFn }
+  return { req, res, jsonFn, statusFn }
 }
 
 async function ask(body: object, options: Partial<Parameters<typeof createSpotterProxy>[0]> = {}) {
   const onAnalytics = vi.fn()
-  const { req, res, jsonFn } = makeReqRes(body)
+  const { req, res, jsonFn, statusFn } = makeReqRes(body)
   await createSpotterProxy({ config: graph, llm, onAnalytics, ...options })(req, res)
-  return { response: jsonFn.mock.calls[0][0], event: onAnalytics.mock.calls[0][0] }
+  return { response: jsonFn.mock.calls[0][0], event: onAnalytics.mock.calls[0]?.[0], status: statusFn.mock.calls[0]?.[0] }
 }
 
 const question = { query: 'billing', url: 'https://app.com/projects' }
@@ -36,29 +42,71 @@ const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 describe('createSpotterProxy', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('navigates on a go decision and logs the page', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'go', page: '/settings/billing' })
+  it('navigates on a go decision and logs the page with traceId, model, usage, and raw decision', async () => {
+    mockDecision(
+      { type: 'go', page: '/settings/billing' },
+      { promptTokens: 100, completionTokens: 15, cachedTokens: 50 },
+    )
     const { response, event } = await ask(question)
     expect(response).toMatchObject({ type: 'navigate', path: '/settings/billing' })
-    expect(event).toMatchObject({ responseType: 'navigate', routePath: '/settings/billing', latencyMs: expect.any(Number) })
+    expect(event).toMatchObject({
+      type: 'query',
+      responseType: 'navigate',
+      routePath: '/settings/billing',
+      latencyMs: expect.any(Number),
+      traceId: expect.any(String),
+      model: 'gpt-4o-mini',
+      usage: { promptTokens: 100, completionTokens: 15, cachedTokens: 50 },
+      decision: { type: 'go', page: '/settings/billing' },
+    })
   })
 
-  it('runs an action the page implements and logs it', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'do', action: 'change_theme', args: { theme: 'dark' } })
+  it('runs an action the page implements and logs actionArgs', async () => {
+    mockDecision({ type: 'do', action: 'change_theme', args: { theme: 'dark' } })
     const { response, event } = await ask({ ...question, actions: manifest })
     expect(response).toEqual({ type: 'run', action: 'change_theme', args: { theme: 'dark' } })
-    expect(event).toMatchObject({ responseType: 'run', actionName: 'change_theme' })
+    expect(event).toMatchObject({
+      responseType: 'run',
+      actionName: 'change_theme',
+      actionArgs: { theme: 'dark' },
+    })
+  })
+
+  it('logs actionArgs and requestUrl for request call replies', async () => {
+    const apiGraph = parseGraph({
+      version: '1',
+      pages: [{ path: '/rules', description: 'Rules' }],
+      actions: [
+        {
+          name: 'update_policy',
+          description: 'Update policy',
+          run: 'request',
+          params: { id: { type: 'string' }, enabled: { type: 'boolean' } },
+          required: ['id'],
+          request: { method: 'PUT', url: '/api/policies/{id}' },
+        },
+      ],
+    })
+    mockDecision({ type: 'do', action: 'update_policy', args: { id: 'dark_mode', enabled: true } })
+    const { response, event } = await ask(question, { config: apiGraph })
+    expect(response.type).toBe('call')
+    expect(event).toMatchObject({
+      responseType: 'call',
+      actionName: 'update_policy',
+      actionArgs: { id: 'dark_mode', enabled: true },
+      requestUrl: 'PUT /api/policies/dark_mode',
+    })
   })
 
   it('offers choices and logs what was offered', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'choose', message: 'Which?', choices: [{ type: 'go', page: '/settings/billing' }, { type: 'go', page: '/projects' }] })
+    mockDecision({ type: 'choose', message: 'Which?', choices: [{ type: 'go', page: '/settings/billing' }, { type: 'go', page: '/projects' }] })
     const { response, event } = await ask(question)
     expect(response.type).toBe('offer')
     expect(event.offered).toEqual([{ routePath: '/settings/billing' }, { routePath: '/projects' }])
   })
 
   it('passes each page and the request to routeFilter, and a rejected page cannot be reached', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'go', page: '/settings/billing' })
+    mockDecision({ type: 'go', page: '/settings/billing' })
     const seen: string[] = []
     const routeFilter = (page: Page, req: { body: unknown }) => {
       seen.push(page.path)
@@ -73,7 +121,7 @@ describe('createSpotterProxy', () => {
   it('fails closed when the filter throws', async () => {
     const { response, event } = await ask(question, { routeFilter: () => { throw new Error('session lookup failed') } })
     expect(response).toEqual({ type: 'error', message: PROCESSING_FAILED })
-    expect(askAgent).not.toHaveBeenCalled()
+    expect(askAgentDetailed).not.toHaveBeenCalled()
     expect(event).toMatchObject({ responseType: 'error', error: 'session lookup failed' })
     expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('session lookup failed'))
   })
@@ -85,10 +133,11 @@ describe('createSpotterProxy', () => {
   })
 
   it('surfaces the model error to the client and logs the cause when the model call fails', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'failed', error: '401 bad key', status: 401 })
+    mockDecision({ type: 'failed', error: '401 bad key', status: 401 })
     const { response, event } = await ask(question)
     expect(response).toEqual({ type: 'error', message: 'AI request failed (401): bad key' })
     expect(event).toMatchObject({ responseType: 'error', error: '401 bad key' })
+    expect(event).not.toHaveProperty('decision')
   })
 
   it('returns an error for a config path that does not exist', async () => {
@@ -98,7 +147,7 @@ describe('createSpotterProxy', () => {
   })
 
   it('treats a query or url that is not a string as empty', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    mockDecision({ type: 'say', message: 'hi' })
     const { event } = await ask({ query: 'billing', url: 42 })
     expect(event.url).toBe('')
     const { response } = await ask({ query: ['billing'], url: question.url })
@@ -106,27 +155,65 @@ describe('createSpotterProxy', () => {
   })
 
   it('cuts the query and url to 2000 code points', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    mockDecision({ type: 'say', message: 'hi' })
     const { event } = await ask({ query: 'q'.repeat(2500), url: 'https://app.com/' + 'u'.repeat(2500) })
     expect(event.query).toHaveLength(2000)
     expect(event.url).toHaveLength(2000)
-    expect(vi.mocked(askAgent).mock.calls[0][1].message).toHaveLength(2000)
+    expect(vi.mocked(askAgentDetailed).mock.calls[0][1].message).toHaveLength(2000)
   })
 
   it('answers an empty query without calling the model', async () => {
     const { response } = await ask({ query: ' \n\t ', url: question.url })
     expect(response).toEqual({ type: 'answer', message: EMPTY_QUERY })
-    expect(askAgent).not.toHaveBeenCalled()
+    expect(askAgentDetailed).not.toHaveBeenCalled()
   })
 
   it('logs role only when it is a string, cut to 100 characters', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    mockDecision({ type: 'say', message: 'hi' })
     expect((await ask({ ...question, role: 'r'.repeat(150) })).event.role).toHaveLength(100)
     expect((await ask({ ...question, role: { admin: true } })).event).not.toHaveProperty('role')
   })
 
+  it('handles flow POST events without calling the model and caps fields', async () => {
+    const { response, event } = await ask({
+      type: 'flow',
+      event: 'flow_step_failed',
+      url: 'https://app.com/integrations',
+      stepIndex: 0,
+      totalSteps: 1,
+      selector: '#s'.repeat(400),
+      reason: 'selector_not_found',
+      message: 'missing',
+      query: 'open integrations',
+      path: '/integrations',
+    })
+    expect(response).toEqual({ ok: true })
+    expect(askAgentDetailed).not.toHaveBeenCalled()
+    expect(event).toMatchObject({
+      type: 'flow',
+      event: 'flow_step_failed',
+      url: 'https://app.com/integrations',
+      stepIndex: 0,
+      totalSteps: 1,
+      reason: 'selector_not_found',
+      message: 'missing',
+      query: 'open integrations',
+      path: '/integrations',
+      ts: expect.any(String),
+    })
+    expect(event.selector).toHaveLength(500)
+  })
+
+  it('rejects invalid flow event names with 400 and no LLM call', async () => {
+    const { response, event, status } = await ask({ type: 'flow', event: 'unknown_event', url: '/' })
+    expect(status).toBe(400)
+    expect(response).toMatchObject({ ok: false })
+    expect(event).toBeUndefined()
+    expect(askAgentDetailed).not.toHaveBeenCalled()
+  })
+
   it('reads a config path once', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    mockDecision({ type: 'say', message: 'hi' })
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spotter-proxy-'))
     const file = path.join(dir, 'spotter.config.json')
     fs.writeFileSync(file, JSON.stringify(graph))
@@ -141,7 +228,7 @@ describe('createSpotterProxy', () => {
   })
 
   it('the dev proxy reports the model call to onDebug without changing the response', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    mockDecision({ type: 'say', message: 'hi' })
     const onDebug = vi.fn()
     const { req, res, jsonFn } = makeReqRes(question)
     await createDevProxy({ config: graph, llm, onDebug })(req, res)
@@ -150,7 +237,7 @@ describe('createSpotterProxy', () => {
   })
 
   it('the public proxy ignores onDebug', async () => {
-    vi.mocked(askAgent).mockResolvedValue({ type: 'say', message: 'hi' })
+    mockDecision({ type: 'say', message: 'hi' })
     const onDebug = vi.fn()
     await ask(question, { onDebug } as object)
     expect(onDebug).not.toHaveBeenCalled()

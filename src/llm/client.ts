@@ -4,12 +4,29 @@ export const DEFAULT_MODEL = 'gpt-4o-mini'
 export const DEFAULT_LLM_TIMEOUT_MS = 20_000
 const MS_PER_SECOND = 1000
 
+export type TokenUsage = {
+  promptTokens?: number
+  completionTokens?: number
+  cachedTokens?: number
+}
+
 export type LLMConfig = {
   apiKey: string
   baseURL?: string
   model?: string
   timeoutMs?: number
+  client?: ChatClient
 }
+
+export type LLMClientConfig =
+  | LLMConfig
+  | {
+    client: ChatClient
+    apiKey?: string
+    baseURL?: string
+    model?: string
+    timeoutMs?: number
+  }
 
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string }
 
@@ -19,7 +36,22 @@ type ChatParams = {
   response_format?: { type: 'json_object' }
   temperature?: number
 }
-type ChatCompletion = { choices: { message: { content: string | null } }[] }
+
+type RawTokenUsage = {
+  prompt_tokens?: number
+  completion_tokens?: number
+  prompt_tokens_details?: { cached_tokens?: number }
+}
+
+type ChatCompletion = {
+  choices: { message: { content: string | null } }[]
+  usage?: RawTokenUsage
+}
+
+export type JsonCompletionResult = {
+  data: unknown
+  usage?: TokenUsage
+}
 
 // The slice of the OpenAI client we use, so tests can fake it without casts.
 export type ChatClient = {
@@ -36,16 +68,23 @@ export class LLMTimeoutError extends Error {
   }
 }
 
-export function createLLMClient(config: LLMConfig): ChatClient {
-  const timeoutMs = config.timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS
+export function createLLMClient(config: LLMClientConfig): ChatClient {
+  const timeoutMs = config.timeoutMs ?? config.client?.timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS
+  if (config.client) {
+    return {
+      ...(config.client.baseURL !== undefined ? { baseURL: config.client.baseURL } : {}),
+      timeoutMs,
+      chat: config.client.chat,
+    }
+  }
   const client = new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL, timeout: timeoutMs })
   return Object.assign(client, { timeoutMs })
 }
 
-export async function completeJson(
+export async function completeJsonWithUsage(
   client: ChatClient,
   request: { model: string; messages: ChatMessage[]; timeoutMs?: number },
-): Promise<unknown> {
+): Promise<JsonCompletionResult> {
   const timeoutMs = request.timeoutMs ?? client.timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS
   const call = client.chat.completions.create({
     model: request.model,
@@ -55,7 +94,33 @@ export async function completeJson(
   const response = await withTimeout(call, timeoutMs)
   const content = response.choices[0]?.message.content
   if (!content) throw new Error('empty response from the model')
-  return parseModelJson(content)
+  const usage = extractUsage(response.usage)
+  return { data: parseModelJson(content), ...(usage ? { usage } : {}) }
+}
+
+export async function completeJson(
+  client: ChatClient,
+  request: { model: string; messages: ChatMessage[]; timeoutMs?: number },
+): Promise<unknown> {
+  const { data } = await completeJsonWithUsage(client, request)
+  return data
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function extractUsage(raw: RawTokenUsage | undefined): TokenUsage | undefined {
+  if (!raw) return undefined
+  const promptTokens = finiteNumber(raw.prompt_tokens)
+  const completionTokens = finiteNumber(raw.completion_tokens)
+  const cachedTokens = finiteNumber(raw.prompt_tokens_details?.cached_tokens)
+  if (promptTokens === undefined && completionTokens === undefined && cachedTokens === undefined) return undefined
+  return {
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(completionTokens !== undefined ? { completionTokens } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+  }
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {

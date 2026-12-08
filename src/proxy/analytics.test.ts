@@ -36,4 +36,22 @@ describe('analytics', () => {
   it('emitEvent swallows handler errors', async () => {
     await expect(emitEvent(() => { throw new Error('x') }, { type: 'query', query: 'q', responseType: 'error', url: '/' })).resolves.toBeUndefined()
   })
+
+  it('accepts flow log events', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spotter-flow-log-'))
+    const file = path.join(dir, 'events.ndjson')
+    const log = createNdjsonLogger(file)
+    await log({
+      type: 'flow',
+      event: 'flow_step_failed',
+      url: 'https://app.com/integrations',
+      stepIndex: 0,
+      totalSteps: 1,
+      selector: '#missing',
+      reason: 'selector_not_found',
+    })
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8').trim())
+    expect(parsed).toMatchObject({ type: 'flow', event: 'flow_step_failed', selector: '#missing' })
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
 })

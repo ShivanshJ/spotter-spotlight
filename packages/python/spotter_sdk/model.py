@@ -12,7 +12,7 @@ from typing_extensions import NotRequired, TypedDict
 
 from .decide import Decision, parse_decision
 from .js_json import js_stringify
-from .llm_client import CompletionRequest, LLMTimeoutError, complete_json
+from .llm_client import CompletionRequest, LLMTimeoutError, TokenUsage, complete_json_with_usage
 from .types import MAX_TOOL_ROUNDS, ToolObservation, Turn
 
 _logger = logging.getLogger("spotter_sdk")
@@ -108,8 +108,14 @@ def observation_messages(observations: list[ToolObservation]) -> list[dict[str, 
     return messages
 
 
-async def ask_agent(client: Any, request: AgentRequest) -> Decision | ModelFailure:
-    """Sends the history it is given; the endpoint trims it. A failure comes back as ``{"type": "failed"}``."""
+@dataclass(frozen=True)
+class AgentCallResult:
+    decision: Decision | ModelFailure
+    usage: TokenUsage | None = None
+
+
+async def ask_agent_detailed(client: Any, request: AgentRequest) -> AgentCallResult:
+    """Sends the history it is given; returns parsed decision alongside token usage when reported."""
     messages = [
         {"role": "system", "content": request.system},
         *({"role": turn.role, "content": turn.text} for turn in request.history),
@@ -117,11 +123,16 @@ async def ask_agent(client: Any, request: AgentRequest) -> Decision | ModelFailu
         *observation_messages(request.observations),
     ]
     try:
-        raw = await complete_json(
+        result = await complete_json_with_usage(
             client,
             CompletionRequest(model=request.model, messages=messages, timeout_ms=request.timeout_ms),
         )
-        return parse_decision(raw)
+        return AgentCallResult(decision=parse_decision(result.data), usage=result.usage)
     except Exception as err:
         _logger.warning("spotter model call failed", exc_info=True)
-        return _classify_failure(err)
+        return AgentCallResult(decision=_classify_failure(err))
+
+
+async def ask_agent(client: Any, request: AgentRequest) -> Decision | ModelFailure:
+    """Sends the history it is given; the endpoint trims it. A failure comes back as ``{"type": "failed"}``."""
+    return (await ask_agent_detailed(client, request)).decision

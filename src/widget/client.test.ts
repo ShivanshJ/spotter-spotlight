@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { sendQuery } from './client'
+import { sendFlowEvent, sendQuery } from './client'
 import type { AgentResponse } from '../agent/types'
 
 afterEach(() => vi.restoreAllMocks())
@@ -52,5 +52,31 @@ describe('sendQuery', () => {
     })))
     await expect(sendQuery('/api/spotter', { query: 'test', url: 'https://app.com' }, { timeoutMs: 20 }))
       .rejects.toThrow('Spotter request timed out. Please try again.')
+  })
+})
+
+describe('sendFlowEvent', () => {
+  it('POSTs JSON with keepalive and swallows network or sync errors', async () => {
+    const customFetch = vi.fn().mockRejectedValueOnce(new Error('offline'))
+    const payload = {
+      type: 'flow' as const,
+      event: 'flow_step_failed' as const,
+      url: 'https://app.com/rules',
+      stepIndex: 0,
+      totalSteps: 1,
+      selector: '#missing',
+      reason: 'selector_not_found',
+    }
+    expect(() => sendFlowEvent('/api/spotter', payload, customFetch)).not.toThrow()
+    expect(customFetch).toHaveBeenCalledWith('/api/spotter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      keepalive: true,
+    })
+
+    const throwingFetch = vi.fn(() => { throw new Error('sync boom') })
+    expect(() => sendFlowEvent('/api/spotter', payload, throwingFetch)).not.toThrow()
+    await new Promise(resolve => setTimeout(resolve, 0))
   })
 })

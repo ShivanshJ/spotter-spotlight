@@ -6,7 +6,7 @@ import httpx
 import openai
 import pytest
 
-from spotter_sdk.model import AgentRequest, ask_agent, observation_messages
+from spotter_sdk.model import AgentRequest, ask_agent, ask_agent_detailed, observation_messages
 from spotter_sdk.types import ToolObservation, Turn
 from tests.fakes import fake_client
 
@@ -113,3 +113,13 @@ async def test_sends_observations_as_untrusted_data_and_adds_limit_note_at_five(
     msgs = observation_messages(five)
     assert msgs[-1]["role"] == "user"
     assert "Tool lookup limit reached." in msgs[-1]["content"]
+
+
+async def test_ask_agent_detailed_captures_usage_with_decision():
+    client = fake_client({"type": "go", "page": "/settings"})
+    client.chat.completions.create.return_value.usage = SimpleNamespace(
+        prompt_tokens=75, completion_tokens=9, prompt_tokens_details=SimpleNamespace(cached_tokens=20)
+    )
+    result = await ask_agent_detailed(client, AgentRequest(model="m", system="sys", history=[], message="settings"))
+    assert result.decision == {"type": "go", "page": "/settings"}
+    assert result.usage == {"promptTokens": 75, "completionTokens": 9, "cachedTokens": 20}

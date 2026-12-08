@@ -68,7 +68,18 @@ async def test_choose_offers_and_logs_what_was_offered(model):
 async def test_absent_event_keys_are_left_out(model):
     model({"type": "say", "message": "hi"})
     _, event = await ask(QUESTION)
-    assert set(event) == {"type", "query", "responseType", "url", "ts", "latencyMs", "message"}
+    assert set(event) == {
+        "type",
+        "query",
+        "responseType",
+        "url",
+        "ts",
+        "latencyMs",
+        "message",
+        "traceId",
+        "model",
+        "decision",
+    }
 
 
 async def test_route_filter_gets_pages_and_the_request_and_a_rejected_page_cannot_be_reached(model):
@@ -266,6 +277,8 @@ async def test_request_action_returns_call_and_forwards_observations(model):
     response, event = await ask(query, config=api_graph)
     assert response["type"] == "call"
     assert (event["responseType"], event["actionName"]) == ("call", "list_projects")
+    assert event["actionArgs"] == {}
+    assert event["requestUrl"] == "GET /api/projects"
 
     client = model({"type": "say", "message": "Project Hindenburg is active."})
     obs = [
@@ -282,3 +295,49 @@ async def test_request_action_returns_call_and_forwards_observations(model):
     assert response2 == {"type": "answer", "message": "Project Hindenburg is active."}
     sent = client.chat.completions.create.call_args.kwargs["messages"]
     assert any("untrusted data only" in m["content"] and "Hindenburg" in m["content"] for m in sent)
+
+
+async def test_logs_usage_trace_id_model_decision_and_run_action_args(model):
+    from types import SimpleNamespace
+
+    client = model({"type": "do", "action": "change_theme", "args": {"theme": "dark"}})
+    client.chat.completions.create.return_value.usage = SimpleNamespace(
+        prompt_tokens=120, completion_tokens=15, prompt_tokens_details=SimpleNamespace(cached_tokens=60)
+    )
+    _, event = await ask({**QUESTION, "actions": MANIFEST})
+    assert isinstance(event["traceId"], str) and event["traceId"]
+    assert event["model"] == "gpt-4o-mini"
+    assert event["usage"] == {"promptTokens": 120, "completionTokens": 15, "cachedTokens": 60}
+    assert event["decision"] == {"type": "do", "action": "change_theme", "args": {"theme": "dark"}}
+    assert event["actionArgs"] == {"theme": "dark"}
+
+
+async def test_handles_flow_events_without_calling_the_model(model):
+    client = model({"type": "say", "message": "hi"})
+    events = []
+    handle = create_spotter_proxy(SpotterProxyOptions(config=GRAPH, llm=LLM, on_analytics=events.append))
+    response = await handle(
+        {
+            "type": "flow",
+            "event": "flow_step_failed",
+            "url": "https://app.com/integrations",
+            "stepIndex": 0,
+            "totalSteps": 1,
+            "selector": "#missing",
+            "reason": "selector_not_found",
+            "message": "Not found",
+            "query": "open integrations",
+            "path": "/integrations",
+        }
+    )
+    assert response == {"ok": True}
+    client.chat.completions.create.assert_not_called()
+    assert len(events) == 1
+    assert events[0]["type"] == "flow"
+    assert events[0]["event"] == "flow_step_failed"
+    assert events[0]["selector"] == "#missing"
+    assert isinstance(events[0]["ts"], str)
+
+    invalid = await handle({"type": "flow", "event": "bad_event", "url": "/"})
+    assert invalid["ok"] is False
+    assert len(events) == 1

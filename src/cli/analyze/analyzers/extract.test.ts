@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dialogOpener, extractControls, extractPageTitle, formOf } from './extract'
+import { dialogOpener, extractControls, extractInlinePopovers, extractPageTitle, formOf } from './extract'
 
 describe('extractControls selectors', () => {
   const selectorsOf = (content: string) => Object.fromEntries(extractControls(content).map(c => [c.key, c.selector]))
@@ -540,6 +540,75 @@ describe('loop and duplicate label protection', () => {
     expect(extractControls(differentRoles).map(c => [c.role, c.label])).toEqual([
       ['link', 'Billing'],
       ['tab', 'Billing'],
+    ])
+  })
+})
+
+describe('extractInlinePopovers', () => {
+  it('extracts inline conditional dropdown controls including static array .map() items', () => {
+    const src = `
+      const THEME_OPTIONS = [
+        { value: 'light', label: 'Light' },
+        { value: 'dark', label: 'Dark' },
+        { value: 'system', label: 'System' },
+      ]
+      export function Sidebar() {
+        return (
+          <aside>
+            <Link to="/dashboard">Dashboard</Link>
+            <button id="user-profile-button" onClick={() => setShowUserDropdown(!showUserDropdown)}>Profile</button>
+            {showUserDropdown && (
+              <div>
+                <p>User's account (active)</p>
+                {/* comment with stray ) paren */}
+                {THEME_OPTIONS.map(o => <button key={o.value} role="radio">{o.label}</button>)}
+                <button id="billing-button">Billing</button>
+                <button id="logout-button">Logout</button>
+              </div>
+            )}
+          </aside>
+        )
+      }
+    `
+    expect(extractInlinePopovers(src)).toEqual([
+      {
+        name: 'user_dropdown',
+        opener: 'userProfileButton',
+        controlKeys: ['billingButton', 'logoutButton', 'lightButton', 'darkButton', 'systemButton'],
+      },
+    ])
+  })
+
+  it('ignores non-UI conditionals, blocks without an opener, and empty backdrop blocks', () => {
+    const src = `
+      export function Panel() {
+        return (
+          <div>
+            <button id="toggle-menu" onClick={() => setIsMenuOpen(prev => !prev)}>Menu</button>
+            {session && (
+              <div><button id="account-btn">Account</button></div>
+            )}
+            {isMenuOpen && (
+              <div className="backdrop" onClick={() => setIsMenuOpen(false)} />
+            )}
+            {isMenuOpen && (
+              <div>
+                <button id="prefs-btn">Preferences</button>
+              </div>
+            )}
+            {showDetails && (
+              <div><button id="orphan-btn">Orphan</button></div>
+            )}
+          </div>
+        )
+      }
+    `
+    expect(extractInlinePopovers(src)).toEqual([
+      {
+        name: 'menu',
+        opener: 'toggleMenu',
+        controlKeys: ['prefsBtn'],
+      },
     ])
   })
 })

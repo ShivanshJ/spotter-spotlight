@@ -258,4 +258,32 @@ describe('respond', () => {
       expect(res.response.type).toBe('answer')
     })
   })
+
+  describe('do fallback to on-page control', () => {
+    it('points at a matching control on the current page when model uses a control id as a do action with no args', () => {
+      const localGraph = parseGraph({
+        version: '1',
+        pages: [{ path: '/rules', title: 'Rules' }],
+        surfaces: [{
+          id: 'sidebar',
+          on: ['/rules'],
+          elements: [{ id: 'dark_button', label: 'Dark', role: 'button' }],
+        }],
+      })
+      const localView = buildView(localGraph, { url: 'https://app.com/rules' })
+      const res = respond(
+        { type: 'do', action: 'dark_button', args: {}, message: 'Use the Dark button in the sidebar.' },
+        { view: localView, query: 'switch to dark mode', actions: [], fileActions: [] },
+      )
+      expect(res.routePath).toBe('/rules')
+      expect(res.element).toBe('dark_button')
+      expect(res.response).toEqual({
+        type: 'navigate',
+        message: 'Use the Dark button in the sidebar.',
+        path: '/rules',
+        breadcrumb: ['Rules'],
+        steps: [{ selector: 'role=button[name="Dark"]', description: 'Dark', interactionType: 'none' }],
+      })
+    })
+  })
 })

@@ -1,8 +1,9 @@
 // The whole agent turn: view, summary, prompt, model call and response.
-import { DEFAULT_MODEL, type ChatClient } from '../llm/client'
+import { DEFAULT_MODEL, type ChatClient, type TokenUsage } from '../llm/client'
 import { GraphActionSchema, type Graph, type Page } from '../graph/schema'
 import { runnableActions } from './actions'
-import { askAgent } from './model'
+import type { Decision } from './decide'
+import { askAgentDetailed } from './model'
 import { buildAgentPrompt } from './prompt'
 import { respond, type Responded } from './respond'
 import { summarizeView } from './summary'
@@ -33,15 +34,22 @@ export type AgentInput = {
   model?: string
   timeoutMs?: number
 }
-export type AgentAnswer = Responded & { path?: string; latencyMs: number }
+export type AgentAnswer = Responded & {
+  path?: string
+  latencyMs: number
+  model: string
+  usage?: TokenUsage
+  decision?: Decision
+}
 
 export async function answerMessage(client: ChatClient, graph: Graph, input: AgentInput): Promise<AgentAnswer> {
   const started = Date.now()
+  const model = input.model ?? DEFAULT_MODEL
   const view = buildView(graph, { url: input.url, allow: input.allow })
   const actions = runnableActions(view, input.actions)
   const observations = input.observations ?? []
-  const decision = await askAgent(client, {
-    model: input.model ?? DEFAULT_MODEL,
+  const { decision, usage } = await askAgentDetailed(client, {
+    model,
     system: buildAgentPrompt(summarizeView(view, actions)),
     history: input.history ?? [],
     message: input.query,
@@ -50,7 +58,14 @@ export async function answerMessage(client: ChatClient, graph: Graph, input: Age
   })
   const result = respond(decision, { view, query: input.query, actions, fileActions: graph.actions, observations })
   const path = result.response.type === 'navigate' ? { path: result.response.path } : {}
-  return { ...result, ...path, latencyMs: Date.now() - started }
+  return {
+    ...result,
+    ...path,
+    latencyMs: Date.now() - started,
+    model,
+    ...(usage ? { usage } : {}),
+    ...(decision.type !== 'failed' ? { decision } : {}),
+  }
 }
 
 // The server can't trust the client's history, so it trims again (same MAX_TURNS as the widget).

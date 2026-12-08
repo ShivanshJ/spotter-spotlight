@@ -68,10 +68,29 @@ afterEach(() => {
 })
 
 describe('a step that cannot be found', () => {
-  it('tells the user in the chat', async () => {
-    spotter.init({ proxyUrl: '/p', mode: 'guided' })
+  it('tells the user in the chat and reports flow_step_failed to proxyUrl', async () => {
+    const customFetch = vi.fn().mockResolvedValue({ ok: true })
+    spotter.init({ proxyUrl: '/p', mode: 'guided', fetch: customFetch })
     await ask([step('#missing', 'Missing')])
     await vi.waitFor(() => expect(bubbles().at(-1)).toMatch(/couldn't find that on this page/))
+    expect(customFetch).toHaveBeenCalledWith('/p', expect.objectContaining({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+    }))
+    const sent = JSON.parse(customFetch.mock.calls[0][1].body as string)
+    expect(sent).toEqual({
+      type: 'flow',
+      event: 'flow_step_failed',
+      url: 'https://app.test/',
+      stepIndex: 0,
+      totalSteps: 1,
+      selector: '#missing',
+      reason: 'selector_not_found',
+      message: "I couldn't find that on this page, so I can't point to it. My map of the app may be out of date.",
+      query: 'take me there',
+      path: '/there',
+    })
   })
 })
 

@@ -239,19 +239,54 @@ function formAction(entry: z.infer<typeof FormSchema>, form: ScannedForm): FormA
   return { submit: form.submit, name, description, params, ...(required.length ? { required } : {}) }
 }
 
+type SourceEntry = { file: string; content: string }
+
+// Water-filling allocation so small files keep their full content while larger files split the remaining budget evenly.
+function allocateSourceBudget(entries: readonly SourceEntry[], budget: number): Map<number, number> {
+  const shares = new Map<number, number>()
+  let remaining = budget
+  let pending = entries.map((entry, index) => ({ index, length: entry.content.length }))
+  while (pending.length > 0 && remaining > 0) {
+    const even = Math.floor(remaining / pending.length)
+    const fitting = pending.filter(item => item.length <= even)
+    if (fitting.length > 0) {
+      for (const item of fitting) {
+        shares.set(item.index, item.length)
+        remaining -= item.length
+      }
+      pending = pending.filter(item => item.length > even)
+      continue
+    }
+    if (even < MIN_EXCERPT_ROOM_CHARS) {
+      const count = Math.floor(remaining / MIN_EXCERPT_ROOM_CHARS)
+      if (count === 0) break
+      pending = pending.slice(0, count)
+      continue
+    }
+    for (const item of pending) shares.set(item.index, even)
+    break
+  }
+  return shares
+}
+
 function sourceExcerpt(files: string[], options: EnrichOptions): string {
   const budget = options.maxSourceChars ?? DEFAULT_MAX_SOURCE_CHARS
-  const parts: string[] = []
-  let used = 0
+  const entries: SourceEntry[] = []
   for (const file of files) {
     const content = options.reader.read(file)
-    if (!content) continue
-    const room = budget - used
-    if (room < MIN_EXCERPT_ROOM_CHARS) break
-    const body = content.length > room ? content.slice(0, room) + '\n/* ...truncated */' : content
-    parts.push(`--- ${relativeTo(options.rootDir, file)}\n${body}`)
-    used += body.length
+    if (content) entries.push({ file, content })
   }
+  if (entries.length === 0) return '(source not found)'
+  const shares = allocateSourceBudget(entries, budget)
+  const parts: string[] = []
+  entries.forEach(({ file, content }, index) => {
+    const share = shares.get(index)
+    if (share === undefined) return
+    const body = content.length > share
+      ? content.slice(0, Math.max(0, share - TRUNCATED_SUFFIX.length)) + TRUNCATED_SUFFIX
+      : content
+    parts.push(`--- ${relativeTo(options.rootDir, file)}\n${body}`)
+  })
   return parts.join('\n\n') || '(source not found)'
 }
 
@@ -333,11 +368,12 @@ function isAccessError(err: unknown): boolean {
 
 export const ANALYZE_LLM_TIMEOUT_MS = 60_000
 const MAX_KEYWORDS = 6
-const MAX_CONTROL_NOTES = 8
+const MAX_CONTROL_NOTES = 20
 const MAX_LISTED_ROUTES = 80
 const DEFAULT_CONCURRENCY = 6
-const DEFAULT_MAX_SOURCE_CHARS = 12_000
+const DEFAULT_MAX_SOURCE_CHARS = 24_000
 const MIN_EXCERPT_ROOM_CHARS = 400
+const TRUNCATED_SUFFIX = '\n/* ...truncated */'
 const ACCESS_ERROR_STATUSES = new Set([401, 403, 404])
 const PARAM_TYPES: Record<string, Param['type']> = { spinbutton: 'number', checkbox: 'boolean' }
 
@@ -372,8 +408,8 @@ const ASSISTANT = `Users type requests like "change my plan" or "invite a teamma
 
 // "does" stays out of the JSON template: models copy template fields to every entry.
 const CONTROL_RULES = `- controls: up to ${MAX_CONTROL_NOTES} entries for the controls that matter: {"id": "<control id>", "description": "what the user can do with it"}. Use only ids from the list. Skip generic controls (close, cancel, back).
-- Add "reveals": true to a control entry only when clicking it does nothing but show more UI on this page (open a dialog, drawer, form, panel, dropdown or menu), e.g. its handler only sets open/visible state. Such an entry may leave out "description". The assistant clicks these for the user, so leave out "reveals" when the click saves, submits, creates, deletes, sends, invites, pays or toggles a setting, even if a confirmation or success dialog appears afterwards, and leave it out when the code doesn't make clear what the click does.
-- Add "does": "<what clicking does, as a command>" to a control entry only when the click itself completes a change, with no form to fill, e.g. "Log out of your account", "Mark all notifications as read", archive, duplicate. The assistant clicks it when the user asks for that change. Leave it out for links, tabs, controls that open UI, and toggles, switches and checkboxes (a click flips them either way), and when the code doesn't make clear what the click does. Such an entry may leave out "description".
+- Add "reveals": true to a control entry only when clicking it does nothing but show more UI on this page (open a dialog, modal, drawer, form, panel, dropdown or menu), e.g. its handler only sets open/visible state — including buttons that open a create/new modal or form (such as "Add Rule", "New Policy", or "Create ..." when clicking opens a dialog/modal rather than saving immediately). Such an entry may leave out "description". The assistant clicks these for the user, so leave out "reveals" when the click immediately saves, submits, creates, deletes, sends, invites, pays or sets/toggles a setting, even if a confirmation or success dialog appears afterwards, and leave it out when the code doesn't make clear what the click does.
+- Add "does": "<what clicking does, as a command>" to a control entry only when the click itself completes a change, with no form to fill, e.g. "Log out of your account", "Mark all notifications as read", archive, duplicate, or deterministic single-value option buttons that always set a specific value (like "Dark", "Light", or "System" theme buttons or explicit mode buttons, e.g. "Switch to dark mode"). The assistant clicks it when the user asks for that change. Leave it out for links, tabs, buttons/controls that only open a dialog, modal, form or other UI (such as "Create a new policy" or "Add Rule" that opens a modal), binary toggles, switches and checkboxes (where clicking flips back and forth), and when the code doesn't make clear what the click does. Such an entry may leave out "description".
 - forms: one entry for each form under "Forms" that does something users would ask for by giving values (create a rule, invite a teammate): {"submit": "<submit id>", "name": "<snake_case action name, e.g. add_rule>", "description": "<what submitting does, as a command>", "params": {"<field id>": {"param": "<snake_case name for the value>", "description": "..."}}}. List the fields a user would give values for. Leave out search, filter and sign-in forms.`
 
 const SYSTEM_PROMPT = `You map a web app's pages for an in-app assistant. ${ASSISTANT}
@@ -382,7 +418,7 @@ You get one route: its path, the other routes in the app, the controls found in 
 
 Return JSON: {"navigable": true|false, "note": "...", "title": "...", "description": "...", "keywords": ["..."], "controls": [{"id": "<control id>", "description": "..."}]}
 
-- navigable: false when this is not a page a user would ask to be taken to: redirects, interstitials (loading screens, paywalls, upsell walls), auth callbacks, logout, error pages, internal test or debug pages, routes that render no UI. Read-only dashboards, metrics, charts, and detail pages ARE navigable even with no controls. When false, "note" says why in a few words.
+- navigable: false when this is not a page a user would ask to be taken to: redirects, interstitials (loading screens, paywalls, upsell walls), auth callbacks, logout, error pages, internal test, tester, or debug pages, demo, clone, sandbox, playground, or mock pages, internal JSON-override or debug fixtures, and routes that render no UI. Read-only dashboards, metrics, charts, and detail pages ARE navigable even with no controls. When false, "note" says why in a few words.
 - title: the page name a user would say, e.g. "Billing" or "Team members".
 - description: one sentence in the words a user would type, naming the main things they can see or do here. No implementation details, and don't just repeat the path.
 - keywords: up to ${MAX_KEYWORDS} words or short phrases users would type for this page that the description doesn't contain, e.g. "pay", "upgrade" for billing.

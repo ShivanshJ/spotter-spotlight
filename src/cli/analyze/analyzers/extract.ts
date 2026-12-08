@@ -7,9 +7,9 @@
 // carry what a form action needs: `required`, and a select's `options`. `submit` marks the button that
 // submits its form.
 import { inline } from '../../../agent/text'
-import { PATH } from '../../../graph/ids'
+import { PATH, snakeCase } from '../../../graph/ids'
 import { roleSelector } from '../../../graph/selector'
-import { AS_CHILD_ATTR, findDialogOpener, isModalOpenerCall } from './modals'
+import { AS_CHILD_ATTR, findDialogOpener, isModalOpenerCall, openSetter } from './modals'
 import {
   defaultSemantics,
   matchFieldRole,
@@ -33,6 +33,11 @@ export type Control = {
 
 // A form's controls by key.
 export type Form = { submit: string; fields: string[] }
+
+// An inline conditional dropdown, menu or popover rendered behind boolean open state in the same file.
+export type InlinePopover = { name: string; opener: string; controlKeys: string[] }
+
+type PositionedControl = { control: Control; start: number }
 
 type JsxElement = {
   tag: string
@@ -428,14 +433,33 @@ function handleOf(el: JsxElement, nav: Navigation, semantics: ComponentSemantics
   return null
 }
 
+const INLINE_CONDITIONAL = /\{\s*(\w+)\s*&&\s*\(/g
+const POPOVER_STATE = /^(?:show|is|open)|(?:Open|Show|Visible|Dropdown|Menu|Popover|Panel|Drawer|Modal|Sheet|Dialog)$/i
+
 function findBalancedParen(src: string, openIndex: number): number {
   let depth = 0
   let quote: string | null = null
+  let comment: '//' | '/*' | null = null
   for (let i = openIndex; i < src.length; i++) {
     const c = src[i]
-    if (quote) {
-      if (c === quote && src[i - 1] !== '\\') quote = null
-    } else if (c === '"' || c === "'" || c === '`') {
+    const next = src[i + 1]
+    if (comment === '//') {
+      if (c === '\n') comment = null
+    } else if (comment === '/*') {
+      if (c === '*' && next === '/') {
+        comment = null
+        i++
+      }
+    } else if (quote) {
+      if (c === '\\') i++
+      else if (c === quote) quote = null
+    } else if (c === '/' && next === '/' && src[i - 1] !== ':') {
+      comment = '//'
+      i++
+    } else if (c === '/' && next === '*') {
+      comment = '/*'
+      i++
+    } else if (c === '"' || c === '`' || (c === "'" && !(i > 0 && /[A-Za-z0-9]/.test(src[i - 1])))) {
       quote = c
     } else if (c === '(') {
       depth++
@@ -508,39 +532,40 @@ function isUniqueHandleSelector(selector: string): boolean {
   return selector.startsWith('#') || selector.startsWith('[data-')
 }
 
-function dropAmbiguousDuplicates(candidates: readonly Control[]): Control[] {
+function dropAmbiguousDuplicates(candidates: readonly PositionedControl[]): PositionedControl[] {
   const roleLabelCounts = new Map<string, number>()
   const selectorCounts = new Map<string, number>()
-  for (const c of candidates) {
+  for (const { control: c } of candidates) {
     if (c.role && c.label) {
       const k = `${c.role}\0${c.label}`
       roleLabelCounts.set(k, (roleLabelCounts.get(k) ?? 0) + 1)
     }
     selectorCounts.set(c.selector, (selectorCounts.get(c.selector) ?? 0) + 1)
   }
-  const byKey = new Map<string, Control>()
-  for (const c of candidates) {
+  const byKey = new Map<string, PositionedControl>()
+  for (const item of candidates) {
+    const c = item.control
     const duplicateRoleLabel = Boolean(c.role && c.label && (roleLabelCounts.get(`${c.role}\0${c.label}`) ?? 0) > 1)
     const ambiguousRole = duplicateRoleLabel && c.selector.startsWith('role=')
     const ambiguousAria = duplicateRoleLabel && c.selector.startsWith('[aria-label=') && (selectorCounts.get(c.selector) ?? 0) > 1
     if (ambiguousRole || ambiguousAria) continue
-    if (c.key && !byKey.has(c.key)) byKey.set(c.key, c)
+    if (c.key && !byKey.has(c.key)) byKey.set(c.key, item)
   }
   return [...byKey.values()]
 }
 
-export function extractControls(
+function extractPositionedControls(
   content: string,
   translate?: Translate,
   semantics: ComponentSemantics = defaultSemantics(),
-): Control[] {
+): PositionedControl[] {
   const elements = jsxElements(content, semantics).map(el => translated(el, translate))
   const consumedOptions = new Set<JsxElement>()
   const fieldCtx: FieldContext = { src: content, elements, labelsByFor: labelsByFor(elements), semantics, consumedOptions }
   const { skipped, forcedReveals } = resolveAsChildTriggers(content, elements, semantics)
   const controlCtx: ControlContext = { inForm: /<form\b/.test(content), semantics, forcedReveals }
   const loops = loopRanges(content, elements)
-  const candidates: Control[] = []
+  const candidates: PositionedControl[] = []
 
   for (const el of elements) {
     if (skipped.has(el) || consumedOptions.has(el)) continue
@@ -548,11 +573,64 @@ export function extractControls(
     const control = role ? fieldOf(el, role, fieldCtx) : controlOf(el, controlCtx)
     if (!control) continue
     if (isInLoop(el.start, loops) && !isUniqueHandleSelector(control.selector)) continue
-    candidates.push(control)
+    candidates.push({ control, start: el.start })
   }
 
-  candidates.push(...extractStaticArrayControls(content, semantics, translate))
+  for (const { start, ...control } of extractStaticArrayControls(content, semantics, translate)) {
+    candidates.push({ control, start: start ?? -1 })
+  }
   return dropAmbiguousDuplicates(candidates)
+}
+
+export function extractControls(
+  content: string,
+  translate?: Translate,
+  semantics: ComponentSemantics = defaultSemantics(),
+): Control[] {
+  return extractPositionedControls(content, translate, semantics).map(p => p.control)
+}
+
+function popoverName(state: string): string {
+  const stripped = state.replace(/^(?:show|is)(?=[A-Z_])/, '').replace(/(?:Open|Visible)$/, '')
+  return snakeCase(stripped) || snakeCase(state) || 'popover'
+}
+
+// Finds inline `{showMenu && (...)}` blocks toggled by an opener control in the same file,
+// grouping the controls rendered inside each block so they can form an opened surface.
+export function extractInlinePopovers(
+  content: string,
+  translate?: Translate,
+  semantics: ComponentSemantics = defaultSemantics(),
+): InlinePopover[] {
+  const elements = jsxElements(content, semantics)
+  const positioned = extractPositionedControls(content, translate, semantics)
+  const knownKeys = new Set(positioned.map(p => p.control.key))
+  const popovers: InlinePopover[] = []
+  const seenOpeners = new Set<string>()
+  const claimedKeys = new Set<string>()
+
+  for (const m of content.matchAll(INLINE_CONDITIONAL)) {
+    const state = m[1]
+    if (!POPOVER_STATE.test(state)) continue
+    const openParenIndex = m.index + m[0].length - 1
+    const closeParenIndex = findBalancedParen(content, openParenIndex)
+    if (closeParenIndex === -1) continue
+    const blockStart = m.index
+    const blockEnd = closeParenIndex
+    const setter = openSetter(state.charAt(0).toUpperCase() + state.slice(1))
+    const openerEl = elements.find(el => (el.start < blockStart || el.start > blockEnd) && setter.test(el.source))
+    if (!openerEl) continue
+    const openerKey = controlOf(translated(openerEl, translate), { inForm: false, semantics })?.key
+    if (!openerKey || !knownKeys.has(openerKey) || seenOpeners.has(openerKey)) continue
+    const controlKeys = positioned
+      .filter(p => p.start > openParenIndex && p.start < closeParenIndex && p.control.key !== openerKey && !claimedKeys.has(p.control.key))
+      .map(p => p.control.key)
+    if (controlKeys.length === 0) continue
+    seenOpeners.add(openerKey)
+    for (const key of controlKeys) claimedKeys.add(key)
+    popovers.push({ name: popoverName(state), opener: openerKey, controlKeys })
+  }
+  return popovers
 }
 
 // One file's controls are a form when they hold fields and exactly one submit button; a file with several submits

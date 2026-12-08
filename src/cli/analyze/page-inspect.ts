@@ -5,8 +5,8 @@
 // another file renders behind open state is a dialog: it is left out of every page and scanned into a surface of its own.
 import path from 'path'
 import { readText } from '../files'
-import { snakeCase } from '../../graph/ids'
-import { dialogOpener, extractControls, formOf, type Control, type Form } from './analyzers/extract'
+import { claimId, snakeCase } from '../../graph/ids'
+import { dialogOpener, extractControls, extractInlinePopovers, formOf, type Control, type Form } from './analyzers/extract'
 import {
   dedupeApiCandidates,
   extractApiCallsFromSource,
@@ -35,9 +35,10 @@ export type InspectOptions = {
 // UI several pages show, scanned once: `files` are the components its controls come from, `pages` the pages that import them.
 export type SurfaceScan = { controls: Control[]; forms: Form[]; pages: string[]; files: string[] }
 
-// Components imported by the same pages, too few for the shell, `on` those pages; or a dialog, with no `on` (it is shown
-// through its opener) and `pages` the pages that show the opener. `main` is the file with the most controls, which names the surface.
-export type SharedScan = SurfaceScan & { main: string; on: string[] | undefined }
+// Components imported by the same pages, too few for the shell, `on` those pages; or a dialog/popover, with no `on` (it is shown
+// through its opener) and `pages` the pages that show the opener. `main` is the file with the most controls, which names the surface
+// unless `id` supplies an explicit surface id (used for inline popovers).
+export type SharedScan = SurfaceScan & { id?: string; main: string; on: string[] | undefined }
 
 export type AppScan = { pages: InspectedRoute[]; shell: SurfaceScan | null; shared: SharedScan[]; apis: ApiCandidate[] }
 
@@ -49,8 +50,8 @@ export type InspectedRoute = DiscoveredRoute & {
   resourceOnly: boolean
 }
 
-const DEFAULT_MAX_DEPTH = 4
-const DEFAULT_MAX_FILES_PER_PAGE = 30
+const DEFAULT_MAX_DEPTH = 5
+const DEFAULT_MAX_FILES_PER_PAGE = 60
 const API_WALK_MAX_DEPTH = 3
 const API_MAX_FILES_PER_SCOPE = 40
 const MAX_FILE_BYTES = 200_000
@@ -160,6 +161,9 @@ export function surfaceIdOf(file: string): string {
 // `opener` is the key of the control in `parent` that opens the dialog `file` defines.
 type Dialog = { file: string; parent: string; opener: string }
 
+// An inline conditional popover in `file`, split into its own opened surface `surfaceId`.
+type Popover = { file: string; name: string; opener: string; controlKeys: string[]; surfaceId: string }
+
 // `extracted` caches each file's controls, so a file is parsed once however many walks and scans reach it.
 type FileReading = {
   reader: SourceReader
@@ -168,7 +172,7 @@ type FileReading = {
   extracted: Map<string, Control[]>
 }
 
-type ScanContext = FileReading & { routes: DiscoveredRoute[]; dialogs: Dialog[] }
+type ScanContext = FileReading & { routes: DiscoveredRoute[]; dialogs: Dialog[]; popovers: Popover[] }
 
 type FileScan = { controls: Control[]; forms: Form[] }
 
@@ -180,13 +184,19 @@ function extractedControls(file: string, reading: FileReading): Control[] {
   return reading.extracted.get(file)!
 }
 
-// A file's controls, with `opens` on a control that opens a dialog the file renders.
+// A file's controls, with `opens` on a control that opens a dialog or inline popover, and popover children excluded.
 function fileControls(file: string, context: ScanContext): Control[] {
-  const opened = (c: Control) => context.dialogs.find(d => d.parent === file && d.opener === c.key)
-  return extractedControls(file, context).map(c => {
-    const dialog = opened(c)
-    return dialog ? { ...c, opens: surfaceIdOf(dialog.file) } : c
-  })
+  const filePopovers = context.popovers.filter(p => p.file === file)
+  const hiddenKeys = new Set(filePopovers.flatMap(p => p.controlKeys))
+  const dialogTarget = (c: Control) => context.dialogs.find(d => d.parent === file && d.opener === c.key)?.file
+  const popoverTarget = (c: Control) => filePopovers.find(p => p.opener === c.key)?.surfaceId
+  return extractedControls(file, context)
+    .filter(c => !hiddenKeys.has(c.key))
+    .map(c => {
+      const dialog = dialogTarget(c)
+      const opens = dialog ? surfaceIdOf(dialog) : popoverTarget(c)
+      return opens ? { ...c, opens } : c
+    })
 }
 
 function scanFiles(files: Iterable<string>, context: ScanContext): FileScan {
@@ -211,6 +221,24 @@ function dialogsIn(walks: string[][], walk: FileWalk, reading: FileReading): Dia
   }))
 }
 
+// Inline conditional dropdowns/popovers rendered behind boolean open state inside walked files.
+function inlinePopoversIn(walks: string[][], dialogFiles: Set<string>, reading: FileReading): Popover[] {
+  const componentIds = new Set([...walks.flatMap(files => files.slice(1)), ...dialogFiles].map(surfaceIdOf))
+  const raw = [...new Set(walks.flat())].flatMap(file => {
+    const content = reading.reader.read(file)
+    return extractInlinePopovers(content, translatorFor(reading.translations, content), reading.semantics)
+      .map(p => ({ file, ...p }))
+  })
+  const nameCounts = new Map<string, number>()
+  for (const p of raw) nameCounts.set(p.name, (nameCounts.get(p.name) ?? 0) + 1)
+  const taken = new Set(['app_shell', ...componentIds])
+  return raw.map(p => {
+    const collides = (nameCounts.get(p.name) ?? 0) > 1 || componentIds.has(p.name)
+    const base = collides ? `${surfaceIdOf(p.file)}_${p.name}` : p.name
+    return { ...p, surfaceId: claimId(base, taken) }
+  })
+}
+
 // The first walk finds the dialogs, the shell and the shared groups; the second leaves them out, so their files don't use up
 // a page's file cap and their controls aren't copied onto each page.
 export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: InspectOptions = {}): AppScan {
@@ -229,16 +257,22 @@ export function inspectApp(routes: DiscoveredRoute[], rootDir: string, options: 
     semantics: options.semantics ?? detectSemantics(rootDir),
     extracted: new Map<string, Control[]>(),
   }
-  const context = { ...reading, routes, dialogs: dialogsIn(firstWalks, baseWalk, reading) }
-  const dialogFiles = new Set(context.dialogs.map(d => d.file))
+  const dialogs = dialogsIn(firstWalks, baseWalk, reading)
+  const dialogFiles = new Set(dialogs.map(d => d.file))
   const walks = firstWalks.map(files => files.filter(f => !dialogFiles.has(f)))
+  const popovers = inlinePopoversIn(walks, dialogFiles, reading)
+  const context: ScanContext = { ...reading, routes, dialogs, popovers }
   const importers = importersOf(walks)
   const shellFiles = shellComponents(importers, routes.length)
   const groups = sharedGroups(importers, routes.length)
   const skip = new Set([...shellFiles, ...groups.flatMap(g => g.files), ...dialogFiles])
   const pages = routes.map(r => inspectPage(r, { ...baseWalk, skip }, context))
   const shell = shellOf({ walks, shellFiles }, context)
-  const shared = [...groups.flatMap(g => sharedOf(g, context) ?? []), ...[...dialogFiles].map(file => dialogOf(file, walks, context))]
+  const shared = [
+    ...groups.flatMap(g => sharedOf(g, context) ?? []),
+    ...[...dialogFiles].map(file => dialogOf(file, walks, context)),
+    ...popovers.map(p => popoverOf(p, walks, context)),
+  ]
   const apis = collectAppApis({ pages, shell, shared, shellFiles, sharedFiles: skip }, baseWalk, options.openapi)
   return { pages, shell, shared, apis }
 }
@@ -341,8 +375,10 @@ function shellOf(parts: { walks: string[][]; shellFiles: Set<string> }, context:
 function sharedOf(group: FileGroup, context: ScanContext): SharedScan | null {
   const scanned = scanFiles(group.files, context)
   if (scanned.controls.length === 0) return null
+  const main = mainFile(group.files, context)
+  const files = [main, ...group.files.filter(f => f !== main)]
   const pages = group.pages.map(n => context.routes[n].path)
-  return { ...scanned, pages, files: group.files, main: mainFile(group.files, context), on: pages }
+  return { ...scanned, pages, files, main, on: pages }
 }
 
 // A dialog shows on the pages that render a file that opens it.
@@ -350,6 +386,28 @@ function dialogOf(file: string, walks: string[][], context: ScanContext): Shared
   const parents = context.dialogs.filter(d => d.file === file).map(d => d.parent)
   const pages = context.routes.filter((_, n) => walks[n].some(f => parents.includes(f))).map(r => r.path)
   return { ...scanFiles([file], context), pages, files: [file], main: file, on: undefined }
+}
+
+// An inline popover shows only through its opener on the pages whose walk reaches its file.
+function popoverOf(popover: Popover, walks: string[][], context: ScanContext): SharedScan {
+  const keys = new Set(popover.controlKeys)
+  const controls = extractedControls(popover.file, context)
+    .filter(c => keys.has(c.key))
+    .map(c => {
+      const dialog = context.dialogs.find(d => d.parent === popover.file && d.opener === c.key)
+      return dialog ? { ...c, opens: surfaceIdOf(dialog.file) } : c
+    })
+  const form = formOf(controls)
+  const pages = context.routes.filter((_, n) => walks[n].includes(popover.file)).map(r => r.path)
+  return {
+    id: popover.surfaceId,
+    controls,
+    forms: form ? [form] : [],
+    pages,
+    files: [popover.file],
+    main: popover.file,
+    on: undefined,
+  }
 }
 
 // Ties go to the first path in sort order, so the surface keeps its name whatever order the files were found in.

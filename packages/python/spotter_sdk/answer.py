@@ -12,9 +12,9 @@ from .actions import runnable_actions
 from .graph import Graph, Page, Param
 from .js_json import js_stringify
 from .llm_client import DEFAULT_MODEL
-from .model import AgentRequest, ask_agent
+from .model import AgentRequest, ask_agent_detailed
 from .prompt import build_agent_prompt
-from .respond import RespondContext, Responded, respond
+from .respond import RespondContext, respond
 from .summary import summarize_view
 from .text import cut_text
 from .types import MAX_TOOL_ROUNDS, MAX_TURNS, ActionManifest, ToolObservation, Turn
@@ -139,20 +139,22 @@ def parse_manifest(raw: Any) -> list[ActionManifest]:
     return [_capped(action) for action in valid[:_MAX_ACTIONS]]
 
 
-async def answer_message(client: Any, graph: Graph, request: AgentInput) -> Responded:
-    """The ``Responded`` dict plus ``latencyMs``, and ``path`` when the answer navigates."""
+async def answer_message(client: Any, graph: Graph, request: AgentInput) -> dict[str, Any]:
+    """The ``Responded`` dict plus ``latencyMs``, ``model``, optional ``usage``/``decision``, and ``path``."""
     started = time.monotonic()
+    model = request.model or DEFAULT_MODEL
     view = build_view(graph, request.url, request.allow)
     actions = runnable_actions(view, request.actions)
     agent_request = AgentRequest(
-        model=request.model or DEFAULT_MODEL,
+        model=model,
         system=build_agent_prompt(summarize_view(view, actions)),
         history=request.history,
         message=request.query,
         observations=request.observations,
         timeout_ms=request.timeout_ms,
     )
-    decision = await ask_agent(client, agent_request)
+    call_result = await ask_agent_detailed(client, agent_request)
+    decision = call_result.decision
     context = RespondContext(
         view=view,
         query=request.query,
@@ -161,5 +163,11 @@ async def answer_message(client: Any, graph: Graph, request: AgentInput) -> Resp
         observations=request.observations,
     )
     result = respond(decision, context)
-    path = {"path": result["response"]["path"]} if result["response"]["type"] == "navigate" else {}
-    return {**result, **path, "latencyMs": round((time.monotonic() - started) * 1000)}
+    extra: dict[str, Any] = {"model": model, "latencyMs": round((time.monotonic() - started) * 1000)}
+    if result["response"]["type"] == "navigate":
+        extra["path"] = result["response"]["path"]
+    if call_result.usage is not None:
+        extra["usage"] = call_result.usage
+    if decision["type"] != "failed":
+        extra["decision"] = decision
+    return {**result, **extra}

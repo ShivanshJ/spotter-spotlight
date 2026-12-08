@@ -156,10 +156,18 @@ function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
 }
 
 // An action the app has not implemented is shown where the graph says it lives.
+// When the model names an on-page control id as a `do` action (not in actions at all, no args),
+// point at that control instead of returning NOT_FOUND (highlighting, never blindly pressing).
 function resolveWhereItLives(decision: DoDecision, context: RespondContext): Outcome {
   const file = context.fileActions.find(a => a.name === decision.action)
-  const page = file?.page ? pageOfPattern(context.view, file.page) : undefined
-  return page ? withMessage(withLabel(goTo(context, page, file?.element), decision.label), decision) : null
+  if (file) {
+    const page = file.page ? pageOfPattern(context.view, file.page) : undefined
+    return page ? withMessage(withLabel(goTo(context, page, file.element), decision.label), decision) : null
+  }
+  if (Object.keys(decision.args).length > 0) return null
+  const current = currentPage(context.view)
+  const located = current ? findElement(currentContext(context.view), decision.action) : null
+  return current && located ? withMessage(withLabel(goTo(context, current, located.element.id), decision.label), decision) : null
 }
 
 // Pressing the control is the whole action, after filling a form's fields with the checked args.

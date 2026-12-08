@@ -8,7 +8,7 @@ from .graph import GraphAction, GraphElement, Page, Param, Surface, is_read_only
 from .js_json import js_stringify
 from .lookup import surfaces_on, title_of
 from .text import inline
-from .view import GraphView, current_page, page_context, path_of_pattern
+from .view import GraphView, current_context, current_page, page_context, path_of_pattern
 
 _MAX_CONTROLS = 40
 _MAX_LISTED_PAGES = 5
@@ -109,17 +109,27 @@ def _surface_lines(surface: Surface, note: str, listing: _Listing) -> list[str]:
     return [head, *_controls_line(surface.elements, surface.id, listing)]
 
 
-def _shared_lines(view: GraphView, listing: _Listing) -> list[str]:
+def _shared_section(view: GraphView, listing: _Listing) -> tuple[list[str], set[str]]:
     present_in: dict[str, list[str]] = {}
     for page in view.graph.pages:
         for surface in surfaces_on(page_context(view, page)):
             present_in.setdefault(surface.id, []).append(page.path)
+    shown = [s for s in view.graph.surfaces if s.elements and s.id in present_in]
     lines: list[str] = []
-    for surface in view.graph.surfaces:
-        if surface.elements and surface.id in present_in:
-            note = _presence(surface, view, present_in[surface.id])
-            lines.extend(_surface_lines(surface, note, listing))
-    return lines
+    for surface in shown:
+        note = _presence(surface, view, present_in[surface.id])
+        lines.extend(_surface_lines(surface, note, listing))
+    return lines, {s.id for s in shown}
+
+
+def _direct_surfaces_here(view: GraphView, shown_ids: set[str]) -> list[str]:
+    if not view.current.page.path or not shown_ids:
+        return []
+    return [
+        s.id
+        for s in surfaces_on(current_context(view))
+        if s.id in shown_ids and (s.on is not None or s.id not in view.opened)
+    ]
 
 
 def _param_text(name: str, param: Param, required: set[str]) -> str:
@@ -163,20 +173,23 @@ def _app_line(view: GraphView) -> str:
     return f"App: {name}{f'. {description}' if description else ''}\n\n"
 
 
-def _user_line(view: GraphView) -> str:
+def _user_line(view: GraphView, here_surfaces: list[str]) -> str:
     path = view.current.page.path
     if not path:
         return ""
     page = current_page(view)
     title = f" {_quoted(title_of(page))}" if page else ""
-    return f"User is on: {path}{title}\n\n"
+    here = f" (shared here: {', '.join(here_surfaces)})" if here_surfaces else ""
+    return f"\n\nUser is on: {path}{title}{here}"
 
 
 def summarize_view(view: GraphView, actions: list[GraphAction]) -> str:
     listing = _Listing({p.path for p in view.graph.pages}, _pressed_controls(view, actions))
     page_text = "\n".join(line for p in view.graph.pages for line in _page_lines(p, listing)) or "  (none)"
     record_pages = _record_pages_section(view, actions)
-    surface_text = _shared_lines(view, listing)
+    surface_text, shown_ids = _shared_section(view, listing)
     shared = f"Shared controls:\n{chr(10).join(surface_text)}\n\n" if surface_text else ""
     action_text = "\n".join(_action_line(a, view) for a in actions) or "  (none)"
-    return f"{_app_line(view)}{_user_line(view)}Pages:\n{page_text}\n\n{record_pages}{shared}Actions:\n{action_text}"
+    here_surfaces = _direct_surfaces_here(view, shown_ids)
+    user = _user_line(view, here_surfaces)
+    return f"{_app_line(view)}Pages:\n{page_text}\n\n{record_pages}{shared}Actions:\n{action_text}{user}"

@@ -490,6 +490,28 @@ describe('writeGraph shared surfaces', () => {
     expect((await run()).newActions).toBe(0)
     expect(await fsp.readFile(outputPath, 'utf-8')).toBe(first)
   })
+
+  it('matches an inline popover surface by its explicit id instead of its shared main file', async () => {
+    const logout: Control = { key: 'logoutButton', selector: '#logout-button', label: 'Logout', role: 'button' }
+    const popover: SharedDraft = leftNav({
+      id: 'user_dropdown',
+      on: undefined,
+      controls: [logout],
+      description: 'User account menu',
+      doing: { logout_button: 'Log out of your account' },
+    })
+    await write(pages(), null, [leftNav({ description: 'Side navigation' }), popover])
+    await editFile(raw => {
+      const list = raw.surfaces as RawSurface[]
+      list.find(s => s.id === 'left_nav')!.description = 'Reviewed nav'
+      list.find(s => s.id === 'user_dropdown')!.description = 'Reviewed user menu'
+    })
+    await write(pages(), null, [leftNav({ description: 'Changed' }), { ...popover, description: 'Changed' }])
+    expect((await surfaces()).map(s => [s.id, s.description, s.on])).toEqual([
+      ['left_nav', 'Reviewed nav', ['/metrics', '/ultrawatch']],
+      ['user_dropdown', 'Reviewed user menu', undefined],
+    ])
+  })
 })
 
 describe('hasReviewedPages', () => {

@@ -3,10 +3,40 @@ import type { AgentQuery, AgentResponse } from '../agent/types'
 export const DEFAULT_PROXY_TIMEOUT_MS = 30_000
 const MAX_PROXY_ERROR_CHARS = 200
 
+export type FlowEventPayload = {
+  type: 'flow'
+  event: 'flow_started' | 'flow_completed' | 'flow_step_failed' | 'flow_abandoned'
+  url: string
+  stepIndex: number
+  totalSteps: number
+  selector?: string
+  reason?: string
+  message?: string
+  query?: string
+  path?: string
+}
+
 export class SpotterRequestError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'SpotterRequestError'
+  }
+}
+
+export function sendFlowEvent(proxyUrl: string, payload: FlowEventPayload, fetchImpl?: typeof fetch): void {
+  const transport = fetchImpl ?? (typeof fetch === 'function' ? fetch : undefined)
+  if (!transport) return
+  try {
+    void Promise.resolve(
+      transport(proxyUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }),
+    ).catch(() => {})
+  } catch {
+    return
   }
 }
 

@@ -1,7 +1,7 @@
 import fs from 'fs'
 import { currentPathname } from '../../graph/paths'
 import { listWithMore } from '../util'
-import type { SpotterEvent } from '../../proxy/analytics'
+import type { FlowLogEvent, QueryEvent, SpotterEvent } from '../../proxy/analytics'
 import type { Graph } from '../../graph/schema'
 
 export type Counted = { label: string; count: number; detail?: string }
@@ -11,9 +11,10 @@ export type ReportData = {
   skippedLines: number
   from?: string
   to?: string
-  byType: Record<SpotterEvent['responseType'], number>
+  byType: Record<QueryEvent['responseType'], number>
   couldntHelp: number
   failed: number
+  flowFailures: number
   unhandled: Counted[]
   destinations: Counted[]
   actions: Counted[]
@@ -23,6 +24,16 @@ export type ReportData = {
   unreached?: string[]
 }
 
+const FLOW_EVENT_NAMES = new Set(['flow_started', 'flow_completed', 'flow_step_failed', 'flow_abandoned'])
+
+function isQueryEvent(e: Partial<SpotterEvent>): e is QueryEvent {
+  return e.type === 'query' && typeof e.query === 'string' && typeof e.responseType === 'string'
+}
+
+function isFlowEvent(e: Partial<SpotterEvent>): e is FlowLogEvent {
+  return e.type === 'flow' && typeof e.event === 'string' && FLOW_EVENT_NAMES.has(e.event) && typeof e.url === 'string'
+}
+
 export function readEvents(text: string): { events: SpotterEvent[]; skipped: number } {
   const events: SpotterEvent[] = []
   let skipped = 0
@@ -30,7 +41,7 @@ export function readEvents(text: string): { events: SpotterEvent[]; skipped: num
     if (!line.trim()) continue
     try {
       const e = JSON.parse(line) as Partial<SpotterEvent>
-      if (e && e.type === 'query' && typeof e.query === 'string' && typeof e.responseType === 'string') events.push(e as SpotterEvent)
+      if (e && (isQueryEvent(e) || isFlowEvent(e))) events.push(e)
       else skipped++
     } catch {
       skipped++
@@ -67,28 +78,28 @@ function percentile(sorted: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]
 }
 
-function pagesAskedOn(events: SpotterEvent[]): string | undefined {
+function pagesAskedOn(events: QueryEvent[]): string | undefined {
   const pages = [...new Set(events.map(e => currentPathname(e.url)).filter(Boolean))]
   return pages.length ? `asked on ${listWithMore(pages, 3)}` : undefined
 }
 
-function unansweredQuestions(events: SpotterEvent[]): Counted[] {
+function unansweredQuestions(events: QueryEvent[]): Counted[] {
   return countBy(events, { keyOf: e => normalizeQuery(e.query), labelOf: (_, group) => group[group.length - 1].query, detailOf: pagesAskedOn })
 }
 
-function latencyOf(events: SpotterEvent[]): ReportData['latency'] {
+function latencyOf(events: QueryEvent[]): ReportData['latency'] {
   const sorted = events.map(e => e.latencyMs).filter((n): n is number => typeof n === 'number').sort((a, b) => a - b)
   return sorted.length ? { p50: percentile(sorted, 50), p95: percentile(sorted, 95), samples: sorted.length } : undefined
 }
 
 // A run, call or confirm offer reaches its action; a revealed control counts on its page.
-function actionReached(e: SpotterEvent): string | undefined {
+function actionReached(e: QueryEvent): string | undefined {
   if (e.responseType === 'run' || e.responseType === 'call') return e.actionName
   if (e.responseType === 'offer' && e.offered?.length === 1 && !e.offered[0].routePath) return e.offered[0].actionName
   return e.element && e.routePath ? `${e.element} on ${e.routePath}` : undefined
 }
 
-function errorLabels(events: SpotterEvent[]): string[] {
+function errorLabels(events: QueryEvent[]): string[] {
   const labels: string[] = []
   for (const event of events) {
     if (event.error) labels.push(event.error)
@@ -100,14 +111,16 @@ function errorLabels(events: SpotterEvent[]): string[] {
 }
 
 export function buildReport(events: SpotterEvent[], skippedLines = 0, graph?: Graph): ReportData {
+  const queries = events.filter((e): e is QueryEvent => e.type === 'query')
+  const flowFailures = events.filter((e): e is FlowLogEvent => e.type === 'flow' && e.event === 'flow_step_failed').length
   const byType = { navigate: 0, run: 0, call: 0, offer: 0, answer: 0, unhandled: 0, error: 0 }
-  for (const e of events) if (e.responseType in byType) byType[e.responseType]++
-  const times = events.map(e => e.ts).filter((t): t is string => !!t).sort()
-  const unanswered = events.filter(e => (e.responseType === 'unhandled' || e.notFound === true) && !e.error)
-  const reached = new Set(events.map(e => e.routePath))
-  const total = events.filter(e => !(e.round && e.round > 1)).length
-  const errors = countBy(errorLabels(events), { keyOf: label => label })
-  const failed = events.filter(e => e.responseType === 'error' || !!e.error || (e.toolResults ?? []).some(r => !r.ok)).length
+  for (const e of queries) if (e.responseType in byType) byType[e.responseType]++
+  const times = queries.map(e => e.ts).filter((t): t is string => !!t).sort()
+  const unanswered = queries.filter(e => (e.responseType === 'unhandled' || e.notFound === true) && !e.error)
+  const reached = new Set(queries.map(e => e.routePath))
+  const total = queries.filter(e => !(e.round && e.round > 1)).length
+  const errors = countBy(errorLabels(queries), { keyOf: label => label })
+  const failed = queries.filter(e => e.responseType === 'error' || !!e.error || (e.toolResults ?? []).some(r => !r.ok)).length
   return {
     total,
     skippedLines,
@@ -116,12 +129,13 @@ export function buildReport(events: SpotterEvent[], skippedLines = 0, graph?: Gr
     byType,
     couldntHelp: unanswered.length,
     failed,
+    flowFailures,
     unhandled: unansweredQuestions(unanswered),
-    destinations: countBy(events, { keyOf: e => e.routePath }),
-    actions: countBy(events, { keyOf: actionReached }),
+    destinations: countBy(queries, { keyOf: e => e.routePath }),
+    actions: countBy(queries, { keyOf: actionReached }),
     errors,
-    days: countBy(events, { keyOf: e => e.ts?.slice(0, 10) }).sort((a, b) => a.label.localeCompare(b.label)),
-    latency: latencyOf(events),
+    days: countBy(queries, { keyOf: e => e.ts?.slice(0, 10) }).sort((a, b) => a.label.localeCompare(b.label)),
+    latency: latencyOf(queries),
     unreached: graph?.pages.filter(p => p.hidden !== true && !reached.has(p.path)).map(p => p.path),
   }
 }

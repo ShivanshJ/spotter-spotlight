@@ -10,6 +10,7 @@ export type StaticControl = {
   label: string
   role: string
   to?: string
+  start?: number
 }
 
 export type StaticTranslate = (key: string) => string | undefined
@@ -23,10 +24,10 @@ export function extractStaticArrayControls(
   if (arrays.size === 0) return []
   const out: StaticControl[] = []
   for (const [name, items] of arrays) {
-    for (const body of loopBodiesFor(content, name)) {
+    for (const { body, start } of loopBodiesFor(content, name)) {
       const target = renderTargetOf(body, semantics)
       if (!target || !bodyReferencesItemProps(body, items)) continue
-      out.push(...controlsFromItems(items, target))
+      out.push(...controlsFromItems(items, target, start))
     }
   }
   return out
@@ -67,23 +68,28 @@ function findStaticArrays(content: string, translate?: StaticTranslate): Map<str
   return arrays
 }
 
-function loopBodiesFor(content: string, name: string): string[] {
-  const bodies: string[] = []
+type LoopBody = {
+  body: string
+  start: number
+}
+
+function loopBodiesFor(content: string, name: string): LoopBody[] {
+  const bodies: LoopBody[] = []
   const mapRe = new RegExp(String.raw`\b${name}\s*\.\s*map\s*\(`, 'g')
   for (const m of content.matchAll(mapRe)) {
     const parenIndex = m.index + m[0].length - 1
     const closeIndex = findBalancedEnd(content, parenIndex, ['(', ')'])
-    if (closeIndex !== -1) bodies.push(content.slice(parenIndex + 1, closeIndex))
+    if (closeIndex !== -1) bodies.push({ body: content.slice(parenIndex + 1, closeIndex), start: m.index })
   }
   const vForRe = new RegExp(String.raw`<([A-Za-z][\w.-]*)\b[^>]*\bv-for\s*=\s*["'][^"']*\bin\s+${name}\b[^"']*["']`, 'g')
   for (const m of content.matchAll(vForRe)) {
     const close = content.indexOf(`</${m[1]}>`, m.index)
-    if (close !== -1 && close - m.index <= 2000) bodies.push(content.slice(m.index, close + m[1].length + 3))
+    if (close !== -1 && close - m.index <= 2000) bodies.push({ body: content.slice(m.index, close + m[1].length + 3), start: m.index })
   }
   const eachRe = new RegExp(String.raw`\{#each\s+${name}\b`, 'g')
   for (const m of content.matchAll(eachRe)) {
     const close = content.indexOf('{/each}', m.index)
-    if (close !== -1 && close - m.index <= 2000) bodies.push(content.slice(m.index, close))
+    if (close !== -1 && close - m.index <= 2000) bodies.push({ body: content.slice(m.index, close), start: m.index })
   }
   return bodies
 }
@@ -99,7 +105,7 @@ function renderTargetOf(body: string, semantics: ComponentSemantics): RenderTarg
   return null
 }
 
-function controlsFromItems(items: readonly ArrayItem[], target: RenderTarget): StaticControl[] {
+function controlsFromItems(items: readonly ArrayItem[], target: RenderTarget, start: number): StaticControl[] {
   const controls: StaticControl[] = []
   for (const item of items) {
     const label = validLabel(item.label)
@@ -113,6 +119,7 @@ function controlsFromItems(items: readonly ArrayItem[], target: RenderTarget): S
       label,
       role: target.role,
       ...(includeTo ? { to } : {}),
+      start,
     })
   }
   return controls

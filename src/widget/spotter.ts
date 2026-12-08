@@ -1,6 +1,6 @@
 import { createUI, type ChoicesHandle, type StepOutputDisplay } from './ui'
 import { NavigatorController } from './navigator'
-import { sendQuery, SpotterRequestError } from './client'
+import { sendFlowEvent, sendQuery, SpotterRequestError } from './client'
 import { createFlowStore } from './flow-store'
 import { waitForElement } from './element-waiter'
 import { createFlowRunner } from './flow-runner'
@@ -42,11 +42,14 @@ const STEP_NOT_FOUND = "I couldn't find that on this page, so I can't point to i
 const UNREACHABLE = "Couldn't reach Spotter. Check your connection."
 const DEFAULT_DONE_MESSAGE = 'Done.'
 
+type ActiveFlow = { query?: string; path?: string }
+
 interface Instance {
   ui: ReturnType<typeof createUI>
   navigator: NavigatorController
   runner: FlowRunner
   location: FlowLocation
+  activeFlow: ActiveFlow
 }
 
 type Reply = NavigateReply | RunReply | CallReply
@@ -63,8 +66,9 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       const env = getEnvironment()
       const navigator = new NavigatorController()
       const ui = createUI()
-      const runner = buildRunner(options, { navigator, ui }, env)
-      instance = { ui, navigator, runner, location: env.location }
+      const activeFlow: ActiveFlow = {}
+      const runner = buildRunner(options, { navigator, ui, activeFlow }, env)
+      instance = { ui, navigator, runner, location: env.location, activeFlow }
       document.body.appendChild(ui.container)
 
       ui.onSubmit(createChat(instance, options, registry))
@@ -84,8 +88,12 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
   }
 }
 
-function buildRunner(options: SpotterInitOptions, parts: Pick<Instance, 'navigator' | 'ui'>, env: SpotterEnvironment): FlowRunner {
-  const { navigator, ui } = parts
+function buildRunner(
+  options: SpotterInitOptions,
+  parts: Pick<Instance, 'navigator' | 'ui' | 'activeFlow'>,
+  env: SpotterEnvironment,
+): FlowRunner {
+  const { navigator, ui, activeFlow } = parts
   const report = safely(options.onFlowEvent)
   return createFlowRunner({
     highlighter: navigator,
@@ -94,7 +102,29 @@ function buildRunner(options: SpotterInitOptions, parts: Pick<Instance, 'navigat
     location: env.location,
     mode: options.mode ?? 'auto',
     onEvent: (event) => {
-      if (event.type === 'flow_step_failed') ui.showMessage(STEP_NOT_FOUND)
+      if (event.type === 'flow_step_failed') {
+        ui.showMessage(STEP_NOT_FOUND)
+        sendFlowEvent(
+          options.proxyUrl,
+          {
+            type: 'flow',
+            event: 'flow_step_failed',
+            url: env.location.href,
+            stepIndex: event.stepIndex,
+            totalSteps: event.totalSteps,
+            ...(event.selector ? { selector: event.selector } : {}),
+            reason: 'selector_not_found',
+            message: STEP_NOT_FOUND,
+            ...(activeFlow.query ? { query: activeFlow.query } : {}),
+            ...(activeFlow.path ? { path: activeFlow.path } : {}),
+          },
+          options.fetch,
+        )
+      }
+      if (event.type !== 'flow_started') {
+        activeFlow.query = undefined
+        activeFlow.path = undefined
+      }
       report(event)
     },
     now: env.now,
@@ -102,7 +132,7 @@ function buildRunner(options: SpotterInitOptions, parts: Pick<Instance, 'navigat
 }
 
 function createChat(instance: Instance, options: SpotterInitOptions, registry: ActionRegistry) {
-  const { ui, runner, location } = instance
+  const { ui, runner, location, activeFlow } = instance
   const conversation = createConversation()
   const runnerOptions: RequestRunnerOptions = {
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -149,6 +179,8 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     switch (response.type) {
       case 'navigate':
         say(response.message)
+        activeFlow.query = query
+        activeFlow.path = response.path
         void runner.start(response.steps)
         return
       case 'run':

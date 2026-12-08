@@ -18,6 +18,7 @@ const PROXY_URL = '/api/spotter'
 const SCRIPTED_LLM = { apiKey: 'scripted', model: 'scripted' }
 const ADD_RULE = '- add_rule(name: string, metric: "CPU" | "Memory", threshold: number): Add an alert rule'
 const HIGH_CPU_RULE = 'createRule:{"name":"High CPU","metric":"CPU","threshold":80}'
+const HIGH_MEMORY_RULE = 'createRule:{"name":"High Memory","metric":"Memory","threshold":90}'
 
 const SCRIPTS: AgentScript[] = [
   {
@@ -51,6 +52,11 @@ const SCRIPTS: AgentScript[] = [
     question: 'add a rule for CPU above 80 called High CPU',
     needs: [ADD_RULE, 'name_input "Name" (textbox)'],
     decision: { type: 'do', action: 'add_rule', args: { name: 'High CPU', metric: 'cpu', threshold: '80' } },
+  },
+  {
+    question: 'add a rule for Memory above 90 called High Memory',
+    needs: [ADD_RULE, 'name_input "Name" (textbox)'],
+    decision: { type: 'do', action: 'add_rule', args: { name: 'High Memory', metric: 'Memory', threshold: '90' } },
   },
   {
     question: 'take me to the admin page',
@@ -201,5 +207,23 @@ describe('fill forms, end to end', () => {
     openAs('admin', '/settings/billing').ask('add a rule for CPU above 80 called High CPU')
     await vi.waitFor(() => expect(app.log).toEqual(['load:/metrics', 'openedModal:add_rule', HIGH_CPU_RULE]))
     expect(app.path).toBe('/metrics')
+  })
+
+  it('emits flow_started and flow_completed across cross-page navigation, opened modal, and form submission', async () => {
+    openAs('admin', '/notifications')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+    app.ask('add a rule for Memory above 90 called High Memory')
+
+    await vi.waitFor(() => {
+      expect(app.flowEvents.some(e => e.type === 'flow_completed')).toBe(true)
+    })
+
+    expect(app.path).toBe('/metrics')
+    expect(app.log).toEqual(['load:/metrics', 'openedModal:add_rule', HIGH_MEMORY_RULE])
+    expect(app.flowEvents).toEqual([
+      { type: 'flow_started', stepIndex: 0, totalSteps: 6 },
+      { type: 'flow_completed', stepIndex: 6, totalSteps: 6 },
+    ])
   })
 })

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from openai import AsyncOpenAI
+from typing_extensions import TypedDict
 
 from .js_json import parse_js_json
 
@@ -16,12 +17,19 @@ _MS_PER_SECOND = 1000
 _UNPARSED = object()
 
 
+class TokenUsage(TypedDict, total=False):
+    promptTokens: int
+    completionTokens: int
+    cachedTokens: int
+
+
 @dataclass(frozen=True)
 class LLMConfig:
-    api_key: str
+    api_key: str | None = None
     base_url: str | None = None
     model: str | None = None
     timeout_ms: int | None = None
+    client: Any = None
 
 
 @dataclass(frozen=True)
@@ -31,6 +39,12 @@ class CompletionRequest:
     timeout_ms: int | None = None
 
 
+@dataclass(frozen=True)
+class CompletionResult:
+    data: Any
+    usage: TokenUsage | None = None
+
+
 class LLMTimeoutError(Exception):
     timed_out = True
 
@@ -38,13 +52,45 @@ class LLMTimeoutError(Exception):
         super().__init__(f"LLM request timed out after {round(timeout_ms / _MS_PER_SECOND)}s")
 
 
-def create_llm_client(config: LLMConfig) -> AsyncOpenAI:
+def create_llm_client(config: LLMConfig) -> Any:
+    if config.client is not None:
+        return config.client
+    if not config.api_key:
+        raise ValueError("LLMConfig requires api_key or client")
     timeout_ms = config.timeout_ms or DEFAULT_LLM_TIMEOUT_MS
     return AsyncOpenAI(api_key=config.api_key, base_url=config.base_url, timeout=timeout_ms / _MS_PER_SECOND)
 
 
 def _is_finite_number(value: Any) -> bool:
     return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def _int_field(container: Any, key: str) -> int | None:
+    value = container.get(key) if isinstance(container, dict) else getattr(container, key, None)
+    if _is_finite_number(value):
+        return int(value)
+    return None
+
+
+def _extract_usage(raw_usage: Any) -> TokenUsage | None:
+    if raw_usage is None:
+        return None
+    prompt_tokens = _int_field(raw_usage, "prompt_tokens")
+    completion_tokens = _int_field(raw_usage, "completion_tokens")
+    details = (
+        raw_usage.get("prompt_tokens_details")
+        if isinstance(raw_usage, dict)
+        else getattr(raw_usage, "prompt_tokens_details", None)
+    )
+    cached_tokens = _int_field(details, "cached_tokens") if details is not None else None
+    usage: TokenUsage = {}
+    if prompt_tokens is not None:
+        usage["promptTokens"] = prompt_tokens
+    if completion_tokens is not None:
+        usage["completionTokens"] = completion_tokens
+    if cached_tokens is not None:
+        usage["cachedTokens"] = cached_tokens
+    return usage or None
 
 
 def _resolve_timeout_ms(client: Any, timeout_ms: int | None) -> int | float:
@@ -92,7 +138,7 @@ def _parse_model_json(content: str) -> Any:
     return inner
 
 
-async def complete_json(client: Any, request: CompletionRequest) -> Any:
+async def complete_json_with_usage(client: Any, request: CompletionRequest) -> CompletionResult:
     timeout_ms = _resolve_timeout_ms(client, request.timeout_ms)
     call = client.chat.completions.create(
         model=request.model,
@@ -104,4 +150,9 @@ async def complete_json(client: Any, request: CompletionRequest) -> Any:
     content = choices[0].message.content if choices else None
     if not content:
         raise ValueError("empty response from the model")
-    return _parse_model_json(content)
+    return CompletionResult(data=_parse_model_json(content), usage=_extract_usage(getattr(response, "usage", None)))
+
+
+async def complete_json(client: Any, request: CompletionRequest) -> Any:
+    result = await complete_json_with_usage(client, request)
+    return result.data

@@ -178,15 +178,25 @@ export function isSharedSurface(surface: Surface): boolean {
 
 type SharedMatch = { draft: SharedDraft; prior: Surface | undefined; id: string }
 
-// A group keeps the surface it had: the prior shared surface with the same main file, else the one with its default id.
-// A new id is claimed after the kept ones, so it never takes app_shell's, a hand-written surface's or a kept one's.
+function defaultSurfaceId(draft: SharedDraft): string {
+  return draft.id ?? surfaceIdOf(draft.main)
+}
+
+// A group keeps the surface it had: an explicit id (inline popover) matches only by id, otherwise the prior shared surface
+// with the same main file, else the one with its default id. A new id is claimed after the kept ones, so it never takes
+// app_shell's, a hand-written surface's or a kept one's.
 function matchShared(priorSurfaces: Surface[], drafts: SharedDraft[], rootDir: string): SharedMatch[] {
   const unmatched = new Set(priorSurfaces.filter(isSharedSurface))
   const take = (found: Surface | undefined) => (found && unmatched.delete(found) ? found : undefined)
-  const byFile = drafts.map(d => take([...unmatched].find(s => s.source!.file === relativeTo(rootDir, d.main))))
-  const priors = drafts.map((d, n) => byFile[n] ?? take([...unmatched].find(s => s.id === surfaceIdOf(d.main))))
+  const byExplicitId = drafts.map(d => (d.id ? take([...unmatched].find(s => s.id === d.id)) : undefined))
+  const byFile = drafts.map((d, n) =>
+    byExplicitId[n] ?? (d.id ? undefined : take([...unmatched].find(s => s.source!.file === relativeTo(rootDir, d.main)))),
+  )
+  const priors = drafts.map((d, n) =>
+    byFile[n] ?? (d.id ? undefined : take([...unmatched].find(s => s.id === defaultSurfaceId(d)))),
+  )
   const taken = new Set([SHELL_ID, ...priorSurfaces.filter(s => !unmatched.has(s)).map(s => s.id)])
-  return drafts.map((draft, n) => ({ draft, prior: priors[n], id: priors[n]?.id ?? claimId(surfaceIdOf(draft.main), taken) }))
+  return drafts.map((draft, n) => ({ draft, prior: priors[n], id: priors[n]?.id ?? claimId(defaultSurfaceId(draft), taken) }))
 }
 
 function sharedSurface({ draft, prior, id }: SharedMatch, rootDir: string): Surface {

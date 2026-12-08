@@ -1,7 +1,7 @@
 """The actions the agent may run this request. Mirrors ``src/agent/actions.ts``."""
 
-from .graph import GraphAction, is_request_action, presses_element
-from .lookup import Located, find_element
+from .graph import GraphAction, Surface, is_request_action, presses_element
+from .lookup import Located, find_element, selector_of, surfaces_on
 from .steps import PressTarget
 from .types import ActionManifest
 from .view import GraphView, current_context, page_context, page_of_pattern
@@ -33,15 +33,31 @@ def _same_location(here: Located, intended: Located) -> bool:
     return _surface_id(here) == _surface_id(intended)
 
 
+def _same_direct_control(view: GraphView, surfaces: list[Surface], element_id: str) -> bool:
+    """True when every surface in ``surfaces`` is shown directly on the page (not behind an opener)
+    and resolves ``element_id`` to the exact same selector, so pressing any of them is unambiguous."""
+    if any(s.on is None and s.id in view.opened for s in surfaces):
+        return False
+    selectors = {sel for s in surfaces for e in s.elements if e.id == element_id and (sel := selector_of(e))}
+    return len(selectors) == 1
+
+
 def _surface_press_target(view: GraphView, element_id: str, here: Located | None) -> PressTarget | None:
-    """A control in a surface, whose id must be one only that surface uses. It is pressed from the user's page when
-    present there. A surface with no ``on`` that an element opens (a dialog) is shown only through its opener, so
-    when the user's page doesn't reach it, the press goes first to the first page in the view that does."""
+    """A control in a surface, pressed from the user's page when present there unambiguously (either
+    only one holding surface is present on the page, or all present holders are directly shown and
+    point at the exact same selector). A surface with no ``on`` that an element opens (a dialog) is
+    shown only through its opener, so when the user's page doesn't reach it and only one surface
+    holds the id, the press goes first to the first page in the view that does."""
     holders = view.surfaces_with.get(element_id, [])
+    if not holders:
+        return None
+    if here is not None and _surface_id(here) in holders:
+        present_holders = [s for s in surfaces_on(current_context(view)) if s.id in holders]
+        if len(present_holders) == 1 or _same_direct_control(view, present_holders, element_id):
+            return PressTarget(here)
+        return None
     if len(holders) != 1:
         return None
-    if here is not None and _surface_id(here) == holders[0]:
-        return PressTarget(here)
     surface = next((s for s in view.graph.surfaces if s.id == holders[0]), None)
     if surface is None or surface.on is not None or surface.id not in view.opened:
         return None

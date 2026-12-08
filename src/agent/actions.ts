@@ -1,5 +1,5 @@
-import { findElement, type Located } from '../graph/lookup'
-import { isRequestAction, pressesElement, type GraphAction } from '../graph/schema'
+import { findElement, selectorOf, surfacesOn, type Located } from '../graph/lookup'
+import { isRequestAction, pressesElement, type GraphAction, type Surface } from '../graph/schema'
 import type { PressTarget } from './steps'
 import type { ActionManifest } from './types'
 import { currentContext, pageContext, pageOfPattern, type View } from './view'
@@ -25,13 +25,32 @@ function sameLocation(here: Located, intended: Located): boolean {
   return here.surface?.id === intended.surface?.id
 }
 
-// A control in a surface, whose id must be one only that surface uses. It is pressed from the user's page when
-// present there. A surface with no `on` that an element opens (a dialog) is shown only through its opener, so
-// when the user's page doesn't reach it, the press goes first to the first page in the view that does.
+// True when every surface in `surfaces` is shown directly on the page (not behind an opener)
+// and resolves `elementId` to the exact same selector, so pressing any of them is unambiguous.
+function sameDirectControl(view: View, surfaces: Surface[], elementId: string): boolean {
+  if (surfaces.some(s => s.on === undefined && view.opened.has(s.id))) return false
+  const selectors = new Set(
+    surfaces.flatMap(s => s.elements.filter(e => e.id === elementId).map(selectorOf)).filter(Boolean),
+  )
+  return selectors.size === 1
+}
+
+// A control in a surface, pressed from the user's page when present there unambiguously (either
+// only one holding surface is present on the page, or all present holders are directly shown and
+// point at the exact same selector). A surface with no `on` that an element opens (a dialog) is
+// shown only through its opener, so when the user's page doesn't reach it and only one surface
+// holds the id, the press goes first to the first page in the view that does.
 function surfacePressTarget(view: View, elementId: string, here: Located | null): PressTarget | null {
   const holders = view.surfacesWith.get(elementId) ?? []
+  if (holders.length === 0) return null
+  if (here?.surface && holders.includes(here.surface.id)) {
+    const presentHolders = surfacesOn(currentContext(view)).filter(s => holders.includes(s.id))
+    if (presentHolders.length === 1 || sameDirectControl(view, presentHolders, elementId)) {
+      return { located: here, fills: [] }
+    }
+    return null
+  }
   if (holders.length !== 1) return null
-  if (here?.surface?.id === holders[0]) return { located: here, fills: [] }
   const surface = view.graph.surfaces.find(s => s.id === holders[0])
   if (!surface || surface.on || !view.opened.has(surface.id)) return null
   for (const page of view.graph.pages) {

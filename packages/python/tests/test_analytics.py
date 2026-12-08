@@ -68,5 +68,17 @@ def test_ndjson_logger_appends_one_line_per_event(tmp_path):
     write = ndjson_logger(log)
     write({"type": "query", "query": "café", "responseType": "unhandled", "url": "/"})
     write({"type": "query", "query": "b", "responseType": "navigate", "url": "/", "routePath": "/x"})
+    write(
+        {
+            "type": "flow",
+            "event": "flow_step_failed",
+            "url": "https://app.com/x",
+            "stepIndex": 0,
+            "totalSteps": 1,
+            "selector": "#missing",
+        }
+    )
     lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert [line["query"] for line in lines] == ["café", "b"]
+    assert [line.get("query") for line in lines[:2]] == ["café", "b"]
+    assert lines[2]["type"] == "flow"
+    assert lines[2]["event"] == "flow_step_failed"

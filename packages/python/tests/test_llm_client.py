@@ -10,6 +10,7 @@ from spotter_sdk.llm_client import (
     LLMConfig,
     LLMTimeoutError,
     complete_json,
+    complete_json_with_usage,
     create_llm_client,
 )
 from tests.fakes import fake_client
@@ -88,3 +89,24 @@ def test_create_llm_client_passes_base_url_and_timeout():
 
     custom_client = create_llm_client(LLMConfig(api_key="k", timeout_ms=5_000))
     assert custom_client.timeout == 5.0
+
+
+def test_create_llm_client_returns_injected_client_without_api_key():
+    injected = fake_client('{"ok":true}')
+    assert create_llm_client(LLMConfig(client=injected)) is injected
+    with pytest.raises(ValueError, match="api_key or client"):
+        create_llm_client(LLMConfig())
+
+
+async def test_complete_json_with_usage_extracts_token_counts():
+    usage = SimpleNamespace(
+        prompt_tokens=110,
+        completion_tokens=14,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=50),
+    )
+    response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok":true}'))], usage=usage)
+    create = AsyncMock(return_value=response)
+    client = SimpleNamespace(base_url=None, chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    result = await complete_json_with_usage(client, CompletionRequest(model="m", messages=MESSAGES))
+    assert result.data == {"ok": True}
+    assert result.usage == {"promptTokens": 110, "completionTokens": 14, "cachedTokens": 50}

@@ -1,7 +1,5 @@
 App: Acme. Invoicing for small agencies
 
-User is on: /settings "Settings"
-
 Pages:
   - /settings: "Settings" Account settings hub
       controls: billing_tab "Billing" (tab → /settings/billing)
@@ -27,3 +25,5 @@ Actions:
   - log_out: Log out of your account
   - download_invoices: Download all invoices [in the UI: /settings/billing]
   - cancel_subscription: Cancel your subscription [in the UI: /settings/billing] [asks first]
+
+User is on: /settings "Settings" (shared here: app_shell)

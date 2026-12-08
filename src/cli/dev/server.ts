@@ -2,8 +2,9 @@ import fs from 'fs'
 import http from 'http'
 import net from 'net'
 import { createDevProxy } from '../../proxy/index'
-import { createNdjsonLogger, type SpotterEvent } from '../../proxy/analytics'
+import { createNdjsonLogger, type FlowLogEvent, type QueryEvent, type SpotterEvent } from '../../proxy/analytics'
 import { DEFAULT_MODEL, type LLMConfig } from '../../llm/client'
+import { currentPathname } from '../../graph/paths'
 import { errorMessage } from '../../errors'
 import { displayPath, requireConfig } from '../command'
 import { createDebugView } from './debug-view'
@@ -82,15 +83,28 @@ async function findTarget(explicit?: string): Promise<URL> {
   )
 }
 
-function outcome(event: SpotterEvent): string {
+function outcome(event: QueryEvent): string {
   if (event.responseType === 'navigate') return ` ${event.routePath ?? ''}${event.element ? ` · ${event.element}` : ''}`
   if (event.responseType === 'run' || event.responseType === 'call') return ` ${event.actionName ?? ''}`
   if (event.responseType === 'offer') return ` ${(event.offered ?? []).map(o => o.routePath ?? o.actionName).join(' | ')}`
   return ''
 }
 
-function formatQueryLog(event: SpotterEvent): string {
-  return `"${event.query}" → ${event.responseType}${outcome(event)}${event.error ? ` (LLM error: ${event.error})` : ''}`
+function formatFlowLog(event: FlowLogEvent): string {
+  const pathname = currentPathname(event.url)
+  const where = pathname ? ` on ${pathname}` : ''
+  const selector = event.selector ? ` · selector "${event.selector}"` : ''
+  const step = event.totalSteps > 0 ? ` (step ${event.stepIndex + 1}/${event.totalSteps})` : ''
+  const detail = event.message ? `: ${event.message}` : ''
+  const prefix = event.event === 'flow_step_failed' ? '✗' : '•'
+  return `${prefix} ${event.event}${where}${selector}${step}${detail}`
+}
+
+export function formatQueryLog(event: SpotterEvent): string {
+  if (event.type === 'flow') return formatFlowLog(event)
+  const pathname = currentPathname(event.url)
+  const where = pathname ? `[${pathname}] ` : ''
+  return `${where}"${event.query}" → ${event.responseType}${outcome(event)}${event.error ? ` (LLM error: ${event.error})` : ''}`
 }
 
 type QueryHandler = { handle: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>; stop: () => void }

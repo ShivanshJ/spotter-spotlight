@@ -1,9 +1,21 @@
 import { describe, it, expect, vi } from 'vitest'
-import { completeJson, type ChatClient } from './client'
+import {
+  completeJson,
+  completeJsonWithUsage,
+  createLLMClient,
+  DEFAULT_LLM_TIMEOUT_MS,
+  type ChatClient,
+} from './client'
 
-function fake(content: string | null, baseURL?: string) {
-  const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => ({ choices: [{ message: { content } }] }))
-  return { create, client: { baseURL, chat: { completions: { create } } } }
+function fake(
+  content: string | null,
+  options?: { baseURL?: string; usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } } },
+) {
+  const create = vi.fn<ChatClient['chat']['completions']['create']>(async () => ({
+    choices: [{ message: { content } }],
+    ...(options?.usage ? { usage: options.usage } : {}),
+  }))
+  return { create, client: { baseURL: options?.baseURL, chat: { completions: { create } } } }
 }
 
 const messages = [{ role: 'user' as const, content: 'hi' }]
@@ -16,7 +28,7 @@ describe('completeJson', () => {
   })
 
   it('leaves JSON mode off on Anthropic', async () => {
-    const { create, client } = fake('{"a":1}', 'https://api.anthropic.com/v1/')
+    const { create, client } = fake('{"a":1}', { baseURL: 'https://api.anthropic.com/v1/' })
     await completeJson(client, { model: 'm', messages })
     expect(create).toHaveBeenCalledWith({ model: 'm', messages })
   })
@@ -41,5 +53,38 @@ describe('completeJson', () => {
       name: 'LLMTimeoutError',
       timedOut: true,
     })
+  })
+})
+
+describe('completeJsonWithUsage', () => {
+  it('captures prompt, completion, and cached tokens when returned', async () => {
+    const { client } = fake('{"ok":true}', {
+      usage: { prompt_tokens: 120, completion_tokens: 18, prompt_tokens_details: { cached_tokens: 64 } },
+    })
+    const result = await completeJsonWithUsage(client, { model: 'm', messages })
+    expect(result).toEqual({
+      data: { ok: true },
+      usage: { promptTokens: 120, completionTokens: 18, cachedTokens: 64 },
+    })
+  })
+
+  it('omits usage when the provider does not report token counts', async () => {
+    const result = await completeJsonWithUsage(fake('{"ok":true}').client, { model: 'm', messages })
+    expect(result).toEqual({ data: { ok: true } })
+    expect(result).not.toHaveProperty('usage')
+  })
+})
+
+describe('createLLMClient', () => {
+  it('uses an injected client without requiring apiKey and preserves timeoutMs precedence', async () => {
+    const { create, client } = fake('{"ok":true}', { baseURL: 'https://api.anthropic.com/v1/' })
+    const wrapped = createLLMClient({ client: { ...client, timeoutMs: 7_500 } })
+    expect(wrapped.timeoutMs).toBe(7_500)
+    expect(wrapped.baseURL).toBe('https://api.anthropic.com/v1/')
+    expect(await completeJson(wrapped, { model: 'm', messages })).toEqual({ ok: true })
+    expect(create).toHaveBeenCalledTimes(1)
+
+    expect(createLLMClient({ client, timeoutMs: 4_000 }).timeoutMs).toBe(4_000)
+    expect(createLLMClient({ client }).timeoutMs).toBe(DEFAULT_LLM_TIMEOUT_MS)
   })
 })

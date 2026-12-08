@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from spotter_sdk.actions import runnable_actions
+from spotter_sdk.actions import press_target, runnable_actions
 from spotter_sdk.decide import parse_decision
 from spotter_sdk.graph import parse_graph
 from spotter_sdk.js_json import js_stringify
@@ -373,3 +373,138 @@ def test_choose_deduplicates_identical_call_choices():
     }
     res = respond(decision, ctx)
     assert len(res["response"]["choices"]) == 1
+
+
+def _shared_theme_graph():
+    return parse_graph(
+        {
+            "version": "1",
+            "pages": [
+                {"path": "/rules", "title": "Rules"},
+                {"path": "/integrations", "title": "Integrations"},
+                {"path": "/other", "title": "Other"},
+            ],
+            "surfaces": [
+                {
+                    "id": "sidebar",
+                    "on": ["/rules", "/integrations"],
+                    "elements": [{"id": "dark_button", "label": "Dark", "role": "button"}],
+                },
+                {
+                    "id": "navbar_ui",
+                    "on": ["/integrations"],
+                    "elements": [{"id": "dark_button", "label": "Dark", "role": "button"}],
+                },
+            ],
+            "actions": [
+                {"name": "dark_mode", "description": "Switch to dark mode", "element": "dark_button", "run": "click"}
+            ],
+        }
+    )
+
+
+def test_surface_press_target_allows_single_present_holder():
+    graph = _shared_theme_graph()
+    view = build_view(graph, "https://app.com/rules")
+    target = press_target(view, graph.actions[0])
+    assert target is not None
+    assert target.located.surface is not None
+    assert target.located.surface.id == "sidebar"
+    assert target.page is None
+    assert [a.name for a in runnable_actions(view)] == ["dark_mode"]
+
+
+def test_surface_press_target_allows_multiple_direct_holders_with_same_selector():
+    graph = _shared_theme_graph()
+    view = build_view(graph, "https://app.com/integrations")
+    target = press_target(view, graph.actions[0])
+    assert target is not None
+    assert target.located.surface is not None
+    assert target.located.surface.id == "sidebar"
+    assert [a.name for a in runnable_actions(view)] == ["dark_mode"]
+
+
+def test_surface_press_target_rejects_when_no_holder_is_present():
+    graph = _shared_theme_graph()
+    view = build_view(graph, "https://app.com/other")
+    assert press_target(view, graph.actions[0]) is None
+    assert runnable_actions(view) == []
+
+
+def test_surface_press_target_rejects_conflicting_selectors_on_same_page():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/integrations", "title": "Integrations"}],
+            "surfaces": [
+                {
+                    "id": "sidebar",
+                    "on": ["/integrations"],
+                    "elements": [{"id": "action_btn", "label": "Save", "role": "button"}],
+                },
+                {
+                    "id": "navbar_ui",
+                    "on": ["/integrations"],
+                    "elements": [{"id": "action_btn", "label": "Delete", "role": "button"}],
+                },
+            ],
+            "actions": [{"name": "run_btn", "description": "Run", "element": "action_btn", "run": "click"}],
+        }
+    )
+    view = build_view(graph, "https://app.com/integrations")
+    assert press_target(view, graph.actions[0]) is None
+
+
+def test_surface_press_target_rejects_opened_surfaces_even_with_identical_labels():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [
+                {
+                    "path": "/a",
+                    "elements": [
+                        {"id": "open_one", "label": "One", "role": "button", "opens": "menu_one"},
+                        {"id": "open_two", "label": "Two", "role": "button", "opens": "menu_two"},
+                    ],
+                }
+            ],
+            "surfaces": [
+                {"id": "menu_one", "elements": [{"id": "delete", "label": "Delete", "role": "menuitem"}]},
+                {"id": "menu_two", "elements": [{"id": "delete", "label": "Delete", "role": "menuitem"}]},
+            ],
+            "actions": [{"name": "delete_item", "description": "Delete", "element": "delete", "run": "click"}],
+        }
+    )
+    view = build_view(graph, "https://app.com/a")
+    assert press_target(view, graph.actions[0]) is None
+
+
+def test_do_falls_back_to_on_page_control_when_not_an_action():
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/rules", "title": "Rules"}],
+            "surfaces": [
+                {
+                    "id": "sidebar",
+                    "on": ["/rules"],
+                    "elements": [{"id": "dark_button", "label": "Dark", "role": "button"}],
+                }
+            ],
+        }
+    )
+    view = build_view(graph, "https://app.com/rules")
+    ctx = RespondContext(view=view, query="switch to dark mode", actions=[], file_actions=[])
+    res = respond(
+        {"type": "do", "action": "dark_button", "args": {}, "message": "Use the Dark button in the sidebar."},
+        ctx,
+    )
+    assert res["routePath"] == "/rules"
+    assert res["element"] == "dark_button"
+    assert res["response"] == {
+        "type": "navigate",
+        "message": "Use the Dark button in the sidebar.",
+        "path": "/rules",
+        "breadcrumb": ["Rules"],
+        "steps": [{"selector": 'role=button[name="Dark"]', "description": "Dark", "interactionType": "none"}],
+    }

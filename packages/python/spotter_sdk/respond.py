@@ -262,12 +262,22 @@ def _resolve_go(decision: Decision, context: RespondContext) -> _Outcome:
 
 
 def _resolve_where_it_lives(decision: Decision, context: RespondContext) -> _Outcome:
-    """An action the app has not implemented is shown where the graph says it lives."""
+    """An action the app has not implemented is shown where the graph says it lives.
+    When the model names an on-page control id as a `do` action (not in actions, no args),
+    point at that control instead of returning NOT_FOUND."""
     file = next((a for a in context.file_actions if a.name == decision["action"]), None)
-    page = page_of_pattern(context.view, file.page) if file and file.page else None
-    if page is None or file is None:
+    if file is not None:
+        page = page_of_pattern(context.view, file.page) if file.page else None
+        if page is None:
+            return None
+        return _with_message(_with_label(_go_to(context, page, file.element), decision.get("label")), decision)
+    if decision.get("args"):
         return None
-    return _with_message(_with_label(_go_to(context, page, file.element), decision.get("label")), decision)
+    current = current_page(context.view)
+    located = find_element(current_context(context.view), decision["action"]) if current is not None else None
+    if current is None or located is None:
+        return None
+    return _with_message(_with_label(_go_to(context, current, located.element.id), decision.get("label")), decision)
 
 
 def _sentence(text: str) -> str:

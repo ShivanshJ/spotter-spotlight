@@ -1,5 +1,13 @@
-import { createLLMClient, type LLMConfig } from '../llm/client'
-import { emitEvent, noopAnalytics, type AnalyticsHandler, type ToolResultSummary } from './analytics'
+import crypto from 'crypto'
+import { createLLMClient, type LLMClientConfig } from '../llm/client'
+import {
+  emitEvent,
+  noopAnalytics,
+  type AnalyticsHandler,
+  type FlowLogEvent,
+  type FlowLogEventName,
+  type ToolResultSummary,
+} from './analytics'
 import { recordLLM, type SpotterDebug } from './debug'
 import { answerMessage, parseHistory, parseManifest, parseObservations } from '../agent/answer'
 import { NOT_FOUND } from '../agent/decide'
@@ -16,7 +24,7 @@ export type RouteFilter<Req extends RequestLike = RequestLike> = (page: Page, re
 
 export interface SpotterProxyOptions<Req extends RequestLike = RequestLike> {
   config: string | Graph | Record<string, unknown>
-  llm: LLMConfig
+  llm: LLMClientConfig
   onAnalytics?: AnalyticsHandler
   routeFilter?: RouteFilter<Req>
 }
@@ -26,7 +34,22 @@ export type DevProxyOptions<Req extends RequestLike = RequestLike> = SpotterProx
   onDebug?: (debug: SpotterDebug) => void
 }
 
-type Body = { query?: unknown; url?: unknown; role?: unknown; history?: unknown; actions?: unknown; observations?: unknown }
+type Body = {
+  type?: unknown
+  event?: unknown
+  stepIndex?: unknown
+  totalSteps?: unknown
+  selector?: unknown
+  reason?: unknown
+  message?: unknown
+  path?: unknown
+  query?: unknown
+  url?: unknown
+  role?: unknown
+  history?: unknown
+  actions?: unknown
+  observations?: unknown
+}
 type ResolveGraph = () => Promise<Graph>
 
 export const PROCESSING_FAILED = 'Something went wrong. Please try again.'
@@ -34,12 +57,33 @@ export const EMPTY_QUERY = 'Ask me where to go or what to do.'
 const MAX_FIELD_CHARS = 2000
 const MAX_ROLE_CHARS = 100
 const MAX_LOG_MESSAGE_CHARS = 500
+const MAX_SELECTOR_CHARS = 500
+const MAX_REASON_CHARS = 100
+const MAX_PATH_CHARS = 500
+const FLOW_EVENTS = new Set<FlowLogEventName>([
+  'flow_started',
+  'flow_completed',
+  'flow_step_failed',
+  'flow_abandoned',
+])
 
 function responseMessage(response: AgentResponse): string | undefined {
   if ('message' in response && typeof response.message === 'string' && response.message) {
     return cutText(response.message, MAX_LOG_MESSAGE_CHARS)
   }
   return undefined
+}
+
+function actionArgsOf(response: AgentResponse): Record<string, unknown> | undefined {
+  if (response.type === 'run') return response.args
+  if (response.type === 'call') return response.calls[0]?.args
+  return undefined
+}
+
+function requestUrlOf(response: AgentResponse): string | undefined {
+  if (response.type !== 'call') return undefined
+  const first = response.calls[0]
+  return first ? `${first.method} ${first.url}` : undefined
 }
 
 function summarizeToolResults(observations: ToolObservation[]): ToolResultSummary[] {
@@ -53,6 +97,36 @@ function summarizeToolResults(observations: ToolObservation[]): ToolResultSummar
 
 function text(value: unknown, max: number): string {
   return typeof value === 'string' ? cutText(value, max) : ''
+}
+
+function optionalText(value: unknown, max: number): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? cutText(value, max) : undefined
+}
+
+function nonNegativeInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0
+}
+
+function parseFlowEvent(body: Body): FlowLogEvent | null {
+  if (typeof body.event !== 'string' || !FLOW_EVENTS.has(body.event as FlowLogEventName)) return null
+  const selector = optionalText(body.selector, MAX_SELECTOR_CHARS)
+  const reason = optionalText(body.reason, MAX_REASON_CHARS)
+  const message = optionalText(body.message, MAX_LOG_MESSAGE_CHARS)
+  const query = optionalText(body.query, MAX_FIELD_CHARS)
+  const flowPath = optionalText(body.path, MAX_PATH_CHARS)
+  return {
+    type: 'flow',
+    event: body.event as FlowLogEventName,
+    url: text(body.url, MAX_FIELD_CHARS),
+    stepIndex: nonNegativeInt(body.stepIndex),
+    totalSteps: nonNegativeInt(body.totalSteps),
+    ...(selector ? { selector } : {}),
+    ...(reason ? { reason } : {}),
+    ...(message ? { message } : {}),
+    ...(query ? { query } : {}),
+    ...(flowPath ? { path: flowPath } : {}),
+    ts: now(),
+  }
 }
 
 // A path is read once; a failed read is dropped so the next request retries.
@@ -102,9 +176,26 @@ export function createDevProxy<Req extends RequestLike = RequestLike>(
 
   return async (req: Req, res: ResponseLike) => {
     const body = (req.body ?? {}) as Body
+    if (body.type === 'flow') {
+      const flowEvent = parseFlowEvent(body)
+      if (!flowEvent) {
+        res.status(400).json({ ok: false, error: 'Invalid flow event' })
+        return
+      }
+      await emitEvent(analytics, flowEvent)
+      res.json({ ok: true })
+      return
+    }
     const query = text(body.query, MAX_FIELD_CHARS)
     const url = text(body.url, MAX_FIELD_CHARS)
-    const base = { type: 'query' as const, query, url, ...(typeof body.role === 'string' ? { role: cutText(body.role, MAX_ROLE_CHARS) } : {}) }
+    const traceId = crypto.randomUUID()
+    const base = {
+      type: 'query' as const,
+      query,
+      url,
+      traceId,
+      ...(typeof body.role === 'string' ? { role: cutText(body.role, MAX_ROLE_CHARS) } : {}),
+    }
     if (trimText(query) === '') {
       await emitEvent(analytics, { ...base, responseType: 'answer', ts: now() })
       return res.json({ type: 'answer', message: EMPTY_QUERY })
@@ -124,16 +215,23 @@ export function createDevProxy<Req extends RequestLike = RequestLike>(
         model: options.llm.model,
         timeoutMs: options.llm.timeoutMs,
       })
-      const { response, latencyMs, routePath, actionName, element, offered, error } = answer
+      const { response, latencyMs, routePath, actionName, element, offered, error, model, usage, decision } = answer
       const message = responseMessage(response)
       const notFound = response.type === 'answer' && response.message === NOT_FOUND ? true : undefined
       const round = observations.length > 0 ? observations.length + 1 : undefined
       const toolResults = observations.length > 0 ? summarizeToolResults(observations) : undefined
+      const actionArgs = actionArgsOf(response)
+      const requestUrl = requestUrlOf(response)
       await emitEvent(analytics, {
         ...base,
         responseType: response.type,
         ts: now(),
         latencyMs,
+        model,
+        ...(usage ? { usage } : {}),
+        ...(decision ? { decision } : {}),
+        ...(actionArgs ? { actionArgs } : {}),
+        ...(requestUrl ? { requestUrl } : {}),
         ...(message ? { message } : {}),
         ...(notFound ? { notFound } : {}),
         ...(round ? { round } : {}),

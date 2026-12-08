@@ -91,4 +91,31 @@ describe('report', () => {
     expect(data.unhandled[0].label).toBe('mine policies')
     expect(data.errors).toEqual([{ label: 'tool list_repos: Expected JSON, got HTML', count: 1 }])
   })
+
+  it('accepts type flow events without breaking query stats and counts flow failures', () => {
+    const { events, skipped } = readEvents([
+      line({ query: 'open rules', responseType: 'navigate', routePath: '/rules' }),
+      JSON.stringify({
+        type: 'flow',
+        event: 'flow_step_failed',
+        url: 'https://app.com/rules',
+        stepIndex: 0,
+        totalSteps: 1,
+        selector: '#missing',
+        reason: 'selector_not_found',
+      }),
+      JSON.stringify({
+        type: 'flow',
+        event: 'flow_completed',
+        url: 'https://app.com/rules',
+        stepIndex: 1,
+        totalSteps: 1,
+      }),
+    ].join('\n'))
+    expect(skipped).toBe(0)
+    const data = buildReport(events, skipped)
+    expect(data.total).toBe(1)
+    expect(data.byType.navigate).toBe(1)
+    expect(data.flowFailures).toBe(1)
+  })
 })

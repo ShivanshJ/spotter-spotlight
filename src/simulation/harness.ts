@@ -2,6 +2,7 @@
 // fetch routed to the proxy in-process, and scripted models standing in for the enrich and agent LLMs.
 // The fixtures carry the same labels and roles as `demo-app/`, so the selectors `analyze` writes find them.
 import { createSpotter } from '../widget/spotter'
+import type { FlowEvent } from '../widget/flow-runner'
 import type { ChatClient, ChatMessage } from '../llm/client'
 import type { RequestLike } from '../proxy'
 
@@ -51,6 +52,7 @@ export type DemoAppOptions = { proxyUrl: string; role: string }
 // resumes its flow from session storage, as it would in a browser. `log` records what the app did.
 export class DemoApp {
   readonly log: string[] = []
+  readonly flowEvents: FlowEvent[] = []
   private spotter: ReturnType<typeof createSpotter> | null = null
 
   constructor(private readonly options: DemoAppOptions) {}
@@ -71,7 +73,11 @@ export class DemoApp {
       now: () => Date.now(),
       waitTimeoutMs: WAIT_TIMEOUT_MS,
     }))
-    this.spotter.init({ proxyUrl: this.options.proxyUrl, role: this.options.role })
+    this.spotter.init({
+      proxyUrl: this.options.proxyUrl,
+      role: this.options.role,
+      onFlowEvent: event => { this.flowEvents.push(event) },
+    })
   }
 
   // Types into the chat box and sends it, as a user would.

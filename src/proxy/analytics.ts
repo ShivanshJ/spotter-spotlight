@@ -1,27 +1,53 @@
 import fs from 'fs/promises'
 import path from 'path'
+import type { TokenUsage } from '../llm/client'
 
+export type { TokenUsage }
 export type ToolResultSummary = { action: string; ok: boolean; status: number; error?: string }
 
-// One line of the event log. Fields are only ever added, so old logs stay readable.
-export type SpotterEvent = {
+export type QueryEvent = {
   type: 'query'
   query: string
   responseType: 'navigate' | 'run' | 'call' | 'offer' | 'answer' | 'unhandled' | 'error'
   url: string
   role?: string
-  ts?: string          // ISO time the answer was sent
-  latencyMs?: number   // time spent choosing the answer, mostly the LLM call
-  message?: string     // assistant text shown to the user
-  notFound?: boolean   // true when the reply fell back to the not-found message
-  round?: number       // tool-loop turn number (>1 for follow-ups after browser tool calls)
-  toolResults?: ToolResultSummary[]  // outcomes of browser tool calls fed into this turn
-  routePath?: string   // page chosen, as written in the graph (e.g. /projects/:projectId)
-  actionName?: string  // action chosen
-  element?: string     // control a navigate reveals
-  offered?: { routePath?: string; actionName?: string }[]  // choices of an offer
-  error?: string       // set when the LLM call or the request failed, e.g. a bad key or model name
+  ts?: string
+  latencyMs?: number
+  message?: string
+  notFound?: boolean
+  round?: number
+  toolResults?: ToolResultSummary[]
+  routePath?: string
+  actionName?: string
+  element?: string
+  offered?: { routePath?: string; actionName?: string }[]
+  error?: string
+  traceId?: string
+  model?: string
+  usage?: TokenUsage
+  decision?: unknown
+  actionArgs?: Record<string, unknown>
+  requestUrl?: string
 }
+
+export type FlowLogEventName = 'flow_started' | 'flow_completed' | 'flow_step_failed' | 'flow_abandoned'
+
+export type FlowLogEvent = {
+  type: 'flow'
+  event: FlowLogEventName
+  url: string
+  stepIndex: number
+  totalSteps: number
+  selector?: string
+  reason?: string
+  message?: string
+  query?: string
+  path?: string
+  ts?: string
+}
+
+// One line of the event log. Fields are only ever added, so old logs stay readable.
+export type SpotterEvent = QueryEvent | FlowLogEvent
 
 export type AnalyticsHandler = (event: SpotterEvent) => void | Promise<void>
 

@@ -6,9 +6,11 @@ import os
 import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from typing_extensions import NotRequired, TypedDict
+
+from .llm_client import TokenUsage
 
 _logger = logging.getLogger("spotter_sdk")
 
@@ -25,8 +27,8 @@ class ToolResultSummary(TypedDict):
     error: NotRequired[str]
 
 
-class SpotterEvent(TypedDict):
-    """One line of the event log. Fields are only ever added."""
+class QueryEvent(TypedDict):
+    """One query line of the event log. Fields are only ever added."""
 
     type: Literal["query"]
     query: str
@@ -44,6 +46,34 @@ class SpotterEvent(TypedDict):
     element: NotRequired[str]
     offered: NotRequired[list[Offered]]
     error: NotRequired[str]
+    traceId: NotRequired[str]
+    model: NotRequired[str]
+    usage: NotRequired[TokenUsage]
+    decision: NotRequired[Any]
+    actionArgs: NotRequired[dict[str, Any]]
+    requestUrl: NotRequired[str]
+
+
+FlowLogEventName = Literal["flow_started", "flow_completed", "flow_step_failed", "flow_abandoned"]
+
+
+class FlowLogEvent(TypedDict):
+    """One widget flow event line of the event log."""
+
+    type: Literal["flow"]
+    event: FlowLogEventName
+    url: str
+    stepIndex: int
+    totalSteps: int
+    selector: NotRequired[str]
+    reason: NotRequired[str]
+    message: NotRequired[str]
+    query: NotRequired[str]
+    path: NotRequired[str]
+    ts: NotRequired[str]
+
+
+SpotterEvent = QueryEvent | FlowLogEvent
 
 
 AnalyticsHandler = Callable[[SpotterEvent], Awaitable[None] | None]

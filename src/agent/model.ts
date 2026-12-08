@@ -1,4 +1,4 @@
-import { completeJson, LLMTimeoutError, type ChatClient, type ChatMessage } from '../llm/client'
+import { completeJsonWithUsage, LLMTimeoutError, type ChatClient, type ChatMessage, type TokenUsage } from '../llm/client'
 import { errorMessage } from '../errors'
 import { parseDecision, type Decision } from './decide'
 import { MAX_TOOL_ROUNDS, type ToolObservation, type Turn } from './types'
@@ -12,10 +12,14 @@ export type AgentRequest = {
   observations?: ToolObservation[]
   timeoutMs?: number
 }
+export type AgentCallResult = {
+  decision: Decision | ModelFailure
+  usage?: TokenUsage
+}
 
-export async function askAgent(client: ChatClient, request: AgentRequest): Promise<Decision | ModelFailure> {
+export async function askAgentDetailed(client: ChatClient, request: AgentRequest): Promise<AgentCallResult> {
   try {
-    const raw = await completeJson(client, {
+    const { data, usage } = await completeJsonWithUsage(client, {
       model: request.model,
       timeoutMs: request.timeoutMs,
       messages: [
@@ -25,10 +29,15 @@ export async function askAgent(client: ChatClient, request: AgentRequest): Promi
         ...observationMessages(request.observations ?? []),
       ],
     })
-    return parseDecision(raw)
+    return { decision: parseDecision(data), ...(usage ? { usage } : {}) }
   } catch (err) {
-    return classifyFailure(err)
+    return { decision: classifyFailure(err) }
   }
+}
+
+export async function askAgent(client: ChatClient, request: AgentRequest): Promise<Decision | ModelFailure> {
+  const { decision } = await askAgentDetailed(client, request)
+  return decision
 }
 
 function classifyFailure(err: unknown): ModelFailure {
