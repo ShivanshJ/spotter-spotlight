@@ -48,7 +48,7 @@ function hitPath(expect: string): (p: string | undefined) => boolean {
 
 function reachedDirectly(got: Got, expect: string): boolean {
   const hit = hitPath(expect)
-  return got.type === 'navigate' && (hit(got.path) || hit(got.routePath))
+  return (got.type === 'navigate' || got.type === 'act') && (hit(got.path) || hit(got.routePath))
 }
 
 function offeredPage(got: Got, expect: string): boolean {

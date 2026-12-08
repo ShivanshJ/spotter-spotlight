@@ -97,6 +97,14 @@ describe('formatQueryLog', () => {
     })).toBe('[/rules] "logout" → navigate /integrations · log_out_button')
 
     expect(formatQueryLog({
+      type: 'query',
+      query: 'switch to dark mode',
+      responseType: 'act',
+      url: 'http://localhost:4400/rules',
+      routePath: '/rules',
+    })).toBe('[/rules] "switch to dark mode" → act /rules')
+
+    expect(formatQueryLog({
       type: 'flow',
       event: 'flow_step_failed',
       url: 'http://localhost:4400/integrations',

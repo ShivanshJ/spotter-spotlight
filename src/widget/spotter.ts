@@ -55,6 +55,7 @@ interface Instance {
   domRunner: DomRunner
   location: FlowLocation
   activeFlow: ActiveFlow
+  userSubmitted: boolean
 }
 
 type Reply = Choice['reply']
@@ -74,12 +75,12 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       const activeFlow: ActiveFlow = {}
       const runner = buildRunner(options, { navigator, ui, activeFlow }, env)
       const domRunner = buildDomRunner(options, { navigator, ui }, env)
-      instance = { ui, navigator, runner, domRunner, location: env.location, activeFlow }
+      instance = { ui, navigator, runner, domRunner, location: env.location, activeFlow, userSubmitted: false }
       document.body.appendChild(ui.container)
 
       ui.onSubmit(createChat(instance, options, registry))
       void runner.resume()
-      void resumeDomGoal(domRunner, ui)
+      void resumeDomGoal(instance)
     },
 
     action(action: BrowserAction): void {
@@ -160,15 +161,15 @@ function buildDomRunner(
   })
 }
 
-async function resumeDomGoal(domRunner: DomRunner, ui: UIController): Promise<void> {
-  const outcome = await domRunner.resume()
-  if (!outcome) return
-  if (outcome.ok) ui.showMessage(outcome.message)
-  else ui.showError(outcome.message)
+async function resumeDomGoal(instance: Instance): Promise<void> {
+  const outcome = await instance.domRunner.resume()
+  if (!outcome || instance.userSubmitted) return
+  if (outcome.ok) instance.ui.showMessage(outcome.message)
+  else instance.ui.showError(outcome.message)
 }
 
 function createChat(instance: Instance, options: SpotterInitOptions, registry: ActionRegistry) {
-  const { ui, runner, domRunner, location, activeFlow } = instance
+  const { ui, navigator, runner, domRunner, location, activeFlow } = instance
   const conversation = createConversation()
   const runnerOptions: RequestRunnerOptions = {
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -228,6 +229,8 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   }
 
   async function runAct(response: ActReply): Promise<void> {
+    runner.cancel()
+    navigator.clear()
     say(response.message)
     ui.showWorking(actWorkingText(response))
     const outcome = await domRunner.start({
@@ -241,6 +244,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   async function handleNonCall(response: NonCallResponse, query: string): Promise<void> {
     switch (response.type) {
       case 'navigate':
+        domRunner.cancel()
         say(response.message)
         activeFlow.query = query
         activeFlow.path = response.path
@@ -302,6 +306,8 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   }
 
   function userSaid(text: string): void {
+    instance.userSubmitted = true
+    domRunner.cancel()
     conversation.record({ role: 'user', text })
     clearOffer()
   }
@@ -329,6 +335,8 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   }
 
   return async (text: string): Promise<void> => {
+    instance.userSubmitted = true
+    domRunner.cancel()
     ui.showUser(text)
     const historyBefore = conversation.history()
     const match = matchReply(text, conversation.offer())

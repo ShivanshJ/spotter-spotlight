@@ -90,7 +90,9 @@ async function findTarget(explicit?: string): Promise<URL> {
 }
 
 function outcome(event: QueryEvent): string {
-  if (event.responseType === 'navigate') return ` ${event.routePath ?? ''}${event.element ? ` · ${event.element}` : ''}`
+  if (event.responseType === 'navigate' || event.responseType === 'act') {
+    return ` ${event.routePath ?? ''}${event.element ? ` · ${event.element}` : ''}`
+  }
   if (event.responseType === 'run' || event.responseType === 'call') return ` ${event.actionName ?? ''}`
   if (event.responseType === 'offer') return ` ${(event.offered ?? []).map(o => o.routePath ?? o.actionName).join(' | ')}`
   return ''

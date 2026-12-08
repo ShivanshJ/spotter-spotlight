@@ -57,7 +57,7 @@ export async function answerMessage(client: ChatClient, graph: Graph, input: Age
     timeoutMs: input.timeoutMs,
   })
   const result = respond(decision, { view, query: input.query, actions, fileActions: graph.actions, observations })
-  const path = result.response.type === 'navigate' ? { path: result.response.path } : {}
+  const path = result.response.type === 'navigate' || result.response.type === 'act' ? { path: result.response.path } : {}
   return {
     ...result,
     ...path,

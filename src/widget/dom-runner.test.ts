@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   createDomRunner,
   DOM_GOAL_STORAGE_KEY,
+  MAX_DOM_CONTENT_CHARS,
   type DomGoal,
   type DomRunnerDeps,
 } from './dom-runner'
@@ -335,6 +336,54 @@ describe('cross-page reload persistence & expiry (Review Focus #4)', () => {
     expect(h.location.assign).not.toHaveBeenCalled()
     expect(h.storage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
   })
+
+  it('clears persisted goal and returns null on resume() when landed route differs from saved.path', async () => {
+    const h = build()
+    h.location.href = 'https://app.test/login'
+    h.storage.setItem(DOM_GOAL_STORAGE_KEY, JSON.stringify({
+      path: '/settings/billing',
+      goal: 'Change plan',
+      mode: 'do',
+      startedAt: h.clock.now,
+    }))
+
+    const outcome = await h.runner.resume()
+
+    expect(outcome).toBeNull()
+    expect(h.storage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
+    expect(h.createDriver).not.toHaveBeenCalled()
+    expect(h.sendStep).not.toHaveBeenCalled()
+  })
+})
+
+describe('client-side payload capping', () => {
+  it('caps oversized snapshot fields, url, and history results before calling sendStep', async () => {
+    const h = build()
+    h.location.href = `https://app.test/dashboard?q=${'x'.repeat(3000)}`
+    h.driver.snapshot.mockResolvedValue({
+      title: 'T'.repeat(800),
+      header: 'H'.repeat(2000),
+      content: 'C'.repeat(100_000),
+      footer: 'F'.repeat(2000),
+    })
+    h.driver.click.mockResolvedValueOnce('R'.repeat(600))
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Click once' })
+      .mockResolvedValueOnce({ op: 'done', message: 'Done.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Check caps', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Done.' })
+    const firstReq = h.sendStep.mock.calls[0][0]
+    expect(firstReq.state.content).toHaveLength(MAX_DOM_CONTENT_CHARS)
+    expect(firstReq.state.header).toHaveLength(1000)
+    expect(firstReq.state.footer).toHaveLength(1000)
+    expect(firstReq.state.title).toHaveLength(500)
+    expect(firstReq.url).toHaveLength(2000)
+
+    const secondReq = h.sendStep.mock.calls[1][0]
+    expect(secondReq.history?.[0].result).toHaveLength(300)
+  })
 })
 
 describe('guided / locate mode (Review Focus #5)', () => {
@@ -356,6 +405,52 @@ describe('guided / locate mode (Review Focus #5)', () => {
 
     expect(outcome).toEqual({ ok: true, message: 'Here is delete.', highlighted: true })
     expect(h.sendStep.mock.calls[0][0].mode).toBe('locate')
+  })
+
+  it('highlights regular buttons instead of clicking them in locate mode', async () => {
+    const h = build({ mode: 'guided' })
+    h.sendStep.mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Delete account button' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Delete account', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Delete account button', highlighted: true })
+    expect(h.driver.click).not.toHaveBeenCalled()
+    expect(h.highlightElement).toHaveBeenCalledWith(h.elements[0], 'Delete account button')
+  })
+
+  it('allows clicking menu and disclosure openers in locate mode before highlighting the revealed control', async () => {
+    const h = build({ mode: 'auto' })
+    h.elements[0].setAttribute('aria-expanded', 'false')
+    h.elements[1].setAttribute('aria-haspopup', 'menu')
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Expand menu' })
+      .mockResolvedValueOnce({ op: 'click', index: 1, reason: 'Open submenu' })
+      .mockResolvedValueOnce({ op: 'highlight', index: 2, message: 'Here is the setting.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Find setting', mode: 'locate' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Here is the setting.', highlighted: true })
+    expect(h.driver.click).toHaveBeenNthCalledWith(1, 0)
+    expect(h.driver.click).toHaveBeenNthCalledWith(2, 1)
+    expect(h.highlightElement).toHaveBeenCalledWith(h.elements[2], 'Here is the setting.')
+  })
+
+  it('highlights inputs and selects without mutating the DOM in locate mode', async () => {
+    const h = build({ mode: 'auto' })
+    h.sendStep.mockResolvedValueOnce({ op: 'input', index: 2, text: 'secret', reason: 'API key field' })
+
+    const inputOutcome = await h.runner.start({ path: '/dashboard', goal: 'Find API key field', mode: 'locate' })
+
+    expect(inputOutcome).toEqual({ ok: true, message: 'API key field', highlighted: true })
+    expect(h.driver.input).not.toHaveBeenCalled()
+    expect(h.highlightElement).toHaveBeenCalledWith(h.elements[2], 'API key field')
+
+    h.sendStep.mockResolvedValueOnce({ op: 'select', index: 3, option: 'Dark' })
+    const selectOutcome = await h.runner.start({ path: '/dashboard', goal: 'Pick theme selector', mode: 'locate' })
+
+    expect(selectOutcome).toEqual({ ok: true, message: 'Pick theme selector', highlighted: true })
+    expect(h.driver.select).not.toHaveBeenCalled()
+    expect(h.highlightElement).toHaveBeenCalledWith(h.elements[3], 'Pick theme selector')
   })
 })
 

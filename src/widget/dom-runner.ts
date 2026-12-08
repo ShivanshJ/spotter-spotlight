@@ -1,8 +1,10 @@
 import { PATH } from '../graph/ids'
 import { currentPathname } from '../graph/paths'
+import { cutText } from '../agent/text'
 import {
   MAX_DOM_STEPS,
   type ActMode,
+  type DomSnapshot,
   type DomStepRecord,
   type DomStepReply,
   type DomStepRequest,
@@ -11,7 +13,12 @@ import type { DomDriver } from './dom-adapter'
 import type { FlowLocation, FlowMode } from './flow-runner'
 
 export const DOM_GOAL_STORAGE_KEY = 'spotter:dom-goal'
+export const MAX_DOM_CONTENT_CHARS = 24_000
 
+const MAX_DOM_SECTION_CHARS = 1000
+const MAX_DOM_TITLE_CHARS = 500
+const MAX_URL_CHARS = 2000
+const MAX_RESULT_CHARS = 300
 const MAX_GOAL_AGE_MS = 5 * 60 * 1000
 const DEFAULT_SETTLE_MS = 150
 const STEP_LIMIT_MESSAGE = 'Reached the maximum number of UI steps for this request.'
@@ -72,6 +79,55 @@ function normalizePath(path: string): string {
 
 function effectiveMode(widgetMode: FlowMode, goalMode: ActMode): ActMode {
   return widgetMode === 'guided' || goalMode === 'locate' ? 'locate' : 'do'
+}
+
+function capText(text: string, max: number): string {
+  return text.length <= max ? text : cutText(text, max)
+}
+
+function capSnapshot(state: DomSnapshot): DomSnapshot {
+  return {
+    title: capText(state.title, MAX_DOM_TITLE_CHARS),
+    header: capText(state.header, MAX_DOM_SECTION_CHARS),
+    content: capText(state.content, MAX_DOM_CONTENT_CHARS),
+    footer: capText(state.footer, MAX_DOM_SECTION_CHARS),
+  }
+}
+
+function capRecord(record: DomStepRecord): DomStepRecord {
+  return { ...record, result: capText(record.result, MAX_RESULT_CHARS) }
+}
+
+function isLocateOpener(el: HTMLElement): boolean {
+  if (el.tagName.toUpperCase() === 'SUMMARY') return true
+  if (el.getAttribute('role') === 'tab') return true
+  if (el.hasAttribute('aria-expanded') || el.hasAttribute('aria-controls')) return true
+  const hasPopup = el.getAttribute('aria-haspopup')
+  return hasPopup !== null && hasPopup !== 'false'
+}
+
+function locateFallback(
+  driver: DomDriver,
+  reply: ActionStep,
+  fallbackMessage: string,
+): { index: number; message: string } | null {
+  if (reply.op === 'scroll') return null
+  if (reply.op === 'click') {
+    const element = driver.getElement(reply.index)
+    if (element && isLocateOpener(element)) return null
+  }
+  return { index: reply.index, message: reply.reason ?? fallbackMessage }
+}
+
+function highlightAt(
+  driver: DomDriver,
+  highlightElement: DomRunnerDeps['highlightElement'],
+  target: { index: number; message: string },
+): DomRunnerOutcome {
+  const element = driver.getElement(target.index)
+  if (!element) return { ok: false, message: missingElementMessage(target.index) }
+  highlightElement(element, target.message)
+  return { ok: true, message: target.message, highlighted: true }
 }
 
 function isDomGoal(value: unknown): value is DomGoal {
@@ -251,9 +307,9 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
           type: 'dom_step',
           goal: goal.goal,
           mode,
-          url: deps.location.href,
-          state,
-          ...(history.length > 0 ? { history: [...history] } : {}),
+          url: capText(deps.location.href, MAX_URL_CHARS),
+          state: capSnapshot(state),
+          ...(history.length > 0 ? { history: history.map(capRecord) } : {}),
         }
 
         const reply = await deps.sendStep(request)
@@ -263,10 +319,11 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
         if (reply.op === 'done') return { ok: true, message: reply.message }
         if (reply.op === 'fail') return { ok: false, message: reply.message }
         if (reply.op === 'highlight') {
-          const target = run.driver.getElement(reply.index)
-          if (!target) return { ok: false, message: missingElementMessage(reply.index) }
-          deps.highlightElement(target, reply.message)
-          return { ok: true, message: reply.message, highlighted: true }
+          return highlightAt(run.driver, deps.highlightElement, reply)
+        }
+        if (mode === 'locate') {
+          const guarded = locateFallback(run.driver, reply, goal.goal)
+          if (guarded) return highlightAt(run.driver, deps.highlightElement, guarded)
         }
 
         const outcome = await performAction(run.driver, reply)
@@ -311,6 +368,10 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
       const saved = loadGoal(deps.storage)
       if (!saved) return Promise.resolve(null)
       if (now() - saved.startedAt > MAX_GOAL_AGE_MS) {
+        clearGoal(deps.storage)
+        return Promise.resolve(null)
+      }
+      if (normalizePath(saved.path) !== currentPathname(deps.location.href)) {
         clearGoal(deps.storage)
         return Promise.resolve(null)
       }

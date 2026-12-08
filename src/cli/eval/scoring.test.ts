@@ -79,6 +79,14 @@ describe('score', () => {
   it('accepts a page that was one of the offered choices', () => {
     expect(score({ query: 'q', expect: '/projects' }, { type: 'offer', offered: [{ routePath: '/projects' }] }).pageOk).toBe(true)
   })
+
+  it('scores act replies against concrete path and route pattern just like navigate', () => {
+    const got = { type: 'act' as const, path: '/projects/42/settings', routePath: '/projects/:projectId/settings' }
+    expect(score({ query: 'q', expect: '/projects/42/settings' }, got).pageOk).toBe(true)
+    expect(score({ query: 'q', expect: '/projects/:id/settings' }, got).pageOk).toBe(true)
+    expect(score({ query: 'q', expect: '/projects' }, got).pageOk).toBe(false)
+    expect(score({ query: 'q', expect: 'none' }, got).pageOk).toBe(false)
+  })
 })
 
 describe('summarize', () => {
@@ -136,6 +144,29 @@ describe('runEval', () => {
     const failing = { chat: { completions: { create: vi.fn().mockRejectedValue(new Error('401 Incorrect API key')) } } }
     await expect(runEval(graph, [{ query: 'a' }, { query: 'b' }], { client: failing })).rejects.toThrow(/401/)
     expect(failing.chat.completions.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('scores act replies and formats act misses and review CSV paths', async () => {
+    const actClient = fakeClient({
+      'switch theme': { type: 'act', page: '/settings/billing', goal: 'Toggle dark mode', mode: 'do' },
+      'wrong act': { type: 'act', page: '/projects', goal: 'Create item', mode: 'do' },
+      'unlabeled act': { type: 'act', page: '/projects/7/settings', goal: 'Rename project', mode: 'do' },
+    })
+    const rows = await runEval(graph, [
+      { query: 'switch theme', expect: '/settings/billing' },
+      { query: 'wrong act', expect: '/settings/billing' },
+      { query: 'unlabeled act', url: 'https://a.com/projects/7' },
+    ], { client: actClient })
+
+    const summary = summarize(rows)
+    expect(summary.page).toEqual({ correct: 1, total: 2 })
+    expect(rows[2].got).toMatchObject({ type: 'act', path: '/projects/7/settings', routePath: '/projects/:projectId/settings' })
+
+    const report = formatReport(rows, summary, 'gpt-4o-mini')
+    expect(report).toMatch(/"wrong act"\s+expected \/settings\/billing\s+got act \/projects/)
+
+    const review = reviewCsv(rows)
+    expect(review).toContain('unlabeled act,/projects/7/settings,,https://a.com/projects/7,prefilled')
   })
 })
 

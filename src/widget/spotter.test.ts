@@ -812,4 +812,55 @@ describe('live DOM act runner', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(document.querySelector('[data-spotter-root]')).toBeNull()
   })
+
+  it('cancels an active guided FlowRunner and clears spotter:flow when starting an act', async () => {
+    const events: FlowEvent[] = []
+    const customFetch = vi.fn().mockResolvedValueOnce(
+      jsonResponse({ op: 'highlight', index: 1, message: 'Here is button two.' }),
+    )
+    const driver = makeDomDriver({ 1: document.getElementById('two')! })
+
+    spotter.init({ proxyUrl: '/p', mode: 'guided', fetch: customFetch, domDriver: driver, onFlowEvent: (e) => events.push(e) })
+    await ask(THREE_STEPS)
+    await vi.waitFor(() => expect(tooltipText()).toBe('First'))
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('[data-spotter-input]')!.disabled).toBe(false))
+    expect(sessionStorage.getItem('spotter:flow')).not.toBeNull()
+
+    vi.mocked(sendQuery).mockResolvedValueOnce(actReply({ mode: 'locate', message: 'Finding button two.' }))
+    type('where is button two')
+
+    await vi.waitFor(() => expect(tooltipText()).toBe('Here is button two.'))
+    expect(events.map((e) => e.type)).toEqual(['flow_started', 'flow_abandoned'])
+    expect(sessionStorage.getItem('spotter:flow')).toBeNull()
+  })
+
+  it('cancels an in-flight resumed DomRunner when the user submits a new query', async () => {
+    const resumedStep = deferred<Response>()
+    const newQuery = deferred<NavigateReply>()
+    const customFetch = vi.fn().mockReturnValueOnce(resumedStep.promise)
+    const driver = makeDomDriver({ 0: document.getElementById('one')! })
+    fakeLocation.href = 'https://app.test/settings'
+    sessionStorage.setItem(DOM_GOAL_STORAGE_KEY, JSON.stringify({
+      path: '/settings',
+      goal: 'Enable dark mode',
+      mode: 'do',
+      startedAt: Date.now(),
+    }))
+    vi.mocked(sendQuery).mockReturnValueOnce(newQuery.promise)
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+    await vi.waitFor(() => expect(customFetch).toHaveBeenCalledTimes(1))
+
+    type('take me somewhere else')
+    expect(driver.dispose).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[data-spotter-working]')).not.toBeNull()
+
+    resumedStep.resolve(jsonResponse({ op: 'done', message: 'Stale resumed message.' }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(document.querySelector('[data-spotter-working]')).not.toBeNull()
+    expect(bubbles()).toEqual(['take me somewhere else'])
+
+    newQuery.resolve(navigate([]))
+    await vi.waitFor(() => expect(bubbles()).toEqual(['take me somewhere else', 'Here you go']))
+  })
 })

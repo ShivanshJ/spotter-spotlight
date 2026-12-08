@@ -6,6 +6,7 @@ import type { EvalRow, EvalSummary, Got, Score } from './scoring'
 
 function describeGot(got: Got): string {
   if (got.type === 'navigate') return `${got.path}${got.element ? ` · ${got.element}` : ''}`
+  if (got.type === 'act') return `act ${got.path ?? got.routePath ?? ''}`.trim()
   if (got.type === 'run') return `run ${got.actionName}`
   if (got.type === 'offer') return `offer ${(got.offered ?? []).map(o => o.routePath ?? o.actionName).join(' | ')}`
   if (got.type === 'error') return `error: ${got.error}`
@@ -16,7 +17,7 @@ export function reviewCsv(rows: EvalRow[]): string {
   const lines = ['query,expect,action,url,review']
   for (const r of rows) {
     const needsLabel = r.prefilled || (!r.expect && !r.action)
-    const expect = r.expect ?? (r.got.type === 'navigate' ? r.got.path : 'none')
+    const expect = r.expect ?? (r.got.type === 'navigate' || r.got.type === 'act' ? (r.got.path ?? r.got.routePath) : 'none')
     const action = needsLabel && !r.expect ? r.got.actionName : r.action
     lines.push([r.query, expect, action, r.url, needsLabel ? PREFILLED : ''].map(csvField).join(','))
   }
