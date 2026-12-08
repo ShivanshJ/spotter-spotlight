@@ -1,4 +1,4 @@
-import type { AgentQuery, AgentResponse } from '../agent/types'
+import type { AgentQuery, AgentResponse, DomStepReply, DomStepRequest } from '../agent/types'
 
 export const DEFAULT_PROXY_TIMEOUT_MS = 30_000
 const MAX_PROXY_ERROR_CHARS = 200
@@ -40,18 +40,17 @@ export function sendFlowEvent(proxyUrl: string, payload: FlowEventPayload, fetch
   }
 }
 
-export async function sendQuery(
-  proxyUrl: string,
-  body: AgentQuery,
-  options: { timeoutMs?: number } = {},
-): Promise<AgentResponse> {
+type PostOptions = { timeoutMs?: number; fetchImpl?: typeof fetch }
+
+async function postJson<T>(proxyUrl: string, body: unknown, options: PostOptions = {}): Promise<T> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_PROXY_TIMEOUT_MS
+  const transport = options.fetchImpl ?? fetch
   const controller = typeof AbortController === 'function' ? new AbortController() : undefined
   const timer = controller && Number.isFinite(timeoutMs) && timeoutMs > 0
     ? setTimeout(() => controller.abort(), timeoutMs)
     : undefined
   try {
-    const res = await fetch(proxyUrl, {
+    const res = await transport(proxyUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -61,7 +60,7 @@ export async function sendQuery(
       const detail = await readProxyError(res)
       throw new SpotterRequestError(detail ? `Spotter request failed (${res.status}): ${detail}` : `Spotter request failed (${res.status})`)
     }
-    return await (res.json() as Promise<AgentResponse>)
+    return await (res.json() as Promise<T>)
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw new SpotterRequestError('Spotter request timed out. Please try again.')
@@ -70,6 +69,22 @@ export async function sendQuery(
   } finally {
     if (timer !== undefined) clearTimeout(timer)
   }
+}
+
+export async function sendQuery(
+  proxyUrl: string,
+  body: AgentQuery,
+  options: { timeoutMs?: number } = {},
+): Promise<AgentResponse> {
+  return postJson<AgentResponse>(proxyUrl, body, options)
+}
+
+export async function sendDomStep(
+  proxyUrl: string,
+  body: DomStepRequest,
+  fetchImpl?: typeof fetch,
+): Promise<DomStepReply> {
+  return postJson<DomStepReply>(proxyUrl, body, fetchImpl ? { fetchImpl } : undefined)
 }
 
 async function readProxyError(res: Response): Promise<string> {

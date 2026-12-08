@@ -1,0 +1,433 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import {
+  createDomRunner,
+  DOM_GOAL_STORAGE_KEY,
+  type DomGoal,
+  type DomRunnerDeps,
+} from './dom-runner'
+import type { DomDriver } from './dom-adapter'
+import {
+  MAX_DOM_STEPS,
+  type DomSnapshot,
+  type DomStepReply,
+  type DomStepRequest,
+} from '../agent/types'
+
+function memoryStorage() {
+  const data = new Map<string, string>()
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value) },
+    removeItem: (key: string) => { data.delete(key) },
+    raw: data,
+  }
+}
+
+function makeSnapshot(content: string, title = 'App'): DomSnapshot {
+  return { title, header: '', content, footer: '' }
+}
+
+interface FakeDriver extends DomDriver {
+  snapshot: ReturnType<typeof vi.fn<() => Promise<DomSnapshot>>>
+  click: ReturnType<typeof vi.fn<(index: number) => Promise<string>>>
+  input: ReturnType<typeof vi.fn<(index: number, text: string) => Promise<string>>>
+  select: ReturnType<typeof vi.fn<(index: number, option: string) => Promise<string>>>
+  scroll: ReturnType<typeof vi.fn<(down: boolean) => Promise<string>>>
+  getElement: ReturnType<typeof vi.fn<(index: number) => HTMLElement | null>>
+  dispose: ReturnType<typeof vi.fn<() => void>>
+}
+
+function fakeDriver(elements: Record<number, HTMLElement> = {}): FakeDriver {
+  return {
+    snapshot: vi.fn(async () => makeSnapshot('[0]<button>OK</button>')),
+    click: vi.fn(async (index: number) => `Clicked [${index}]`),
+    input: vi.fn(async (index: number, text: string) => `Typed "${text}" into [${index}]`),
+    select: vi.fn(async (index: number, option: string) => `Selected "${option}" in [${index}]`),
+    scroll: vi.fn(async (down: boolean) => (down ? 'Scrolled down' : 'Scrolled up')),
+    getElement: vi.fn((index: number) => elements[index] ?? null),
+    dispose: vi.fn(),
+  }
+}
+
+function build(overrides: Partial<DomRunnerDeps> = {}) {
+  const button0 = document.createElement('button')
+  const button1 = document.createElement('button')
+  const input2 = document.createElement('input')
+  const select3 = document.createElement('select')
+  const elements: Record<number, HTMLElement> = { 0: button0, 1: button1, 2: input2, 3: select3 }
+
+  const driver = fakeDriver(elements)
+  const createDriver = vi.fn(() => driver)
+  const sendStep = vi.fn<(request: DomStepRequest) => Promise<DomStepReply>>()
+  const highlightElement = vi.fn<(target: HTMLElement, description: string) => void>()
+  const location = { href: 'https://app.test/dashboard', assign: vi.fn() }
+  const storage = memoryStorage()
+  const clock = { now: 1_000_000 }
+  const onStep = vi.fn<(step: DomStepReply) => void>()
+
+  const runner = createDomRunner({
+    createDriver,
+    sendStep,
+    highlightElement,
+    location,
+    mode: 'auto',
+    now: () => clock.now,
+    storage,
+    settleMs: 0,
+    onStep,
+    ...overrides,
+  })
+
+  return {
+    runner,
+    driver,
+    createDriver,
+    sendStep,
+    highlightElement,
+    location,
+    storage,
+    clock,
+    onStep,
+    elements,
+  }
+}
+
+beforeEach(() => {
+  document.body.innerHTML = ''
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('DomRunner core loop', () => {
+  it('runs a 2-step click -> click -> done sequence with updated snapshots and history', async () => {
+    const h = build()
+    const snap0 = makeSnapshot('[0]<button>Avatar</button>')
+    const snap1 = makeSnapshot('[0]<button>Avatar</button>\n[1]<button>Sign out</button>')
+    const snap2 = makeSnapshot('Signed out screen')
+
+    h.driver.snapshot
+      .mockResolvedValueOnce(snap0)
+      .mockResolvedValueOnce(snap1)
+      .mockResolvedValueOnce(snap2)
+
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Open profile menu' })
+      .mockResolvedValueOnce({ op: 'click', index: 1, reason: 'Click sign out' })
+      .mockResolvedValueOnce({ op: 'done', message: 'Signed you out.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Sign out', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Signed you out.' })
+    expect(h.driver.click).toHaveBeenNthCalledWith(1, 0)
+    expect(h.driver.click).toHaveBeenNthCalledWith(2, 1)
+    expect(h.sendStep).toHaveBeenCalledTimes(3)
+
+    expect(h.sendStep.mock.calls[0][0]).toEqual({
+      type: 'dom_step',
+      goal: 'Sign out',
+      mode: 'do',
+      url: 'https://app.test/dashboard',
+      state: snap0,
+    })
+    expect(h.sendStep.mock.calls[1][0]).toEqual({
+      type: 'dom_step',
+      goal: 'Sign out',
+      mode: 'do',
+      url: 'https://app.test/dashboard',
+      state: snap1,
+      history: [{ op: 'click', index: 0, reason: 'Open profile menu', result: 'Clicked [0]' }],
+    })
+    expect(h.sendStep.mock.calls[2][0]).toEqual({
+      type: 'dom_step',
+      goal: 'Sign out',
+      mode: 'do',
+      url: 'https://app.test/dashboard',
+      state: snap2,
+      history: [
+        { op: 'click', index: 0, reason: 'Open profile menu', result: 'Clicked [0]' },
+        { op: 'click', index: 1, reason: 'Click sign out', result: 'Clicked [1]' },
+      ],
+    })
+    expect(h.onStep).toHaveBeenCalledTimes(3)
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('handles input, select, scroll, and highlight', async () => {
+    const h = build()
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'input', index: 2, text: 'hello@acme.io', reason: 'Enter email' })
+      .mockResolvedValueOnce({ op: 'select', index: 3, option: 'Dark', reason: 'Pick theme' })
+      .mockResolvedValueOnce({ op: 'scroll', down: true, reason: 'Reveal save button' })
+      .mockResolvedValueOnce({ op: 'highlight', index: 1, message: 'Click Save to finish.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Update settings', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Click Save to finish.', highlighted: true })
+    expect(h.driver.input).toHaveBeenCalledWith(2, 'hello@acme.io')
+    expect(h.driver.select).toHaveBeenCalledWith(3, 'Dark')
+    expect(h.driver.scroll).toHaveBeenCalledWith(true)
+    expect(h.highlightElement).toHaveBeenCalledWith(h.elements[1], 'Click Save to finish.')
+    expect(h.sendStep.mock.calls[3][0].history).toEqual([
+      { op: 'input', index: 2, text: 'hello@acme.io', reason: 'Enter email', result: 'Typed "hello@acme.io" into [2]' },
+      { op: 'select', index: 3, option: 'Dark', reason: 'Pick theme', result: 'Selected "Dark" in [3]' },
+      { op: 'scroll', down: true, reason: 'Reveal save button', result: 'Scrolled down' },
+    ])
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns { ok: false, message } when planner replies fail', async () => {
+    const h = build()
+    h.sendStep.mockResolvedValueOnce({ op: 'fail', message: 'No dark mode toggle on this page.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Enable dark mode', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: false, message: 'No dark mode toggle on this page.' })
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('out-of-range index and driver errors (Review Focus #3)', () => {
+  it('clears persisted storage and returns ok: false without throwing when highlight index is out of range', async () => {
+    const h = build()
+    h.storage.setItem(DOM_GOAL_STORAGE_KEY, JSON.stringify({
+      path: '/dashboard',
+      goal: 'Find missing control',
+      mode: 'locate',
+      startedAt: h.clock.now,
+    }))
+    h.sendStep.mockResolvedValueOnce({ op: 'highlight', index: 99, message: 'Here it is' })
+
+    const outcome = await h.runner.resume()
+
+    expect(outcome).toEqual({ ok: false, message: expect.stringContaining('99') })
+    expect(h.highlightElement).not.toHaveBeenCalled()
+    expect(h.storage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears persisted storage and returns ok: false without throwing when click index has null element', async () => {
+    const h = build()
+    h.storage.setItem(DOM_GOAL_STORAGE_KEY, JSON.stringify({
+      path: '/dashboard',
+      goal: 'Click missing',
+      mode: 'do',
+      startedAt: h.clock.now,
+    }))
+    h.sendStep.mockResolvedValueOnce({ op: 'click', index: 42 })
+
+    const outcome = await h.runner.resume()
+
+    expect(outcome).toEqual({ ok: false, message: expect.stringContaining('42') })
+    expect(h.driver.click).not.toHaveBeenCalled()
+    expect(h.storage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears persisted storage and returns ok: false without throwing when driver.click throws', async () => {
+    const h = build()
+    h.storage.setItem(DOM_GOAL_STORAGE_KEY, JSON.stringify({
+      path: '/dashboard',
+      goal: 'Click broken',
+      mode: 'do',
+      startedAt: h.clock.now,
+    }))
+    h.driver.click.mockRejectedValueOnce(new Error('Element detached from DOM'))
+    h.sendStep.mockResolvedValueOnce({ op: 'click', index: 0 })
+
+    const outcome = await h.runner.resume()
+
+    expect(outcome).toEqual({ ok: false, message: 'Element detached from DOM' })
+    expect(h.storage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns ok: false without throwing when sendStep rejects', async () => {
+    const h = build()
+    h.sendStep.mockRejectedValueOnce(new Error('Spotter request timed out.'))
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Sign out', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: false, message: 'Spotter request timed out.' })
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('cross-page reload persistence & expiry (Review Focus #4)', () => {
+  it('saves DomGoal and navigates when goal.path differs from current pathname, then resume runs and clears storage', async () => {
+    const h = build()
+    h.location.href = 'https://app.test/home'
+
+    const startOutcome = await h.runner.start({ path: '/settings', goal: 'Enable dark mode', mode: 'do' })
+
+    expect(startOutcome).toBeNull()
+    expect(h.location.assign).toHaveBeenCalledWith('/settings')
+    expect(h.createDriver).not.toHaveBeenCalled()
+    expect(h.sendStep).not.toHaveBeenCalled()
+
+    const persisted = JSON.parse(h.storage.getItem(DOM_GOAL_STORAGE_KEY)!) as DomGoal
+    expect(persisted).toEqual({
+      path: '/settings',
+      goal: 'Enable dark mode',
+      mode: 'do',
+      startedAt: h.clock.now,
+    })
+
+    h.location.href = 'https://app.test/settings'
+    h.sendStep.mockResolvedValueOnce({ op: 'done', message: 'Dark mode enabled.' })
+
+    const resumeOutcome = await h.runner.resume()
+
+    expect(resumeOutcome).toEqual({ ok: true, message: 'Dark mode enabled.' })
+    expect(h.storage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
+    expect(h.sendStep).toHaveBeenCalledTimes(1)
+    expect(h.sendStep.mock.calls[0][0].url).toBe('https://app.test/settings')
+  })
+
+  it('uses hash routing when current location is hash-routed', async () => {
+    const h = build()
+    h.location.href = 'https://app.test/#/home'
+
+    const outcome = await h.runner.start({ path: '/settings', goal: 'Open billing', mode: 'do' })
+
+    expect(outcome).toBeNull()
+    expect(h.location.assign).toHaveBeenCalledWith('#/settings')
+  })
+
+  it('discards goals older than 5 minutes without running', async () => {
+    const h = build()
+    const expired: DomGoal = {
+      path: '/dashboard',
+      goal: 'Stale goal',
+      mode: 'do',
+      startedAt: h.clock.now - (5 * 60 * 1000 + 1),
+    }
+    h.storage.setItem(DOM_GOAL_STORAGE_KEY, JSON.stringify(expired))
+
+    const outcome = await h.runner.resume()
+
+    expect(outcome).toBeNull()
+    expect(h.storage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
+    expect(h.createDriver).not.toHaveBeenCalled()
+    expect(h.sendStep).not.toHaveBeenCalled()
+  })
+
+  it('ignores corrupt JSON in storage on resume()', async () => {
+    const h = build()
+    h.storage.setItem(DOM_GOAL_STORAGE_KEY, '{not valid json')
+
+    const outcome = await h.runner.resume()
+
+    expect(outcome).toBeNull()
+    expect(h.createDriver).not.toHaveBeenCalled()
+  })
+
+  it('rejects unsafe target paths without navigating or persisting', async () => {
+    const h = build()
+    h.location.href = 'https://app.test/home'
+
+    const outcome = await h.runner.start({ path: '//evil.com/phish', goal: 'Redirect', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: false, message: expect.any(String) })
+    expect(h.location.assign).not.toHaveBeenCalled()
+    expect(h.storage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
+  })
+})
+
+describe('guided / locate mode (Review Focus #5)', () => {
+  it('sends mode locate when widget mode is guided even if goal.mode is do', async () => {
+    const h = build({ mode: 'guided' })
+    h.sendStep.mockResolvedValueOnce({ op: 'highlight', index: 0, message: 'Click here.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Open menu', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Click here.', highlighted: true })
+    expect(h.sendStep.mock.calls[0][0].mode).toBe('locate')
+  })
+
+  it('sends mode locate when goal.mode is locate even if widget mode is auto', async () => {
+    const h = build({ mode: 'auto' })
+    h.sendStep.mockResolvedValueOnce({ op: 'highlight', index: 0, message: 'Here is delete.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Delete account', mode: 'locate' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Here is delete.', highlighted: true })
+    expect(h.sendStep.mock.calls[0][0].mode).toBe('locate')
+  })
+})
+
+describe('hard step cap, cancellation, and settle delay', () => {
+  it('enforces MAX_DOM_STEPS client-side hard stop', async () => {
+    const h = build()
+    h.sendStep.mockResolvedValue({ op: 'click', index: 0, reason: 'Keep clicking' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Loop forever', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: false, message: expect.any(String) })
+    expect(h.sendStep).toHaveBeenCalledTimes(MAX_DOM_STEPS)
+    expect(h.driver.click).toHaveBeenCalledTimes(MAX_DOM_STEPS)
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancel() aborts an in-flight loop cleanly and calls driver.dispose()', async () => {
+    const h = build()
+    let resolveStep!: (reply: DomStepReply) => void
+    h.sendStep.mockReturnValueOnce(new Promise<DomStepReply>((resolve) => {
+      resolveStep = resolve
+    }))
+
+    const runPromise = h.runner.start({ path: '/dashboard', goal: 'In flight', mode: 'do' })
+    await vi.waitFor(() => expect(h.sendStep).toHaveBeenCalledTimes(1))
+
+    h.runner.cancel()
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+
+    resolveStep({ op: 'click', index: 0 })
+    const outcome = await runPromise
+
+    expect(outcome).toBeNull()
+    expect(h.driver.click).not.toHaveBeenCalled()
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits settleMs after DOM mutation before taking the next snapshot', async () => {
+    vi.useFakeTimers()
+    const h = build({ settleMs: 150 })
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Toggle dropdown' })
+      .mockResolvedValueOnce({ op: 'done', message: 'Opened.' })
+
+    const runPromise = h.runner.start({ path: '/dashboard', goal: 'Open dropdown', mode: 'do' })
+
+    await vi.advanceTimersByTimeAsync(100)
+    expect(h.driver.click).toHaveBeenCalledTimes(1)
+    expect(h.driver.snapshot).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(50)
+    const outcome = await runPromise
+
+    expect(outcome).toEqual({ ok: true, message: 'Opened.' })
+    expect(h.driver.snapshot).toHaveBeenCalledTimes(2)
+  })
+
+  it('aborts cleanly if cancel() is called during settleMs wait', async () => {
+    vi.useFakeTimers()
+    const h = build({ settleMs: 150 })
+    h.sendStep.mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Open menu' })
+
+    const runPromise = h.runner.start({ path: '/dashboard', goal: 'Open menu', mode: 'do' })
+
+    await vi.advanceTimersByTimeAsync(50)
+    expect(h.driver.click).toHaveBeenCalledTimes(1)
+
+    h.runner.cancel()
+    const outcome = await runPromise
+
+    expect(outcome).toBeNull()
+    expect(h.driver.snapshot).toHaveBeenCalledTimes(1)
+    expect(h.sendStep).toHaveBeenCalledTimes(1)
+    expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+})
