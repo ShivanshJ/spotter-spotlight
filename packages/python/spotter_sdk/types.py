@@ -85,3 +85,85 @@ class AgentQuery(StrictModel):
     history: list[Any] = Field(default_factory=list)
     actions: list[Any] = Field(default_factory=list)
     observations: list[Any] = Field(default_factory=list)
+
+
+class DomSnapshot(TypedDict):
+    title: str
+    header: str
+    content: str
+    footer: str
+
+
+DomStepRecordOp = Literal["click", "input", "select", "scroll"]
+
+
+class DomStepRecord(TypedDict):
+    op: DomStepRecordOp
+    index: NotRequired[int]
+    text: NotRequired[str]
+    option: NotRequired[str]
+    down: NotRequired[bool]
+    reason: NotRequired[str]
+    result: str
+
+
+class DomStepRequest(TypedDict):
+    type: Literal["dom_step"]
+    goal: str
+    mode: ActMode
+    url: str
+    state: DomSnapshot
+    history: NotRequired[list[DomStepRecord]]
+
+
+class DomStepClickReply(TypedDict):
+    op: Literal["click"]
+    index: int
+    reason: NotRequired[str]
+
+
+class DomStepInputReply(TypedDict):
+    op: Literal["input"]
+    index: int
+    text: str
+    reason: NotRequired[str]
+
+
+class DomStepSelectReply(TypedDict):
+    op: Literal["select"]
+    index: int
+    option: str
+    reason: NotRequired[str]
+
+
+class DomStepScrollReply(TypedDict):
+    op: Literal["scroll"]
+    down: bool
+    reason: NotRequired[str]
+
+
+class DomStepHighlightReply(TypedDict):
+    op: Literal["highlight"]
+    index: int
+    message: str
+
+
+class DomStepDoneReply(TypedDict):
+    op: Literal["done"]
+    message: str
+
+
+class DomStepFailReply(TypedDict):
+    op: Literal["fail"]
+    message: str
+
+
+DomStepReply = (
+    DomStepClickReply
+    | DomStepInputReply
+    | DomStepSelectReply
+    | DomStepScrollReply
+    | DomStepHighlightReply
+    | DomStepDoneReply
+    | DomStepFailReply
+)

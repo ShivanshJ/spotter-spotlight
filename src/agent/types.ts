@@ -66,3 +66,38 @@ export type AgentQuery = {
   actions?: ActionManifest[]
   observations?: ToolObservation[]
 }
+
+export type DomSnapshot = {
+  title: string
+  header: string
+  content: string
+  footer: string
+}
+
+export type DomStepRecord = {
+  op: 'click' | 'input' | 'select' | 'scroll'
+  index?: number
+  text?: string
+  option?: string
+  down?: boolean
+  reason?: string
+  result: string
+}
+
+export type DomStepRequest = {
+  type: 'dom_step'
+  goal: string
+  mode: ActMode
+  url: string
+  state: DomSnapshot
+  history?: DomStepRecord[]
+}
+
+export type DomStepReply =
+  | { op: 'click'; index: number; reason?: string }
+  | { op: 'input'; index: number; text: string; reason?: string }
+  | { op: 'select'; index: number; option: string; reason?: string }
+  | { op: 'scroll'; down: boolean; reason?: string }
+  | { op: 'highlight'; index: number; message: string }
+  | { op: 'done'; message: string }
+  | { op: 'fail'; message: string }
