@@ -111,7 +111,11 @@ function saveGoal(storage: DomStorage | undefined, goal: DomGoal): void {
 }
 
 function loadGoal(storage: DomStorage | undefined): DomGoal | null {
-  return attempt(() => parseGoal(resolveStorage(storage).getItem(DOM_GOAL_STORAGE_KEY)), null)
+  const raw = attempt(() => resolveStorage(storage).getItem(DOM_GOAL_STORAGE_KEY), null)
+  if (raw === null) return null
+  const goal = attempt(() => parseGoal(raw), null)
+  if (!goal) clearGoal(storage)
+  return goal
 }
 
 function clearGoal(storage: DomStorage | undefined): void {
@@ -280,7 +284,7 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
       if (run.cancelled) return null
       return { ok: false, message: failureMessage(err) }
     } finally {
-      clearGoal(deps.storage)
+      if (!run.cancelled) clearGoal(deps.storage)
       disposeRun(run)
       if (current === run) current = null
     }

@@ -314,13 +314,14 @@ describe('cross-page reload persistence & expiry (Review Focus #4)', () => {
     expect(h.sendStep).not.toHaveBeenCalled()
   })
 
-  it('ignores corrupt JSON in storage on resume()', async () => {
+  it('ignores and clears corrupt JSON in storage on resume()', async () => {
     const h = build()
     h.storage.setItem(DOM_GOAL_STORAGE_KEY, '{not valid json')
 
     const outcome = await h.runner.resume()
 
     expect(outcome).toBeNull()
+    expect(h.storage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
     expect(h.createDriver).not.toHaveBeenCalled()
   })
 
@@ -429,5 +430,33 @@ describe('hard step cap, cancellation, and settle delay', () => {
     expect(h.driver.snapshot).toHaveBeenCalledTimes(1)
     expect(h.sendStep).toHaveBeenCalledTimes(1)
     expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves newly persisted cross-page goal when an earlier in-flight run is cancelled', async () => {
+    const h = build()
+    let resolveStep!: (reply: DomStepReply) => void
+    h.sendStep.mockReturnValueOnce(new Promise<DomStepReply>((resolve) => {
+      resolveStep = resolve
+    }))
+
+    const firstRun = h.runner.start({ path: '/dashboard', goal: 'Old goal', mode: 'do' })
+    await vi.waitFor(() => expect(h.sendStep).toHaveBeenCalledTimes(1))
+
+    h.clock.now = 2_000_000
+    const secondOutcome = await h.runner.start({ path: '/settings', goal: 'New goal', mode: 'locate' })
+
+    expect(secondOutcome).toBeNull()
+    expect(h.location.assign).toHaveBeenCalledWith('/settings')
+
+    resolveStep({ op: 'done', message: 'Old finished late' })
+    expect(await firstRun).toBeNull()
+
+    const persisted = JSON.parse(h.storage.getItem(DOM_GOAL_STORAGE_KEY)!) as DomGoal
+    expect(persisted).toEqual({
+      path: '/settings',
+      goal: 'New goal',
+      mode: 'locate',
+      startedAt: 2_000_000,
+    })
   })
 })
