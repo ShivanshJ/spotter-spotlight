@@ -177,3 +177,80 @@ describe('NavigatorController', () => {
     expect(onComplete).not.toHaveBeenCalled()
   })
 })
+
+describe('NavigatorController.highlightElement', () => {
+  it('attaches overlay and tooltip for the given element and description', () => {
+    const btn = document.querySelector<HTMLElement>('[data-testid="dark-mode"]')!
+    vi.spyOn(btn, 'getBoundingClientRect').mockReturnValue(makeRect({ left: 60, top: 90, width: 120, height: 36 }))
+
+    nav.highlightElement(btn, 'Click Dark')
+
+    const overlay = document.querySelector<HTMLElement>('[data-spotter-overlay]')!
+    const tooltip = document.querySelector<HTMLElement>('[data-spotter-tooltip]')!
+    expect(overlay).not.toBeNull()
+    expect(overlay.style.top).toBe('86px')
+    expect(overlay.style.left).toBe('56px')
+    expect(overlay.style.width).toBe('128px')
+    expect(overlay.style.height).toBe('44px')
+    expect(tooltip).not.toBeNull()
+    expect(tooltip.textContent).toBe('Click Dark')
+  })
+
+  it('tracks scroll and resize events to reposition the overlay', () => {
+    const btn = document.querySelector<HTMLElement>('[data-testid="dark-mode"]')!
+    let rect = makeRect({ left: 100, top: 200, width: 100, height: 30 })
+    vi.spyOn(btn, 'getBoundingClientRect').mockImplementation(() => rect)
+
+    nav.highlightElement(btn, 'Click Dark')
+    const overlay = document.querySelector<HTMLElement>('[data-spotter-overlay]')!
+    expect(overlay.style.top).toBe('196px')
+
+    rect = makeRect({ left: 100, top: 140, width: 100, height: 30 })
+    document.getElementById('scroller')!.dispatchEvent(new Event('scroll'))
+    expect(overlay.style.top).toBe('136px')
+
+    rect = makeRect({ left: 30, top: 70, width: 100, height: 30 })
+    window.dispatchEvent(new Event('resize'))
+    expect(overlay.style.top).toBe('66px')
+    expect(overlay.style.left).toBe('26px')
+  })
+
+  it('clears on Escape without calling onComplete', () => {
+    const onComplete = vi.fn()
+    nav.onComplete(onComplete)
+    const btn = document.querySelector<HTMLElement>('[data-testid="dark-mode"]')!
+
+    nav.highlightElement(btn, 'Click Dark')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+
+    expect(document.querySelector('[data-spotter-overlay]')).toBeNull()
+    expect(document.querySelector('[data-spotter-tooltip]')).toBeNull()
+    expect(onComplete).not.toHaveBeenCalled()
+  })
+
+  it('clears on outside click without calling onComplete', () => {
+    const onComplete = vi.fn()
+    nav.onComplete(onComplete)
+    const btn = document.querySelector<HTMLElement>('[data-testid="dark-mode"]')!
+
+    nav.highlightElement(btn, 'Click Dark')
+    document.getElementById('other')!.click()
+
+    expect(document.querySelector('[data-spotter-overlay]')).toBeNull()
+    expect(document.querySelector('[data-spotter-tooltip]')).toBeNull()
+    expect(onComplete).not.toHaveBeenCalled()
+  })
+
+  it('clears and invokes onComplete when the target element is clicked', () => {
+    const onComplete = vi.fn()
+    nav.onComplete(onComplete)
+    const btn = document.querySelector<HTMLElement>('[data-testid="dark-mode"]')!
+
+    nav.highlightElement(btn, 'Click Dark')
+    btn.click()
+
+    expect(document.querySelector('[data-spotter-overlay]')).toBeNull()
+    expect(document.querySelector('[data-spotter-tooltip]')).toBeNull()
+    expect(onComplete).toHaveBeenCalledTimes(1)
+  })
+})

@@ -30,10 +30,14 @@ export class NavigatorController {
     this.clear()
     const target = locate(step.selector)
     if (!target) return
+    this.highlightElement(target, step.description)
+  }
 
+  highlightElement(target: HTMLElement, description: string): void {
+    this.clear()
     this.currentTarget = target
     target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
-    this.createHighlightElements(step.description)
+    this.createHighlightElements(description)
     this.position()
     this.startSettleLoop()
     this.attachListeners(target)
