@@ -1,20 +1,24 @@
-import { createUI, type ChoicesHandle, type StepOutputDisplay } from './ui'
+import { createUI, type ChoicesHandle, type StepOutputDisplay, type UIController } from './ui'
 import { NavigatorController } from './navigator'
-import { sendFlowEvent, sendQuery, SpotterRequestError } from './client'
+import { sendDomStep, sendFlowEvent, sendQuery, SpotterRequestError } from './client'
 import { createFlowStore } from './flow-store'
 import { waitForElement } from './element-waiter'
 import { createFlowRunner } from './flow-runner'
 import type { FlowEvent, FlowLocation, FlowMode, FlowRunner } from './flow-runner'
+import { createPageControllerDriver, type DomDriver } from './dom-adapter'
+import { createDomRunner, type DomRunner, type DomRunnerOutcome } from './dom-runner'
 import { createActionRegistry, type ActionRegistry, type BrowserAction } from './actions'
 import { createConversation, matchReply } from './conversation'
 import { executeCall, isSafeRelativeUrl, type RequestRunnerOptions } from './request-runner'
 import {
   MAX_TOOL_ROUNDS,
+  type ActReply,
   type AgentQuery,
   type AgentResponse,
   type CallReply,
   type CallRequest,
   type Choice,
+  type DomStepReply,
   type ToolObservation,
   type Turn,
 } from '../agent/types'
@@ -28,12 +32,14 @@ export interface SpotterInitOptions {
   onFlowEvent?: (event: FlowEvent) => void
   apiBaseUrl?: string
   fetch?: typeof fetch
+  domDriver?: DomDriver
 }
 
 export interface SpotterEnvironment {
   location: FlowLocation
   now: () => number
   waitTimeoutMs?: number
+  domSettleMs?: number
 }
 
 const STEP_NOT_FOUND = "I couldn't find that on this page, so I can't point to it. My map of the app may be out of date."
@@ -43,9 +49,10 @@ const DEFAULT_DONE_MESSAGE = 'Done.'
 type ActiveFlow = { query?: string; path?: string }
 
 interface Instance {
-  ui: ReturnType<typeof createUI>
+  ui: UIController
   navigator: NavigatorController
   runner: FlowRunner
+  domRunner: DomRunner
   location: FlowLocation
   activeFlow: ActiveFlow
 }
@@ -66,11 +73,13 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       const ui = createUI()
       const activeFlow: ActiveFlow = {}
       const runner = buildRunner(options, { navigator, ui, activeFlow }, env)
-      instance = { ui, navigator, runner, location: env.location, activeFlow }
+      const domRunner = buildDomRunner(options, { navigator, ui }, env)
+      instance = { ui, navigator, runner, domRunner, location: env.location, activeFlow }
       document.body.appendChild(ui.container)
 
       ui.onSubmit(createChat(instance, options, registry))
       void runner.resume()
+      void resumeDomGoal(domRunner, ui)
     },
 
     action(action: BrowserAction): void {
@@ -79,6 +88,7 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
 
     destroy(): void {
       instance?.runner.cancel()
+      instance?.domRunner.cancel()
       instance?.navigator.clear()
       instance?.ui.destroy()
       instance = null
@@ -129,8 +139,36 @@ function buildRunner(
   })
 }
 
+function buildDomRunner(
+  options: SpotterInitOptions,
+  parts: Pick<Instance, 'navigator' | 'ui'>,
+  env: SpotterEnvironment,
+): DomRunner {
+  const { navigator, ui } = parts
+  return createDomRunner({
+    createDriver: () => options.domDriver ?? createPageControllerDriver(() => ui.container),
+    sendStep: (request) => sendDomStep(options.proxyUrl, request, options.fetch),
+    highlightElement: (target, description) => navigator.highlightElement(target, description),
+    location: env.location,
+    mode: options.mode ?? 'auto',
+    now: env.now,
+    ...(env.domSettleMs !== undefined ? { settleMs: env.domSettleMs } : {}),
+    onStep: (step) => {
+      const status = domStepWorkingText(step)
+      if (status) ui.showWorking(status)
+    },
+  })
+}
+
+async function resumeDomGoal(domRunner: DomRunner, ui: UIController): Promise<void> {
+  const outcome = await domRunner.resume()
+  if (!outcome) return
+  if (outcome.ok) ui.showMessage(outcome.message)
+  else ui.showError(outcome.message)
+}
+
 function createChat(instance: Instance, options: SpotterInitOptions, registry: ActionRegistry) {
-  const { ui, runner, location, activeFlow } = instance
+  const { ui, runner, domRunner, location, activeFlow } = instance
   const conversation = createConversation()
   const runnerOptions: RequestRunnerOptions = {
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -173,6 +211,33 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     return results
   }
 
+  function finishAct(outcome: DomRunnerOutcome | null, initialMessage: string): void {
+    if (!outcome) {
+      ui.clearWorking()
+      return
+    }
+    if (!outcome.ok) {
+      sayError(outcome.message)
+      return
+    }
+    if (outcome.message === initialMessage) {
+      ui.clearWorking()
+      return
+    }
+    say(outcome.message)
+  }
+
+  async function runAct(response: ActReply): Promise<void> {
+    say(response.message)
+    ui.showWorking(actWorkingText(response))
+    const outcome = await domRunner.start({
+      path: response.path,
+      goal: response.goal,
+      mode: response.mode,
+    })
+    finishAct(outcome, response.message)
+  }
+
   async function handleNonCall(response: NonCallResponse, query: string): Promise<void> {
     switch (response.type) {
       case 'navigate':
@@ -184,7 +249,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       case 'run':
         say(await registry.run(response.action, response.args))
         return
-      case 'act': return say(response.message)
+      case 'act': return runAct(response)
       case 'offer': return offer(response.message, response.choices)
       case 'answer': return say(response.message)
       case 'unhandled': return unhandled(response.message, query)
@@ -291,6 +356,15 @@ function workingText(reply: CallReply): string {
   if (reply.message) return reply.message
   const first = reply.calls[0]?.action
   return first ? `Working · ${first}...` : 'Working...'
+}
+
+function actWorkingText(reply: ActReply): string {
+  return reply.goal ? `Working · ${reply.goal}...` : 'Working...'
+}
+
+function domStepWorkingText(step: DomStepReply): string | null {
+  if (step.op === 'done' || step.op === 'fail' || step.op === 'highlight') return null
+  return step.reason ? `Working · ${step.reason}` : 'Working...'
 }
 
 function formatStepOutput(obs: ToolObservation): StepOutputDisplay {

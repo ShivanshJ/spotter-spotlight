@@ -7,8 +7,10 @@ vi.mock('./client', async (importOriginal) => ({
 
 import { sendQuery, SpotterRequestError } from './client'
 import { createSpotter } from './spotter'
+import { DOM_GOAL_STORAGE_KEY } from './dom-runner'
+import type { DomDriver } from './dom-adapter'
 import type { FlowEvent } from './flow-runner'
-import type { AgentQuery, CallReply, Choice, NavigateReply, NavigateStep } from '../agent/types'
+import type { ActReply, AgentQuery, CallReply, Choice, DomSnapshot, DomStepReply, DomStepRequest, NavigateReply, NavigateStep } from '../agent/types'
 
 const step = (selector: string, description: string): NavigateStep => ({ selector, description, interactionType: 'click' })
 const THREE_STEPS = [step('#one', 'First'), step('#two', 'Second'), step('#three', 'Third')]
@@ -17,7 +19,7 @@ let fakeLocation: { href: string; assign: ReturnType<typeof vi.fn>; reload?: Ret
 let spotter: ReturnType<typeof createSpotter>
 
 function newSpotter() {
-  return createSpotter(() => ({ location: fakeLocation, now: () => Date.now(), waitTimeoutMs: 30 }))
+  return createSpotter(() => ({ location: fakeLocation, now: () => Date.now(), waitTimeoutMs: 30, domSettleMs: 0 }))
 }
 
 function tooltipText(): string | null {
@@ -637,5 +639,177 @@ describe('tool call loop', () => {
     await vi.waitFor(() => expect(bubbles().at(-1)).toBe('Spotter request failed (400): bad prompt'))
     const lastBubble = [...document.querySelectorAll('[data-spotter-bubble="assistant"]')].at(-1)
     expect(lastBubble?.getAttribute('data-spotter-error')).toBe('true')
+  })
+})
+
+function makeDomDriver(elements: Record<number, HTMLElement> = {}, content = '[0]<button>One</button>') {
+  const snapshot: DomSnapshot = { title: 'App', header: '', content, footer: '' }
+  return {
+    snapshot: vi.fn(async () => snapshot),
+    click: vi.fn(async (index: number) => `Clicked [${index}]`),
+    input: vi.fn(async (index: number, text: string) => `Typed "${text}" into [${index}]`),
+    select: vi.fn(async (index: number, option: string) => `Selected "${option}" in [${index}]`),
+    scroll: vi.fn(async (down: boolean) => (down ? 'Scrolled down' : 'Scrolled up')),
+    getElement: vi.fn((index: number) => elements[index] ?? null),
+    dispose: vi.fn(),
+  } satisfies DomDriver
+}
+
+function actReply(overrides: Partial<ActReply> = {}): ActReply {
+  return {
+    type: 'act',
+    path: '/',
+    goal: 'Switch to dark mode',
+    mode: 'do',
+    message: 'Switching to dark mode...',
+    breadcrumb: ['Home'],
+    ...overrides,
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (err: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+describe('live DOM act runner', () => {
+  it('shows initial message and working state during ActReply, runs DomRunner, and displays final done message', async () => {
+    const step1 = deferred<Response>()
+    const customFetch = vi.fn().mockReturnValueOnce(step1.promise)
+    const driver = makeDomDriver({ 0: document.getElementById('one')! })
+    vi.mocked(sendQuery).mockResolvedValueOnce(actReply())
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+    type('switch to dark mode')
+
+    await vi.waitFor(() => expect(customFetch).toHaveBeenCalledTimes(1))
+    expect(document.querySelector('[data-spotter-working]')).not.toBeNull()
+    expect(bubbles()).toEqual(['switch to dark mode', 'Switching to dark mode...'])
+
+    const sent = JSON.parse(customFetch.mock.calls[0][1].body as string) as DomStepRequest
+    expect(sent).toMatchObject({ type: 'dom_step', goal: 'Switch to dark mode', mode: 'do', url: 'https://app.test/' })
+
+    const doneReply: DomStepReply = { op: 'done', message: 'Switched to dark mode.' }
+    step1.resolve(jsonResponse(doneReply))
+
+    await vi.waitFor(() => expect(bubbles()).toEqual([
+      'switch to dark mode',
+      'Switching to dark mode...',
+      'Switched to dark mode.',
+    ]))
+    expect(document.querySelector('[data-spotter-working]')).toBeNull()
+    expect(driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not duplicate the chat bubble when ActReply and done messages are identical', async () => {
+    const customFetch = vi.fn().mockResolvedValueOnce(jsonResponse({ op: 'done', message: 'Switched to dark mode.' }))
+    const driver = makeDomDriver({ 0: document.getElementById('one')! })
+    vi.mocked(sendQuery).mockResolvedValueOnce(actReply({ message: 'Switched to dark mode.' }))
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+    type('dark mode')
+
+    await vi.waitFor(() => expect(driver.dispose).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(document.querySelector('[data-spotter-working]')).toBeNull())
+    expect(bubbles()).toEqual(['dark mode', 'Switched to dark mode.'])
+  })
+
+  it('highlights the resolved element via NavigatorController on highlight reply', async () => {
+    const target = document.getElementById('one')!
+    const customFetch = vi.fn().mockResolvedValueOnce(
+      jsonResponse({ op: 'highlight', index: 0, message: 'Click here to change plan.' }),
+    )
+    const driver = makeDomDriver({ 0: target })
+    vi.mocked(sendQuery).mockResolvedValueOnce(actReply({ mode: 'locate', message: 'Looking for that control.' }))
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+    type('where is button one')
+
+    await vi.waitFor(() => expect(tooltipText()).toBe('Click here to change plan.'))
+    expect(document.querySelector('[data-spotter-overlay]')).not.toBeNull()
+    expect(bubbles()).toEqual(['where is button one', 'Looking for that control.', 'Click here to change plan.'])
+    expect(document.querySelector('[data-spotter-working]')).toBeNull()
+  })
+
+  it('shows error styling when DomRunner finishes with a fail reply', async () => {
+    const customFetch = vi.fn().mockResolvedValueOnce(
+      jsonResponse({ op: 'fail', message: 'Could not find the Dark mode toggle.' }),
+    )
+    const driver = makeDomDriver()
+    vi.mocked(sendQuery).mockResolvedValueOnce(actReply())
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+    type('dark mode')
+
+    await vi.waitFor(() => expect(bubbles().at(-1)).toBe('Could not find the Dark mode toggle.'))
+    const lastBubble = [...document.querySelectorAll('[data-spotter-bubble="assistant"]')].at(-1)
+    expect(lastBubble?.getAttribute('data-spotter-error')).toBe('true')
+    expect(document.querySelector('[data-spotter-working]')).toBeNull()
+  })
+
+  it('resumes a persisted DomGoal automatically on init and shows its outcome', async () => {
+    const target = document.getElementById('two')!
+    fakeLocation.href = 'https://app.test/settings/billing'
+    sessionStorage.setItem(DOM_GOAL_STORAGE_KEY, JSON.stringify({
+      path: '/settings/billing',
+      goal: 'Locate Change plan button',
+      mode: 'locate',
+      startedAt: Date.now(),
+    }))
+    const customFetch = vi.fn().mockResolvedValueOnce(
+      jsonResponse({ op: 'highlight', index: 0, message: 'Here is Change plan.' }),
+    )
+    const driver = makeDomDriver({ 0: target }, '[0]<button>Change plan</button>')
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+
+    await vi.waitFor(() => expect(tooltipText()).toBe('Here is Change plan.'))
+    expect(bubbles()).toEqual(['Here is Change plan.'])
+    expect(sessionStorage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
+  })
+
+  it('shows an error bubble when a resumed DomGoal fails', async () => {
+    fakeLocation.href = 'https://app.test/settings/billing'
+    sessionStorage.setItem(DOM_GOAL_STORAGE_KEY, JSON.stringify({
+      path: '/settings/billing',
+      goal: 'Locate Change plan button',
+      mode: 'locate',
+      startedAt: Date.now(),
+    }))
+    const customFetch = vi.fn().mockResolvedValueOnce(
+      jsonResponse({ op: 'fail', message: 'Change plan button is not on this page.' }),
+    )
+    const driver = makeDomDriver()
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+
+    await vi.waitFor(() => expect(bubbles()).toEqual(['Change plan button is not on this page.']))
+    const lastBubble = [...document.querySelectorAll('[data-spotter-bubble="assistant"]')].at(-1)
+    expect(lastBubble?.getAttribute('data-spotter-error')).toBe('true')
+  })
+
+  it('cancels an active DomRunner run when destroy is called', async () => {
+    const pendingStep = deferred<Response>()
+    const customFetch = vi.fn().mockReturnValueOnce(pendingStep.promise)
+    const driver = makeDomDriver({ 0: document.getElementById('one')! })
+    vi.mocked(sendQuery).mockResolvedValueOnce(actReply())
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+    type('dark mode')
+
+    await vi.waitFor(() => expect(customFetch).toHaveBeenCalledTimes(1))
+    spotter.destroy()
+
+    expect(driver.dispose).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
+
+    pendingStep.resolve(jsonResponse({ op: 'done', message: 'Should be ignored' }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(document.querySelector('[data-spotter-root]')).toBeNull()
   })
 })
