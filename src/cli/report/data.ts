@@ -113,7 +113,7 @@ function errorLabels(events: QueryEvent[]): string[] {
 export function buildReport(events: SpotterEvent[], skippedLines = 0, graph?: Graph): ReportData {
   const queries = events.filter((e): e is QueryEvent => e.type === 'query')
   const flowFailures = events.filter((e): e is FlowLogEvent => e.type === 'flow' && e.event === 'flow_step_failed').length
-  const byType = { navigate: 0, run: 0, call: 0, offer: 0, answer: 0, unhandled: 0, error: 0 }
+  const byType = { navigate: 0, run: 0, call: 0, act: 0, offer: 0, answer: 0, unhandled: 0, error: 0 }
   for (const e of queries) if (e.responseType in byType) byType[e.responseType]++
   const times = queries.map(e => e.ts).filter((t): t is string => !!t).sort()
   const unanswered = queries.filter(e => (e.responseType === 'unhandled' || e.notFound === true) && !e.error)

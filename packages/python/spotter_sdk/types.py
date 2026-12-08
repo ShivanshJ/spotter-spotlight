@@ -10,8 +10,10 @@ from .graph import HttpMethod, Identifier, Param, StrictModel
 
 MAX_TURNS = 6
 MAX_TOOL_ROUNDS = 5
+MAX_DOM_STEPS = 6
 
 FieldValue = str | int | float | bool
+ActMode = Literal["do", "locate"]
 
 
 class ActionManifest(StrictModel):
@@ -50,6 +52,15 @@ class CallReply(TypedDict):
     type: Literal["call"]
     calls: list[CallRequest]
     message: NotRequired[str]
+
+
+class ActReply(TypedDict):
+    type: Literal["act"]
+    path: str
+    goal: str
+    mode: ActMode
+    message: str
+    breadcrumb: list[str]
 
 
 class ToolObservation(BaseModel):

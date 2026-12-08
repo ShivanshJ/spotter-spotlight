@@ -8,7 +8,7 @@ export type ToolResultSummary = { action: string; ok: boolean; status: number; e
 export type QueryEvent = {
   type: 'query'
   query: string
-  responseType: 'navigate' | 'run' | 'call' | 'offer' | 'answer' | 'unhandled' | 'error'
+  responseType: 'navigate' | 'run' | 'call' | 'act' | 'offer' | 'answer' | 'unhandled' | 'error'
   url: string
   role?: string
   ts?: string

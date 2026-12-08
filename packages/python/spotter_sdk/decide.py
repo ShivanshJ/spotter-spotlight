@@ -12,6 +12,7 @@ NOT_FOUND = "I couldn't find that in my map of this app, so I can't take you the
 
 _MAX_LABEL = 60
 _MAX_MESSAGE = 240
+_MAX_GOAL = 240
 
 Decision = dict[str, Any]
 
@@ -60,6 +61,22 @@ def _do_of(raw: dict[str, Any]) -> Decision | None:
     }
 
 
+def _act_of(raw: dict[str, Any]) -> Decision | None:
+    page = _text(raw.get("page"))
+    goal = _text(raw.get("goal"))
+    if not page or not goal:
+        return None
+    mode = "locate" if _text(raw.get("mode")) == "locate" else "do"
+    return {
+        "type": "act",
+        "page": page,
+        "goal": cut_text(goal, _MAX_GOAL),
+        "mode": mode,
+        **_label_of(raw),
+        **_message_of(raw),
+    }
+
+
 def _say_of(raw: dict[str, Any]) -> Decision | None:
     message = _text(raw.get("message"))
     return {"type": "say", "message": message} if message else None
@@ -71,7 +88,9 @@ def _choice_of(raw: Any) -> Decision | None:
     kind = raw.get("type")
     if kind == "go":
         return _go_of(raw)
-    return _do_of(raw) if kind == "do" else None
+    if kind == "do":
+        return _do_of(raw)
+    return _act_of(raw) if kind == "act" else None
 
 
 def _choose_of(raw: dict[str, Any]) -> Decision:
@@ -94,6 +113,8 @@ def _decision_of(raw: dict[str, Any]) -> Decision | None:
         return _go_of(raw)
     if kind == "do":
         return _do_of(raw)
+    if kind == "act":
+        return _act_of(raw)
     if kind == "choose":
         return _choose_of(raw)
     if kind == "say":

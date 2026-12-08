@@ -2,8 +2,10 @@ import type { GraphAction, HttpMethod } from '../graph/schema'
 
 export const MAX_TURNS = 6
 export const MAX_TOOL_ROUNDS = 5
+export const MAX_DOM_STEPS = 6
 
 export type FieldValue = string | number | boolean
+export type ActMode = 'do' | 'locate'
 
 export type NavigateStep = {
   selector: string
@@ -32,6 +34,7 @@ export type CallRequest = {
   message?: string
 }
 export type CallReply = { type: 'call'; calls: CallRequest[]; message?: string }
+export type ActReply = { type: 'act'; path: string; goal: string; mode: ActMode; message: string; breadcrumb: string[] }
 export type ToolObservation = {
   callId: string
   action: string
@@ -41,13 +44,14 @@ export type ToolObservation = {
   data?: unknown
   error?: string
 }
-export type Choice = { label: string; reply: NavigateReply | RunReply | CallReply }
+export type Choice = { label: string; reply: NavigateReply | RunReply | CallReply | ActReply }
 export type Offered = { routePath?: string; actionName?: string }
 
 export type AgentResponse =
   | NavigateReply
   | RunReply
   | CallReply
+  | ActReply
   | { type: 'offer'; message: string; choices: Choice[] }
   | { type: 'answer'; message: string }
   | { type: 'unhandled'; query: string; message: string }

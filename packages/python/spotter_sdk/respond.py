@@ -25,7 +25,7 @@ from .js_json import js_number, js_stringify
 from .lookup import Located, PageContext, find_by_selector, find_element, selector_of, surfaces_on, title_of
 from .model import ModelFailure
 from .paths import best_match
-from .steps import Fill, PressTarget, navigate_reply, press_context, press_reply
+from .steps import Fill, PressTarget, breadcrumb, navigate_reply, press_context, press_reply
 from .text import cut_text, inline
 from .types import MAX_TOOL_ROUNDS, ToolObservation
 from .view import GraphView, current_context, current_page, page_context, page_of_pattern
@@ -435,8 +435,31 @@ def _resolve_do(decision: Decision, context: RespondContext) -> _Outcome:
     return _Resolved(reply=reply, label=decision.get("label") or action.description, action=action)
 
 
+def _resolve_act(decision: Decision, context: RespondContext) -> _Outcome:
+    page = _find_page(context, decision["page"])
+    dynamic = None if page is not None else _dynamic_target(context.view, decision["page"])
+    target = page if page is not None else (dynamic[0] if dynamic is not None else None)
+    if target is None:
+        return None
+    route_path = dynamic[1] if dynamic is not None else context.view.pattern_of.get(target.path, target.path)
+    reply: dict[str, Any] = {
+        "type": "act",
+        "path": target.path,
+        "goal": decision["goal"],
+        "mode": decision["mode"],
+        "message": decision.get("message") or _sentence(decision["goal"]),
+        "breadcrumb": breadcrumb(context.view, target),
+    }
+    return _Resolved(reply=reply, label=decision.get("label") or decision["goal"], route_path=route_path)
+
+
 def _resolve(decision: Decision, context: RespondContext) -> _Outcome:
-    return _resolve_go(decision, context) if decision["type"] == "go" else _resolve_do(decision, context)
+    kind = decision["type"]
+    if kind == "go":
+        return _resolve_go(decision, context)
+    if kind == "do":
+        return _resolve_do(decision, context)
+    return _resolve_act(decision, context)
 
 
 def _meta_of(resolved: _Resolved) -> dict[str, str]:
@@ -486,6 +509,8 @@ def _reply_key(resolved: _Resolved) -> str:
         return js_stringify(["navigate", reply["path"], resolved.element, action])
     if reply["type"] == "call":
         return js_stringify(["call", [[c["action"], c["args"]] for c in reply["calls"]]])
+    if reply["type"] == "act":
+        return js_stringify(["act", reply["path"], reply["mode"], reply["goal"].lower()])
     return js_stringify(["run", reply["action"], reply["args"]])
 
 
@@ -533,7 +558,7 @@ def format_model_error(failure: ModelFailure | dict[str, Any]) -> str:
 def respond(decision: Decision | ModelFailure, context: RespondContext) -> Responded:
     """``decision`` is a parsed decision or a model failure (``{"type": "failed", "error": ...}``)."""
     kind = decision["type"]
-    if kind in ("go", "do"):
+    if kind in ("go", "do", "act"):
         return _single(decision, context)
     if kind == "choose":
         return _choose(decision, context)

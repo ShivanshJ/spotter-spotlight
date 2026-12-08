@@ -15,8 +15,6 @@ import {
   type CallReply,
   type CallRequest,
   type Choice,
-  type NavigateReply,
-  type RunReply,
   type ToolObservation,
   type Turn,
 } from '../agent/types'
@@ -52,7 +50,7 @@ interface Instance {
   activeFlow: ActiveFlow
 }
 
-type Reply = NavigateReply | RunReply | CallReply
+type Reply = Choice['reply']
 type NonCallResponse = Exclude<AgentResponse, CallReply>
 
 export function createSpotter(getEnvironment: () => SpotterEnvironment) {
@@ -186,6 +184,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       case 'run':
         say(await registry.run(response.action, response.args))
         return
+      case 'act': return say(response.message)
       case 'offer': return offer(response.message, response.choices)
       case 'answer': return say(response.message)
       case 'unhandled': return unhandled(response.message, query)

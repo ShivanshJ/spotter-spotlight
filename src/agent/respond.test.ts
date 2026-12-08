@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { parseDecision } from './decide'
+import { NOT_FOUND, parseDecision } from './decide'
 import { respond, MODEL_TIMED_OUT } from './respond'
 import { buildView, type View } from './view'
+import { runnableActions } from './actions'
 import { parseGraph } from '../graph/load'
 import { loadConformanceGraph } from '../test-helpers/conformance'
 
@@ -283,6 +284,165 @@ describe('respond', () => {
         path: '/rules',
         breadcrumb: ['Rules'],
         steps: [{ selector: 'role=button[name="Dark"]', description: 'Dark', interactionType: 'none' }],
+      })
+    })
+  })
+
+  describe('act decisions and API-first precedence', () => {
+    const graph = parseGraph({
+      version: '1',
+      pages: [
+        { path: '/rules', title: 'Rules' },
+        { path: '/settings', title: 'Settings' },
+        { path: '/settings/billing', title: 'Billing', parent: '/settings' },
+        { path: '/projects/:projectId', title: 'Project' },
+      ],
+      actions: [
+        {
+          name: 'download_invoice',
+          description: 'Download invoice',
+          run: 'request',
+          readOnly: true,
+          page: '/settings/billing',
+          params: { invoice_id: { type: 'string' } },
+          required: ['invoice_id'],
+          request: { method: 'GET', url: '/api/billing/invoices/{invoice_id}' },
+        },
+      ],
+    })
+
+    it('parses an act decision and resolves it to an ActReply on a visible page', () => {
+      const view = buildView(graph, { url: 'https://app.com/rules' })
+      const decision = parseDecision({
+        type: 'act',
+        page: '/rules',
+        goal: 'Switch to dark mode',
+        mode: 'do',
+        message: 'Switching to dark mode.',
+      })
+      const res = respond(decision, { view, query: 'switch to dark mode', actions: [], fileActions: [] })
+      expect(res).toEqual({
+        routePath: '/rules',
+        response: {
+          type: 'act',
+          path: '/rules',
+          goal: 'Switch to dark mode',
+          mode: 'do',
+          message: 'Switching to dark mode.',
+          breadcrumb: ['Rules'],
+        },
+      })
+    })
+
+    it('defaults omitted mode to do, caps goal length, and preserves locate mode', () => {
+      const longGoal = `  ${'a'.repeat(300)}  `
+      const parsedDefault = parseDecision({ type: 'act', page: '/rules', goal: longGoal })
+      expect(parsedDefault).toEqual({
+        type: 'act',
+        page: '/rules',
+        goal: 'a'.repeat(240),
+        mode: 'do',
+      })
+      const parsedLocate = parseDecision({ type: 'act', page: '/rules', goal: 'Find dark mode toggle', mode: 'locate' })
+      expect(parsedLocate).toEqual({
+        type: 'act',
+        page: '/rules',
+        goal: 'Find dark mode toggle',
+        mode: 'locate',
+      })
+      const view = buildView(graph, { url: 'https://app.com/rules' })
+      const res = respond(parsedLocate, { view, query: 'where is dark mode', actions: [], fileActions: [] })
+      expect(res).toEqual({
+        routePath: '/rules',
+        response: {
+          type: 'act',
+          path: '/rules',
+          goal: 'Find dark mode toggle',
+          mode: 'locate',
+          message: 'Find dark mode toggle.',
+          breadcrumb: ['Rules'],
+        },
+      })
+    })
+
+    it('rejects act targeting a hidden, denied, or unknown page with NOT_FOUND', () => {
+      const view = buildView(graph, {
+        url: 'https://app.com/rules',
+        allow: p => p.path !== '/settings/billing' && p.path !== '/projects/:projectId',
+      })
+      const ctx = { view, query: 'act', actions: [], fileActions: [] }
+      expect(respond(parseDecision({ type: 'act', page: '/settings/billing', goal: 'Open billing modal' }), ctx))
+        .toEqual({ response: { type: 'answer', message: NOT_FOUND } })
+      expect(respond(parseDecision({ type: 'act', page: '/unknown', goal: 'Click button' }), ctx))
+        .toEqual({ response: { type: 'answer', message: NOT_FOUND } })
+      expect(respond(parseDecision({ type: 'act', page: '/projects/p1', goal: 'Open archive dialog' }), ctx))
+        .toEqual({ response: { type: 'answer', message: NOT_FOUND } })
+    })
+
+    it('supports dynamic record path resolution for act decisions', () => {
+      const view = buildView(graph, { url: 'https://app.com/rules' })
+      const decision = parseDecision({
+        type: 'act',
+        page: '/projects/p1',
+        goal: 'Open settings drawer',
+        mode: 'do',
+        message: 'Opening settings drawer on the project page.',
+      })
+      const res = respond(decision, { view, query: 'open project settings drawer', actions: [], fileActions: [] })
+      expect(res).toEqual({
+        routePath: '/projects/:projectId',
+        response: {
+          type: 'act',
+          path: '/projects/p1',
+          goal: 'Open settings drawer',
+          mode: 'do',
+          message: 'Opening settings drawer on the project page.',
+          breadcrumb: ['Project'],
+        },
+      })
+    })
+
+    it('deduplicates identical act choices in choose while preserving distinct modes', () => {
+      const view = buildView(graph, { url: 'https://app.com/rules' })
+      const decision = parseDecision({
+        type: 'choose',
+        message: 'Which one?',
+        choices: [
+          { type: 'act', page: '/rules', goal: 'Switch to dark mode', mode: 'do', label: 'Switch now' },
+          { type: 'act', page: '/rules', goal: 'switch to dark mode', mode: 'do', label: 'Duplicate' },
+          { type: 'act', page: '/rules', goal: 'Switch to dark mode', mode: 'locate', label: 'Show me where' },
+        ],
+      })
+      const res = respond(decision, { view, query: 'dark mode', actions: [], fileActions: [] })
+      expect(res.response).toMatchObject({
+        type: 'offer',
+        choices: [
+          { label: 'Switch now', reply: { type: 'act', path: '/rules', mode: 'do' } },
+          { label: 'Show me where', reply: { type: 'act', path: '/rules', mode: 'locate' } },
+        ],
+      })
+    })
+
+    it('resolves a request API action on another page directly to CallReply without navigating or returning ActReply', () => {
+      const view = buildView(graph, { url: 'https://app.com/rules' })
+      const actions = runnableActions(view)
+      const res = respond(
+        parseDecision({ type: 'do', action: 'download_invoice', args: { invoice_id: 'inv_42' }, message: 'Fetching invoice.' }),
+        { view, query: 'download invoice inv_42', actions, fileActions: graph.actions },
+      )
+      expect(res.actionName).toBe('download_invoice')
+      expect(res.response).toEqual({
+        type: 'call',
+        message: 'Fetching invoice.',
+        calls: [{
+          id: 'call_1',
+          action: 'download_invoice',
+          args: { invoice_id: 'inv_42' },
+          method: 'GET',
+          url: '/api/billing/invoices/inv_42',
+          readOnly: true,
+          message: 'Fetching invoice.',
+        }],
       })
     })
   })

@@ -1,14 +1,17 @@
 import { cutText, trimText } from './text'
+import type { ActMode } from './types'
 
 export const NOT_FOUND = "I couldn't find that in my map of this app, so I can't take you there."
 
 const MAX_LABEL = 60
 const MAX_MESSAGE = 240
+const MAX_GOAL = 240
 
 // `message` is what the model says to the user as it acts; without one, the fixed text of the reply is used.
 export type GoDecision = { type: 'go'; page: string; element?: string; label?: string; message?: string }
 export type DoDecision = { type: 'do'; action: string; args: Record<string, unknown>; label?: string; message?: string }
-export type ChoiceDecision = GoDecision | DoDecision
+export type ActDecision = { type: 'act'; page: string; goal: string; mode: ActMode; label?: string; message?: string }
+export type ChoiceDecision = GoDecision | DoDecision | ActDecision
 export type Decision =
   | ChoiceDecision
   | { type: 'choose'; message: string; choices: ChoiceDecision[] }
@@ -46,6 +49,14 @@ function doOf(raw: Raw): DoDecision | undefined {
   return { type: 'do', action, args, ...labelOf(raw), ...messageOf(raw) }
 }
 
+function actOf(raw: Raw): ActDecision | undefined {
+  const page = text(raw.page)
+  const goal = text(raw.goal)
+  if (!page || !goal) return undefined
+  const mode: ActMode = text(raw.mode) === 'locate' ? 'locate' : 'do'
+  return { type: 'act', page, goal: cutText(goal, MAX_GOAL), mode, ...labelOf(raw), ...messageOf(raw) }
+}
+
 function sayOf(raw: Raw): Decision | undefined {
   const message = text(raw.message)
   return message ? { type: 'say', message } : undefined
@@ -55,7 +66,8 @@ function choiceOf(raw: unknown): ChoiceDecision | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const r = raw as Raw
   if (r.type === 'go') return goOf(r)
-  return r.type === 'do' ? doOf(r) : undefined
+  if (r.type === 'do') return doOf(r)
+  return r.type === 'act' ? actOf(r) : undefined
 }
 
 function chooseOf(raw: Raw): Decision {
@@ -77,6 +89,7 @@ function decisionOf(raw: Raw): Decision | undefined {
   switch (raw.type) {
     case 'go': return goOf(raw)
     case 'do': return doOf(raw)
+    case 'act': return actOf(raw)
     case 'choose': return chooseOf(raw)
     case 'say': return sayOf(raw)
     case 'off_topic': return { type: 'off_topic' }

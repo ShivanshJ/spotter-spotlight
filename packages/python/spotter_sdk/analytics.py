@@ -32,7 +32,7 @@ class QueryEvent(TypedDict):
 
     type: Literal["query"]
     query: str
-    responseType: Literal["navigate", "run", "call", "offer", "answer", "unhandled", "error"]
+    responseType: Literal["navigate", "run", "call", "act", "offer", "answer", "unhandled", "error"]
     url: str
     role: NotRequired[str]
     ts: NotRequired[str]

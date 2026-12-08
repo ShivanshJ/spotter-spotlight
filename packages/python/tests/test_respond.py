@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 
 from spotter_sdk.actions import press_target, runnable_actions
-from spotter_sdk.decide import parse_decision
+from spotter_sdk.decide import NOT_FOUND, parse_decision
 from spotter_sdk.graph import parse_graph
 from spotter_sdk.js_json import js_stringify
 from spotter_sdk.respond import MODEL_FAILED, MODEL_TIMED_OUT, RespondContext, check_args, format_model_error, respond
@@ -507,4 +507,159 @@ def test_do_falls_back_to_on_page_control_when_not_an_action():
         "path": "/rules",
         "breadcrumb": ["Rules"],
         "steps": [{"selector": 'role=button[name="Dark"]', "description": "Dark", "interactionType": "none"}],
+    }
+
+
+def _act_graph():
+    return parse_graph(
+        {
+            "version": "1",
+            "pages": [
+                {"path": "/rules", "title": "Rules"},
+                {"path": "/settings", "title": "Settings"},
+                {"path": "/settings/billing", "title": "Billing", "parent": "/settings"},
+                {"path": "/projects/:projectId", "title": "Project"},
+            ],
+            "actions": [
+                {
+                    "name": "download_invoice",
+                    "description": "Download invoice",
+                    "run": "request",
+                    "readOnly": True,
+                    "page": "/settings/billing",
+                    "params": {"invoice_id": {"type": "string"}},
+                    "required": ["invoice_id"],
+                    "request": {"method": "GET", "url": "/api/billing/invoices/{invoice_id}"},
+                }
+            ],
+        }
+    )
+
+
+def test_act_resolves_to_act_reply_on_visible_page():
+    graph = _act_graph()
+    view = build_view(graph, "https://app.com/rules")
+    decision = parse_decision(
+        {
+            "type": "act",
+            "page": "/rules",
+            "goal": "Switch to dark mode",
+            "mode": "do",
+            "message": "Switching to dark mode.",
+        }
+    )
+    res = respond(decision, RespondContext(view=view, query="switch to dark mode", actions=[], file_actions=[]))
+    assert res == {
+        "routePath": "/rules",
+        "response": {
+            "type": "act",
+            "path": "/rules",
+            "goal": "Switch to dark mode",
+            "mode": "do",
+            "message": "Switching to dark mode.",
+            "breadcrumb": ["Rules"],
+        },
+    }
+
+
+def test_act_defaults_mode_and_rejects_hidden_denied_or_unknown_pages():
+    graph = _act_graph()
+    view = build_view(
+        graph,
+        "https://app.com/rules",
+        lambda p: p.path not in ("/settings/billing", "/projects/:projectId"),
+    )
+    ctx = RespondContext(view=view, query="act", actions=[], file_actions=[])
+    assert respond(parse_decision({"type": "act", "page": "/rules", "goal": "Toggle theme"}), ctx) == {
+        "routePath": "/rules",
+        "response": {
+            "type": "act",
+            "path": "/rules",
+            "goal": "Toggle theme",
+            "mode": "do",
+            "message": "Toggle theme.",
+            "breadcrumb": ["Rules"],
+        },
+    }
+    assert respond(parse_decision({"type": "act", "page": "/settings/billing", "goal": "Open billing"}), ctx) == {
+        "response": {"type": "answer", "message": NOT_FOUND}
+    }
+    assert respond(parse_decision({"type": "act", "page": "/unknown", "goal": "Click button"}), ctx) == {
+        "response": {"type": "answer", "message": NOT_FOUND}
+    }
+    assert respond(parse_decision({"type": "act", "page": "/projects/p1", "goal": "Open drawer"}), ctx) == {
+        "response": {"type": "answer", "message": NOT_FOUND}
+    }
+
+
+def test_act_resolves_dynamic_record_path():
+    graph = _act_graph()
+    view = build_view(graph, "https://app.com/rules")
+    decision = parse_decision(
+        {
+            "type": "act",
+            "page": "/projects/p1",
+            "goal": "Open settings drawer",
+            "mode": "do",
+            "message": "Opening settings drawer on the project page.",
+        }
+    )
+    res = respond(decision, RespondContext(view=view, query="open drawer", actions=[], file_actions=[]))
+    assert res == {
+        "routePath": "/projects/:projectId",
+        "response": {
+            "type": "act",
+            "path": "/projects/p1",
+            "goal": "Open settings drawer",
+            "mode": "do",
+            "message": "Opening settings drawer on the project page.",
+            "breadcrumb": ["Project"],
+        },
+    }
+
+
+def test_act_deduplicates_choices_in_choose():
+    graph = _act_graph()
+    view = build_view(graph, "https://app.com/rules")
+    decision = parse_decision(
+        {
+            "type": "choose",
+            "message": "Which one?",
+            "choices": [
+                {"type": "act", "page": "/rules", "goal": "Switch to dark mode", "mode": "do", "label": "Switch now"},
+                {"type": "act", "page": "/rules", "goal": "switch to dark mode", "mode": "do", "label": "Duplicate"},
+                {"type": "act", "page": "/rules", "goal": "Switch to dark mode", "mode": "locate", "label": "Show me"},
+            ],
+        }
+    )
+    res = respond(decision, RespondContext(view=view, query="dark mode", actions=[], file_actions=[]))
+    assert len(res["response"]["choices"]) == 2
+    assert res["response"]["choices"][0]["reply"]["mode"] == "do"
+    assert res["response"]["choices"][1]["reply"]["mode"] == "locate"
+
+
+def test_request_action_on_another_page_resolves_directly_to_call_reply():
+    graph = _act_graph()
+    view = build_view(graph, "https://app.com/rules")
+    actions = runnable_actions(view)
+    ctx = RespondContext(view=view, query="download invoice inv_42", actions=actions, file_actions=graph.actions)
+    decision = parse_decision(
+        {"type": "do", "action": "download_invoice", "args": {"invoice_id": "inv_42"}, "message": "Fetching invoice."}
+    )
+    res = respond(decision, ctx)
+    assert res["actionName"] == "download_invoice"
+    assert res["response"] == {
+        "type": "call",
+        "message": "Fetching invoice.",
+        "calls": [
+            {
+                "id": "call_1",
+                "action": "download_invoice",
+                "args": {"invoice_id": "inv_42"},
+                "method": "GET",
+                "url": "/api/billing/invoices/inv_42",
+                "readOnly": True,
+                "message": "Fetching invoice.",
+            }
+        ],
     }

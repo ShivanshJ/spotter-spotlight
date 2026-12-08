@@ -3,12 +3,12 @@ import { PATH } from '../graph/ids'
 import { findBySelector, findElement, selectorOf, surfacesOn, titleOf, type Located, type PageContext } from '../graph/lookup'
 import { bestMatch } from '../graph/paths'
 import { isReadOnlyAction, isRequestAction, pressesElement, type ActionRequest, type GraphAction, type GraphElement, type Page, type Param } from '../graph/schema'
-import { NOT_FOUND, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
+import { NOT_FOUND, type ActDecision, type ChoiceDecision, type Decision, type DoDecision, type GoDecision } from './decide'
 import type { ModelFailure } from './model'
 import { pressTarget } from './actions'
-import { navigateReply, pressContext, pressReply, type Fill, type PressTarget } from './steps'
+import { breadcrumb, navigateReply, pressContext, pressReply, type Fill, type PressTarget } from './steps'
 import { cutText, inline } from './text'
-import { MAX_TOOL_ROUNDS, type AgentResponse, type CallReply, type CallRequest, type FieldValue, type NavigateReply, type Offered, type RunReply, type ToolObservation } from './types'
+import { MAX_TOOL_ROUNDS, type ActReply, type AgentResponse, type CallReply, type CallRequest, type FieldValue, type NavigateReply, type Offered, type RunReply, type ToolObservation } from './types'
 import { currentContext, currentPage, pageContext, pageOfPattern, type View } from './view'
 
 export const OFF_TOPIC = 'I can help you find your way around this app and get things done in it.'
@@ -32,7 +32,7 @@ export type RespondContext = {
 }
 export type Responded = { response: AgentResponse; routePath?: string; actionName?: string; element?: string; offered?: Offered[]; error?: string }
 
-type Resolved = { reply: NavigateReply | RunReply | CallReply; label: string; routePath?: string; action?: GraphAction; element?: string }
+type Resolved = { reply: NavigateReply | RunReply | CallReply | ActReply; label: string; routePath?: string; action?: GraphAction; element?: string }
 type Outcome = Resolved | { message: string } | null
 type Target = { page: Page; element?: GraphElement }
 
@@ -50,7 +50,8 @@ export function formatModelError(failure: ModelFailure): string {
 export function respond(decision: Decision | ModelFailure, context: RespondContext): Responded {
   switch (decision.type) {
     case 'go':
-    case 'do': return single(decision, context)
+    case 'do':
+    case 'act': return single(decision, context)
     case 'choose': return choose(decision, context)
     case 'say': return answer(decision.message)
     case 'off_topic': return { response: { type: 'unhandled', query: context.query, message: OFF_TOPIC } }
@@ -89,7 +90,7 @@ function answer(message: string): Responded {
   return { response: { type: 'answer', message } }
 }
 
-function confirmOffer(action: GraphAction, reply: NavigateReply | RunReply | CallReply): Responded {
+function confirmOffer(action: GraphAction, reply: NavigateReply | RunReply | CallReply | ActReply): Responded {
   return {
     response: { type: 'offer', message: `${action.description}?`, choices: [{ label: 'Yes', reply }] },
     offered: [{ actionName: action.name }],
@@ -126,11 +127,33 @@ function replyKey(resolved: Resolved): string {
   if (reply.type === 'call') {
     return JSON.stringify(['call', reply.calls.map(c => [c.action, c.args])])
   }
+  if (reply.type === 'act') {
+    return JSON.stringify(['act', reply.path, reply.mode, reply.goal.toLowerCase()])
+  }
   return JSON.stringify(['run', reply.action, reply.args])
 }
 
 function resolve(decision: ChoiceDecision, context: RespondContext): Outcome {
-  return decision.type === 'go' ? resolveGo(decision, context) : resolveDo(decision, context)
+  if (decision.type === 'go') return resolveGo(decision, context)
+  if (decision.type === 'do') return resolveDo(decision, context)
+  return resolveAct(decision, context)
+}
+
+function resolveAct(decision: ActDecision, context: RespondContext): Outcome {
+  const page = context.view.graph.pages.find(p => p.path === decision.page)
+  const dynamic = page ? null : dynamicTarget(context.view, decision.page)
+  const target = page ?? dynamic?.page
+  if (!target) return null
+  const routePath = dynamic ? dynamic.pattern : (context.view.patternOf.get(target.path) ?? target.path)
+  const reply: ActReply = {
+    type: 'act',
+    path: target.path,
+    goal: decision.goal,
+    mode: decision.mode,
+    message: decision.message ?? sentence(decision.goal),
+    breadcrumb: breadcrumb(context.view, target),
+  }
+  return { reply, label: decision.label ?? decision.goal, routePath }
 }
 
 function resolveGo(decision: GoDecision, context: RespondContext): Outcome {
