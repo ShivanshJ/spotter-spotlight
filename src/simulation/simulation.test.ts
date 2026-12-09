@@ -16,51 +16,51 @@ import type { Graph, Page } from '../graph/schema'
 const DEMO_APP = path.join(__dirname, 'demo-app')
 const PROXY_URL = '/api/spotter'
 const SCRIPTED_LLM = { apiKey: 'scripted', model: 'scripted' }
-const ADD_RULE = '- add_rule(name: string, metric: "CPU" | "Memory", threshold: number): Add an alert rule'
+const ADD_RULE = '"name":"add_rule"'
 const HIGH_CPU_RULE = 'createRule:{"name":"High CPU","metric":"CPU","threshold":80}'
 const HIGH_MEMORY_RULE = 'createRule:{"name":"High Memory","metric":"Memory","threshold":90}'
 
 const SCRIPTS: AgentScript[] = [
   {
     question: 'log out',
-    needs: ['- log_out_button: Log out of your account'],
+    needs: ['"name":"log_out_button"', '"description":"Log out of your account"'],
     decision: { type: 'do', action: 'log_out_button', args: {} },
   },
   {
     // The left nav is one surface on /metrics and /ultrawatch: the model names the control from the page the user is on.
     // The form action is listed, but no values were given: the model only opens the dialog.
     question: 'add rule',
-    needs: ['User is on: /ultrawatch', 'left_nav (on /metrics, /ultrawatch): Left navigation for metrics and alert rules', 'add_rule_button "Add Rule"', ADD_RULE],
+    needs: ['"current":{"path":"/ultrawatch"', '"id":"left_nav"', '"on":["/metrics","/ultrawatch"]', '"id":"add_rule_button"', ADD_RULE],
     decision: { type: 'go', page: '/ultrawatch', element: 'add_rule_button' },
   },
   {
     question: 'create an alert rule',
-    needs: ['User is on: /settings/billing', 'left_nav (on /metrics, /ultrawatch): Left navigation for metrics and alert rules', 'add_rule_button "Add Rule"'],
+    needs: ['"current":{"path":"/settings/billing"', '"id":"left_nav"', '"on":["/metrics","/ultrawatch"]', '"id":"add_rule_button"'],
     decision: { type: 'go', page: '/ultrawatch', element: 'add_rule_button' },
   },
   {
     question: 'billing',
-    needs: ['- /settings/billing: "Billing"'],
+    needs: ['"path":"/settings/billing","title":"Billing"'],
     decision: { type: 'go', page: '/settings/billing' },
   },
   {
     question: 'mark all as read',
-    needs: ['- mark_all_as_read_button: Mark all notifications as read [in the UI: /notifications]'],
+    needs: ['"name":"mark_all_as_read_button"', '"page":"/notifications"'],
     decision: { type: 'do', action: 'mark_all_as_read_button', args: {} },
   },
   {
     question: 'add a rule for CPU above 80 called High CPU',
-    needs: [ADD_RULE, 'name_input "Name" (textbox)'],
+    needs: [ADD_RULE, '"enum":["CPU","Memory"]'],
     decision: { type: 'do', action: 'add_rule', args: { name: 'High CPU', metric: 'cpu', threshold: '80' } },
   },
   {
     question: 'add a rule for Memory above 90 called High Memory',
-    needs: [ADD_RULE, 'name_input "Name" (textbox)'],
+    needs: [ADD_RULE, '"enum":["CPU","Memory"]'],
     decision: { type: 'do', action: 'add_rule', args: { name: 'High Memory', metric: 'Memory', threshold: '90' } },
   },
   {
     question: 'take me to the admin page',
-    needs: ['- /metrics:'],
+    needs: ['"path":"/metrics"'],
     absent: ['/admin'],
     decision: { type: 'say', message: "There's no admin page here. Metrics and Ultrawatch are close." },
   },

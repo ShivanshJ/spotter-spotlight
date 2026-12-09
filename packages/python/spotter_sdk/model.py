@@ -35,7 +35,6 @@ class AgentRequest:
     system: str
     history: list[Turn]
     message: str
-    context: str | None = None
     observations: list[ToolObservation] = field(default_factory=list)
     timeout_ms: int | None = None
 
@@ -117,11 +116,10 @@ class AgentCallResult:
 
 async def ask_agent_detailed(client: Any, request: AgentRequest) -> AgentCallResult:
     """Sends the history it is given; returns parsed decision alongside token usage when reported."""
-    user_content = f"{request.context}\n\nUser request:\n{request.message}" if request.context else request.message
     messages = [
         {"role": "system", "content": request.system},
         *({"role": turn.role, "content": turn.text} for turn in request.history),
-        {"role": "user", "content": user_content},
+        {"role": "user", "content": request.message},
         *observation_messages(request.observations),
     ]
     try:

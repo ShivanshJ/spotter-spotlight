@@ -3,7 +3,7 @@ import pytest
 from spotter_sdk.actions import runnable_actions
 from spotter_sdk.answer import AgentInput, answer_message
 from spotter_sdk.graph import parse_graph
-from spotter_sdk.retrieve import format_graph_slice, retrieve_graph_slice
+from spotter_sdk.retrieve import MapSliceOptions, build_map_slice, retrieve_graph_slice, serialize_map_slice
 from spotter_sdk.types import ActionManifest, Turn
 from spotter_sdk.view import build_view
 from tests.fakes import fake_client
@@ -24,7 +24,7 @@ def test_retrieve_conformance_cases(case):
     assert retrieve_graph_slice(view, actions, case["query"]) == case["expected"]
 
 
-def test_retrieve_rescues_controls_beyond_40_cap():
+def test_retrieve_rescues_controls_beyond_40_cap_and_strips_noise():
     filler = [{"id": f"item_{i}", "label": f"Item {i}", "role": "button"} for i in range(45)]
     graph = parse_graph(
         {
@@ -39,21 +39,26 @@ def test_retrieve_rescues_controls_beyond_40_cap():
                             "id": "dark_theme",
                             "label": "Dark mode",
                             "role": "switch",
+                            "selector": "#dark-theme",
                             "description": "Enable dark color scheme",
                         },
                     ],
-                }
+                },
+                {"path": "/puzzle", "title": "Tangram Fox Puzzle"},
             ],
         }
     )
     view = build_view(graph, "https://app.com/settings/appearance")
     result = retrieve_graph_slice(view, runnable_actions(view), "dark mode")
-    assert [c["id"] for c in result["matches"][0]["controls"]] == ["dark_theme"]
-    assert format_graph_slice({"matches": [], "actions": []}) == ""
+    assert result is not None
+    assert [e["id"] for e in result["pages"][0]["elements"]] == ["dark_theme"]
+    encoded = serialize_map_slice(result)
+    assert "/puzzle" not in encoded
+    assert '"selector":' not in encoded
 
 
 @pytest.mark.asyncio
-async def test_answer_message_attaches_slice_on_truncated_and_large_graphs():
+async def test_answer_message_sends_pruned_json_subgraph_and_raw_user_query():
     filler = [{"id": f"btn_{i}", "label": f"Option {i}", "role": "button"} for i in range(45)]
     dense_graph = parse_graph(
         {
@@ -73,13 +78,13 @@ async def test_answer_message_attaches_slice_on_truncated_and_large_graphs():
     client = fake_client('{"type":"go","page":"/settings/appearance","element":"dark_theme"}')
     await answer_message(client, dense_graph, AgentInput(query="dark mode", url="https://app.com/settings/appearance"))
     sent_messages = client.chat.completions.create.call_args.kwargs["messages"]
-    assert sent_messages[0]["content"].endswith('User is on: /settings/appearance "Appearance"')
-    assert '"id":"dark_theme"' in sent_messages[-1]["content"]
-    assert "User request:\ndark mode" in sent_messages[-1]["content"]
+    assert '"id":"dark_theme"' in sent_messages[0]["content"]
+    assert '"id":"btn_0"' not in sent_messages[0]["content"]
+    assert sent_messages[-1]["content"] == "dark mode"
 
 
 @pytest.mark.asyncio
-async def test_answer_message_uses_compact_index_and_history_fallback_on_large_graph():
+async def test_answer_message_falls_back_to_history_and_compact_index_on_zero_hits():
     pages = [
         {
             "path": f"/section-{i}",
@@ -88,14 +93,14 @@ async def test_answer_message_uses_compact_index_and_history_fallback_on_large_g
                 {"id": f"s{i}_btn_{j}", "label": f"Action {i}-{j}", "role": "button"} for j in range(6)
             ],
         }
-        for i in range(30)
+        for i in range(15)
     ]
     pages[10]["elements"].append({"id": "download_invoices", "label": "Download invoices", "role": "button"})
-    large_graph = parse_graph({"version": "1", "pages": pages})
+    graph = parse_graph({"version": "1", "pages": pages})
     client = fake_client('{"type":"go","page":"/section-10","element":"download_invoices"}')
     await answer_message(
         client,
-        large_graph,
+        graph,
         AgentInput(
             query="yes do that",
             url="https://app.com/section-0",
@@ -106,6 +111,12 @@ async def test_answer_message_uses_compact_index_and_history_fallback_on_large_g
         ),
     )
     sent_messages = client.chat.completions.create.call_args.kwargs["messages"]
+    assert '"id":"download_invoices"' in sent_messages[0]["content"]
     assert "s0_btn_0" not in sent_messages[0]["content"]
-    assert '/section-10: "Billing"' in sent_messages[0]["content"]
-    assert '"id":"download_invoices"' in sent_messages[-1]["content"]
+
+    view_a = build_view(graph, "https://app.com/section-0")
+    view_b = build_view(graph, "https://app.com/section-5")
+    json_a = serialize_map_slice(build_map_slice(view_a, runnable_actions(view_a), MapSliceOptions(query="hello")))
+    json_b = serialize_map_slice(build_map_slice(view_b, runnable_actions(view_b), MapSliceOptions(query="hello")))
+    assert "s0_btn_0" not in json_a
+    assert json_a.split(',"current":')[0] == json_b.split(',"current":')[0]

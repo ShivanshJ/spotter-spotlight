@@ -6,11 +6,10 @@ import type { Decision } from './decide'
 import { askAgentDetailed } from './model'
 import { buildAgentPrompt } from './prompt'
 import { respond, type Responded } from './respond'
-import { formatGraphSlice, retrieveGraphSlice, type GraphSlice } from './retrieve'
-import { hasTruncatedControls, shouldUseCompactSummary, summarizeCompactView, summarizeView } from './summary'
+import { buildMapSlice, serializeMapSlice } from './retrieve'
 import { cutText } from './text'
 import { MAX_TOOL_ROUNDS, MAX_TURNS, type ActionManifest, type ToolObservation, type Turn } from './types'
-import { buildView, type View } from './view'
+import { buildView } from './view'
 
 const MAX_TURN_CHARS = 2000
 const MAX_OBSERVATION_CHARS = 16_000
@@ -50,17 +49,12 @@ export async function answerMessage(client: ChatClient, graph: Graph, input: Age
   const actions = runnableActions(view, input.actions)
   const history = input.history ?? []
   const observations = input.observations ?? []
-  const compact = shouldUseCompactSummary(view)
-  const baseSummary = compact ? summarizeCompactView(view, actions) : summarizeView(view, actions)
-  const context = compact || hasTruncatedControls(view)
-    ? formatGraphSlice(retrieveSliceForTurn(view, actions, { query: input.query, history }))
-    : ''
+  const slice = buildMapSlice(view, actions, { query: input.query, history, observations })
   const { decision, usage } = await askAgentDetailed(client, {
     model,
-    system: buildAgentPrompt(baseSummary),
+    system: buildAgentPrompt(serializeMapSlice(slice)),
     history,
     message: input.query,
-    ...(context ? { context } : {}),
     observations,
     timeoutMs: input.timeoutMs,
   })
@@ -74,19 +68,6 @@ export async function answerMessage(client: ChatClient, graph: Graph, input: Age
     ...(usage ? { usage } : {}),
     ...(decision.type !== 'failed' ? { decision } : {}),
   }
-}
-
-// Fall back to the previous user turn when a short follow-up ("yes do that") has no lexical hits.
-function retrieveSliceForTurn(
-  view: View,
-  actions: ReturnType<typeof runnableActions>,
-  turn: { query: string; history: Turn[] },
-): GraphSlice {
-  const direct = retrieveGraphSlice(view, actions, turn.query)
-  if (direct.matches.length > 0 || direct.actions.length > 0) return direct
-  const lastUser = [...turn.history].reverse().find(item => item.role === 'user')
-  if (!lastUser) return direct
-  return retrieveGraphSlice(view, actions, `${lastUser.text} ${turn.query}`)
 }
 
 // The server can't trust the client's history, so it trims again (same MAX_TURNS as the widget).

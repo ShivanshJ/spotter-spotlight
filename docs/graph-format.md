@@ -242,30 +242,31 @@ Actions:
 User is on: /settings "Settings" (shared here: app_shell)
 ```
 
-### Targeted graph retrieval
+### Targeted graph retrieval (pruned JSON sub-graph)
 
-When the per-request view omits or truncates control detail, the endpoint retrieves a small structured slice directly from the view (keeping `spotter.config.json` as the single source of truth) and prepends it to the current user turn — leaving the system prompt and conversation history prefix-cacheable:
+At runtime, the endpoint prunes the per-request `View` and `runnableActions` into a minimal JSON sub-graph (using the same `pages`, `surfaces`, and `actions` structure as `spotter.config.json`, with `selector` and `source` stripped) and sends it directly as the `App map:` payload:
 
-- **Small views (≤ 25 pages, ≤ 150 visible controls, no page or surface over 40 controls):** the full summary already contains every control, so no extra retrieval block is sent.
-- **Dense pages or surfaces (> 40 controls on any page or visible surface):** the full summary stays intact, and retrieval searches *all* controls in the view (uncapped) so matching controls cut by `+N more` are surfaced to the model.
-- **Large views (> 25 pages or > 150 visible controls):** the system prompt switches to a compact page index (page paths, titles, descriptions, keywords, surface headers, and runnable actions without inline control lists — still prefix-cacheable before `User is on:`), paired with the retrieved slice for the current request.
+- **On lexical hits:** keeps only matching pages, matching elements (nested inside their owning `page` or `surface`, searching **all** controls with no 40-control cap), any parent/opener surfaces and link edges needed to reach them, matching runnable actions (with param descriptions), `record_pages` when a matched `[read]` action exists, and trailing `current` (`path`, `title`, direct `surfaces`).
+- **On short follow-ups:** when the current message has no lexical hits, falls back to the previous user turn in `history` + the new message.
+- **On zero hits:** falls back to a compact JSON index of all allowed page headers, surface headers (no inline elements), and runnable actions, with `current` at the end so the leading JSON prefix stays cacheable across navigations.
+- **On tool continuation turns (`observations`):** retains all runnable actions and `record_pages` alongside any matched elements so multi-step tool chaining never loses follow-up calls.
 
-For example, when the user is on `/dashboard` and asks “Turn on dark mode,” a retrieval result contains the matching page and control, the route through the app shell, and any matching runnable action:
+For example, when the user is on `/dashboard` and asks “Turn on dark mode,” the model receives:
 
 ```json
 {
-  "matches": [{
-    "page": { "path": "/settings/appearance", "title": "Appearance", "description": "Choose the application theme", "parent": "/settings" },
-    "controls": [{ "id": "dark_theme", "label": "Dark", "role": "button", "description": "Set the application theme to dark" }],
-    "surfaces": [{
-      "id": "app_shell",
-      "description": "Global navigation sidebar",
-      "controls": [{ "id": "settings_link", "label": "Settings", "role": "link", "to": "/settings" }]
-    }],
-    "route_from_current": [
-      { "label": "Settings", "to": "/settings" },
-      { "label": "Appearance", "to": "/settings/appearance" }
-    ]
+  "pages": [{
+    "path": "/settings/appearance",
+    "title": "Appearance",
+    "description": "Choose the application theme",
+    "parent": "/settings",
+    "elements": [{ "id": "dark_theme", "label": "Dark", "role": "button", "description": "Set the application theme to dark" }]
+  }],
+  "surfaces": [{
+    "id": "app_shell",
+    "description": "Global navigation sidebar",
+    "everyPage": true,
+    "elements": [{ "id": "settings_link", "label": "Settings", "role": "link", "to": "/settings" }]
   }],
   "actions": [{
     "name": "set_theme",
@@ -274,11 +275,12 @@ For example, when the user is on `/dashboard` and asks “Turn on dark mode,” 
     "readOnly": false,
     "params": { "theme": { "type": "string", "enum": ["light", "dark"], "description": "Target color theme" } },
     "required": ["theme"]
-  }]
+  }],
+  "current": { "path": "/dashboard", "title": "Dashboard", "surfaces": ["app_shell"] }
 }
 ```
 
-Retrieval matches lexically across page titles, paths, descriptions, keywords, control labels/ids/descriptions, and runnable action names/keywords/descriptions/params/returns, falling back to the previous user turn when a short follow-up has no hits. Because it operates on the already-filtered `View` and `runnableActions`, hidden/filtered pages, unseen links, and unimplemented actions never leak. Every model selection is still validated and executed against the full per-request view. Pinned by `conformance/retrieve-cases.json`.
+Because retrieval runs on the already-filtered `View` and `runnableActions`, hidden/filtered pages, unseen links, and unimplemented actions never leak. Every model selection is still validated and executed against the full per-request view. Pinned by `conformance/retrieve-cases.json`.
 
 Only what the user can reach is listed:
 

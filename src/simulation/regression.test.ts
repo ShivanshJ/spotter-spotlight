@@ -589,10 +589,16 @@ function createRoutingFetch({ proxy, apiCalls, replies, apiHandler }: RoutingFet
   }
 }
 
-function actionsSectionOf(prompt: string): string {
-  const start = prompt.indexOf('Actions:\n')
-  const end = prompt.indexOf('\n\nUser is on:')
-  return start >= 0 && end > start ? prompt.slice(start, end) : ''
+function mapJsonOf(prompt: string): {
+  pages: Array<{ path: string; elements?: Array<{ id: string; label: string }> }>
+  surfaces: Array<{ id: string; pageCount?: number; elements?: Array<{ id: string }> }>
+  actions: Array<{ name: string }>
+  current?: { path: string; title?: string; surfaces?: string[] }
+} {
+  const marker = 'App map:\n'
+  const start = prompt.indexOf(marker)
+  if (start < 0) throw new Error('prompt lacks App map')
+  return JSON.parse(prompt.slice(start + marker.length))
 }
 
 type SimulationOptions = {
@@ -666,12 +672,14 @@ describe('Tanagram real-world map & routing regressions (docs/map_cases.md)', ()
     })
 
     const systemPrompt = prompts[0]
+    const map = mapJsonOf(systemPrompt)
     expect(systemPrompt).not.toContain('dark mode on')
     expect(systemPrompt).not.toContain('change_theme')
     expect(systemPrompt).toContain('Never repurpose an unrelated action')
-    expect(systemPrompt).toContain('Shared controls:')
-    expect(systemPrompt).toContain('surface sidebar (on 9 pages):')
-    expect(systemPrompt.endsWith('User is on: /rules "Rules" (shared here: sidebar)')).toBe(true)
+    expect(map.surfaces.find(s => s.id === 'sidebar')?.pageCount).toBe(9)
+    expect(map.surfaces.find(s => s.id === 'sidebar')?.elements?.some(e => e.id === 'dark_button')).toBe(true)
+    expect(map.actions).toEqual([])
+    expect(map.current).toEqual({ path: '/rules', title: 'Rules', surfaces: ['sidebar'] })
 
     expect(app.path).toBe('/rules')
     expect(document.querySelector('[data-spotter-tooltip]')?.textContent).toBe('Switch to dark theme')
@@ -703,14 +711,14 @@ describe('Tanagram real-world map & routing regressions (docs/map_cases.md)', ()
     app.ask('switch to dark mode')
     await vi.waitFor(() => expect(app.log).toEqual(['dark_clicked']))
     expect(app.path).toBe('/rules')
-    expect(actionsSectionOf(prompts[0])).toContain('- dark_button:')
+    expect(mapJsonOf(prompts[0]).actions.map(a => a.name)).toContain('dark_button')
 
     app.log.length = 0
     app.open('/integrations')
     app.ask('switch to dark mode')
     await vi.waitFor(() => expect(app.log).toEqual(['dark_clicked']))
     expect(app.path).toBe('/integrations')
-    expect(actionsSectionOf(prompts[1])).toContain('- dark_button:')
+    expect(mapJsonOf(prompts[1]).actions.map(a => a.name)).toContain('dark_button')
   })
 
   it('Case 2: "can we create a policy" from /rules clicks create_policy_cta in place and opens modal without leaving /rules', async () => {
@@ -729,10 +737,10 @@ describe('Tanagram real-world map & routing regressions (docs/map_cases.md)', ()
       expect(document.querySelector('[role="dialog"][data-modal="create_policy"]')).not.toBeNull()
     })
 
-    const systemPrompt = prompts[0]
-    expect(systemPrompt.endsWith('User is on: /rules "Rules" (shared here: sidebar)')).toBe(true)
-    const rulesSection = systemPrompt.slice(systemPrompt.indexOf('- /rules:'), systemPrompt.indexOf('- /integrations:'))
-    expect(rulesSection).toContain('create_policy_cta "Add Rule"')
+    const map = mapJsonOf(prompts[0])
+    expect(map.current).toEqual({ path: '/rules', title: 'Rules', surfaces: ['sidebar'] })
+    const rulesPage = map.pages.find(p => p.path === '/rules')
+    expect(rulesPage?.elements?.some(e => e.id === 'create_policy_cta' && e.label === 'Add Rule')).toBe(true)
 
     expect(app.log).toEqual(['opened_modal:create_policy'])
     expect(app.path).toBe('/rules')
@@ -786,7 +794,7 @@ describe('Tanagram real-world map & routing regressions (docs/map_cases.md)', ()
 
   it('Case 4: "logout" exposes only logout_button on /rules, clicks in place, and prefixes dev logs with current pathname on /rules and /integrations', async () => {
     activeHarness = setupSimulation(buildTanagramGraph(), ({ systemPrompt }) => {
-      const onRules = systemPrompt.endsWith('User is on: /rules "Rules" (shared here: sidebar)')
+      const onRules = mapJsonOf(systemPrompt).current?.path === '/rules'
       return {
         type: 'do',
         action: onRules ? 'logout_button' : 'log_out_button',
@@ -800,9 +808,9 @@ describe('Tanagram real-world map & routing regressions (docs/map_cases.md)', ()
     app.ask('logout')
     await vi.waitFor(() => expect(app.log).toEqual(['logout_clicked']))
 
-    const rulesActions = actionsSectionOf(prompts[0])
-    expect(rulesActions).toContain('- logout_button:')
-    expect(rulesActions).not.toContain('- log_out_button:')
+    const rulesActions = mapJsonOf(prompts[0]).actions.map(a => a.name)
+    expect(rulesActions).toContain('logout_button')
+    expect(rulesActions).not.toContain('log_out_button')
     expect(app.path).toBe('/rules')
 
     const rulesEvent = events.filter((e): e is QueryEvent => e.type === 'query')[0]
@@ -827,14 +835,14 @@ describe('Tanagram real-world map & routing regressions (docs/map_cases.md)', ()
     const { app, prompts, events } = activeHarness
 
     app.open('/rules')
-    app.ask('hello from rules')
+    app.ask('hello there')
     await vi.waitFor(() => expect(events).toHaveLength(1))
 
     app.open('/metrics')
-    app.ask('hello from metrics')
+    app.ask('hello there')
     await vi.waitFor(() => expect(events).toHaveLength(2))
 
-    const marker = '\n\nUser is on:'
+    const marker = ',"current":'
     const rulesParts = prompts[0].split(marker)
     const metricsParts = prompts[1].split(marker)
 
@@ -844,8 +852,8 @@ describe('Tanagram real-world map & routing regressions (docs/map_cases.md)', ()
     expect(metricsParts[1].includes('\n')).toBe(false)
 
     expect(rulesParts[0]).toBe(metricsParts[0])
-    expect(rulesParts[1]).toContain('/rules "Rules"')
-    expect(metricsParts[1]).toContain('/metrics "Metrics"')
+    expect(rulesParts[1]).toContain('"/rules"')
+    expect(metricsParts[1]).toContain('"/metrics"')
     expect(rulesParts[1]).not.toBe(metricsParts[1])
   })
 })

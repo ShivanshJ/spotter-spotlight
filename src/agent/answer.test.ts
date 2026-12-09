@@ -39,15 +39,15 @@ describe('answerMessage', () => {
     expect(answer).toMatchObject({ path: '/settings/billing', routePath: '/settings/billing' })
     expect(typeof answer.latencyMs).toBe('number')
   })
-  it('lists the manifest actions in the prompt', async () => {
+  it('lists matching manifest actions in the prompt', async () => {
     const { create, client } = fakeClient(goBilling)
-    await answerMessage(client, graph, { ...input, actions: manifest })
-    expect(systemOf(create)).toContain('change_theme(')
+    await answerMessage(client, graph, { query: 'change theme', url: 'https://app.com/projects', actions: manifest })
+    expect(systemOf(create)).toContain('"name":"change_theme"')
   })
   it('leaves unimplemented actions out of the prompt', async () => {
     const { create, client } = fakeClient(goBilling)
-    await answerMessage(client, graph, input)
-    expect(systemOf(create)).not.toContain('change_theme(')
+    await answerMessage(client, graph, { query: 'change theme', url: 'https://app.com/projects' })
+    expect(systemOf(create)).not.toContain('change_theme')
   })
   it('cannot reach a page the filter rejects', async () => {
     const allow = (page: { path: string }) => page.path !== '/settings/billing'
@@ -77,13 +77,17 @@ describe('answerMessage', () => {
     expect(failed.decision).toBeUndefined()
     expect(failed.usage).toBeUndefined()
   })
-  it('keeps small untruncated maps free of redundant retrieval overhead', async () => {
+  it('sends a pruned JSON sub-graph in system with raw query in user message', async () => {
     const { create, client } = fakeClient(goBilling)
     await answerMessage(client, graph, { query: 'billing', url: 'https://app.com/projects' })
-    expect(systemOf(create).endsWith('User is on: /projects "Projects" (shared here: app_shell)')).toBe(true)
+    const system = systemOf(create)
+    expect(system).toContain('"/settings/billing"')
+    expect(system).not.toContain('"/reports"')
+    expect(system).not.toContain('"/alerts"')
+    expect(system).toContain('"current":{"path":"/projects","title":"Projects","surfaces":["app_shell"]}')
     expect(userOf(create)).toBe('billing')
   })
-  it('surfaces controls cut by the 40-control cap via the retrieved slice without mutating system', async () => {
+  it('surfaces controls beyond the 40-control cap directly in the pruned JSON sub-graph', async () => {
     const denseGraph = parseGraph({
       version: '1',
       pages: [
@@ -99,64 +103,42 @@ describe('answerMessage', () => {
     })
     const { create, client } = fakeClient('{"type":"go","page":"/settings/appearance","element":"dark_theme"}')
     await answerMessage(client, denseGraph, { query: 'turn on dark mode', url: 'https://app.com/settings/appearance' })
-    expect(systemOf(create)).toContain('+6 more')
-    expect(systemOf(create).endsWith('User is on: /settings/appearance "Appearance"')).toBe(true)
-    expect(userOf(create)).toContain('Retrieved graph slice for this request')
-    expect(userOf(create)).toContain('"id":"dark_theme"')
-    expect(userOf(create)).toContain('User request:\nturn on dark mode')
+    const system = systemOf(create)
+    expect(system).toContain('"id":"dark_theme"')
+    expect(system).not.toContain('"id":"btn_0"')
+    expect(userOf(create)).toBe('turn on dark mode')
   })
-  it('switches to a compact index plus retrieved slice on large graphs while keeping static prefix stable', async () => {
-    const pages = Array.from({ length: 30 }, (_, i) => ({
+  it('falls back to a compact page/action index on 0 lexical hits with a page-independent prefix before current', async () => {
+    const pages = Array.from({ length: 10 }, (_, i) => ({
       path: `/section-${i}`,
       title: `Section ${i}`,
-      description: `Workspace area ${i}`,
-      elements: Array.from({ length: 6 }, (_, j) => ({
-        id: `s${i}_btn_${j}`,
-        label: `Action ${i}-${j}`,
-        role: 'button',
-      })),
+      elements: [{ id: `s${i}_btn`, label: `Action ${i}`, role: 'button' }],
     }))
-    pages[24].elements.push({ id: 'dark_theme', label: 'Dark mode', role: 'switch', description: 'Enable dark color theme' })
     const largeGraph = parseGraph({ version: '1', pages })
-    const first = fakeClient('{"type":"go","page":"/section-24","element":"dark_theme"}')
-    const second = fakeClient('{"type":"go","page":"/section-24","element":"dark_theme"}')
-    await answerMessage(first.client, largeGraph, { query: 'dark mode', url: 'https://app.com/section-0' })
-    await answerMessage(second.client, largeGraph, { query: 'dark mode', url: 'https://app.com/section-5' })
+    const first = fakeClient('{"type":"off_topic"}')
+    const second = fakeClient('{"type":"off_topic"}')
+    await answerMessage(first.client, largeGraph, { query: 'what is the weather', url: 'https://app.com/section-0' })
+    await answerMessage(second.client, largeGraph, { query: 'what is the weather', url: 'https://app.com/section-5' })
 
     const sys1 = systemOf(first.create)
     const sys2 = systemOf(second.create)
-    expect(sys1).not.toContain('s0_btn_0')
-    expect(sys1).toContain('/section-24: "Section 24"')
-    expect(userOf(first.create)).toContain('"id":"dark_theme"')
-    expect(sys1.slice(0, sys1.indexOf('User is on:'))).toBe(sys2.slice(0, sys2.indexOf('User is on:')))
+    expect(sys1).not.toContain('s0_btn')
+    expect(sys1).toContain('"/section-0"')
+    expect(sys1.split(',"current":')[0]).toBe(sys2.split(',"current":')[0])
   })
-  it('falls back to the last user turn in history when a follow-up query has no lexical hits on a large graph', async () => {
-    const pages = Array.from({ length: 30 }, (_, i) => ({
-      path: `/section-${i}`,
-      title: `Section ${i}`,
-      elements: [{ id: `s${i}_btn`, label: `Button ${i}`, role: 'button' }],
-    }))
-    pages[10].title = 'Billing'
-    pages[10].elements.push({ id: 'download_invoices', label: 'Download invoices', role: 'button' })
-    const largeGraph = parseGraph({ version: '1', pages })
-    const { create, client } = fakeClient('{"type":"go","page":"/section-10","element":"download_invoices"}')
-    await answerMessage(client, largeGraph, {
+  it('falls back to the last user turn in history when a follow-up query has no lexical hits', async () => {
+    const { create, client } = fakeClient(goBilling)
+    await answerMessage(client, graph, {
       query: 'yes do that',
-      url: 'https://app.com/section-0',
+      url: 'https://app.com/projects',
       history: [
-        { role: 'user', text: 'download invoices' },
+        { role: 'user', text: 'billing' },
         { role: 'assistant', text: 'Did you mean Billing?' },
       ],
     })
-    expect(userOf(create)).toContain('"/section-10"')
-    expect(userOf(create)).toContain('"id":"download_invoices"')
-  })
-  it('omits the retrieved slice when nothing matches the query on a large graph', async () => {
-    const pages = Array.from({ length: 30 }, (_, i) => ({ path: `/section-${i}`, title: `Section ${i}` }))
-    const largeGraph = parseGraph({ version: '1', pages })
-    const { create, client } = fakeClient('{"type":"off_topic"}')
-    await answerMessage(client, largeGraph, { query: 'what is the weather in paris', url: 'https://app.com/section-0' })
-    expect(userOf(create)).toBe('what is the weather in paris')
+    const system = systemOf(create)
+    expect(system).toContain('"/settings/billing"')
+    expect(system).not.toContain('"/reports"')
   })
 })
 
