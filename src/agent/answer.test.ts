@@ -73,7 +73,7 @@ describe('answerMessage', () => {
     expect(ok.decision).toEqual({ type: 'go', page: '/settings/billing' })
 
     const failed = await answerMessage(fakeClient(new Error('500 boom')).client, graph, input)
-    expect(failed.model).toBe('gpt-4o-mini')
+    expect(failed.model).toBe('gpt-4.1-mini')
     expect(failed.decision).toBeUndefined()
     expect(failed.usage).toBeUndefined()
   })

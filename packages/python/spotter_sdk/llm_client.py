@@ -10,7 +10,7 @@ from typing_extensions import TypedDict
 
 from .js_json import parse_js_json
 
-DEFAULT_MODEL = "gpt-4o-mini"
+DEFAULT_MODEL = "gpt-4.1-mini"
 DEFAULT_LLM_TIMEOUT_MS = 20_000
 _MS_PER_SECOND = 1000
 
@@ -114,8 +114,15 @@ async def _with_timeout(awaitable: Any, timeout_ms: int | float) -> Any:
         raise LLMTimeoutError(timeout_ms) from err
 
 
-def _json_request(client: Any) -> dict[str, Any]:
+def _is_anthropic(client: Any, model: str = "") -> bool:
     if "api.anthropic.com" in str(getattr(client, "base_url", None) or ""):
+        return True
+    name = model.lower()
+    return name.startswith("claude") or "/claude" in name
+
+
+def _json_request(client: Any, model: str = "") -> dict[str, Any]:
+    if _is_anthropic(client, model):
         return {}
     return {"response_format": {"type": "json_object"}, "temperature": 0}
 
@@ -142,7 +149,7 @@ async def complete_json_with_usage(client: Any, request: CompletionRequest) -> C
     timeout_ms = _resolve_timeout_ms(client, request.timeout_ms)
     call = client.chat.completions.create(
         model=request.model,
-        **_json_request(client),
+        **_json_request(client, request.model),
         messages=request.messages,
     )
     response = await _with_timeout(call, timeout_ms)

@@ -56,7 +56,7 @@ describe('createSpotterProxy', () => {
       routePath: '/settings/billing',
       latencyMs: expect.any(Number),
       traceId: expect.any(String),
-      model: 'gpt-4o-mini',
+      model: 'gpt-4.1-mini',
       usage: { promptTokens: 100, completionTokens: 15, cachedTokens: 50 },
       decision: { type: 'go', page: '/settings/billing' },
     })
@@ -274,7 +274,7 @@ describe('createSpotterProxy', () => {
       op: 'click',
       index: 3,
       latencyMs: expect.any(Number),
-      model: 'gpt-4o-mini',
+      model: 'gpt-4.1-mini',
       usage: { promptTokens: 210, completionTokens: 18, cachedTokens: 40 },
       ts: expect.any(String),
     })

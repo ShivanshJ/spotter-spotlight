@@ -1,6 +1,6 @@
 import OpenAI from 'openai'
 
-export const DEFAULT_MODEL = 'gpt-4o-mini'
+export const DEFAULT_MODEL = 'gpt-4.1-mini'
 export const DEFAULT_LLM_TIMEOUT_MS = 20_000
 const MS_PER_SECOND = 1000
 
@@ -88,7 +88,7 @@ export async function completeJsonWithUsage(
   const timeoutMs = request.timeoutMs ?? client.timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS
   const call = client.chat.completions.create({
     model: request.model,
-    ...jsonRequest(client),
+    ...jsonRequest(client, request.model),
     messages: request.messages,
   })
   const response = await withTimeout(call, timeoutMs)
@@ -134,12 +134,12 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   })
 }
 
-function isAnthropic(client: ChatClient): boolean {
-  return client.baseURL?.includes('api.anthropic.com') ?? false
+function isAnthropic(client: ChatClient, model?: string): boolean {
+  return (client.baseURL?.includes('api.anthropic.com') ?? false) || (model ? /(?:^|\/)claude/i.test(model) : false)
 }
 
-function jsonRequest(client: ChatClient): { response_format?: { type: 'json_object' }; temperature?: number } {
-  return isAnthropic(client) ? {} : { response_format: { type: 'json_object' }, temperature: 0 }
+function jsonRequest(client: ChatClient, model?: string): { response_format?: { type: 'json_object' }; temperature?: number } {
+  return isAnthropic(client, model) ? {} : { response_format: { type: 'json_object' }, temperature: 0 }
 }
 
 function tryParse(text: string): unknown {

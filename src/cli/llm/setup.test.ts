@@ -57,8 +57,8 @@ describe('ensureLLMSettings', () => {
 
   it('suggests a small model for an OpenRouter key, and Enter accepts it', async () => {
     const { io, asked } = scripted(['sk-or-abc', '', 'y'])
-    expect((await run(io)).config).toEqual({ apiKey: 'sk-or-abc', baseURL: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' })
-    expect(asked[1].question).toContain('[openai/gpt-4o-mini]')
+    expect((await run(io)).config).toEqual({ apiKey: 'sk-or-abc', baseURL: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4.1-mini' })
+    expect(asked[1].question).toContain('[openai/gpt-4.1-mini]')
     expect(fs.readFileSync(path.join(dir, '.env.local'), 'utf-8')).toBe('SPOTTER_LLM_API_KEY=sk-or-abc\n')
   })
 

@@ -863,4 +863,23 @@ describe('live DOM act runner', () => {
     newQuery.resolve(navigate([]))
     await vi.waitFor(() => expect(bubbles()).toEqual(['take me somewhere else', 'Here you go']))
   })
+
+  it('recovers via live DOM when a static flow step selector is not found', async () => {
+    const customFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true } as Response)
+      .mockResolvedValueOnce(jsonResponse({ op: 'click', index: 0, reason: 'Open menu' }))
+      .mockResolvedValueOnce(jsonResponse({ op: 'done', message: 'Switched to dark mode.' }))
+    const driver = makeDomDriver({ 0: document.getElementById('one')! })
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+    vi.mocked(sendQuery).mockResolvedValueOnce(navigate([step('#missing', 'Dark')]))
+    type('switch to dark mode')
+
+    await vi.waitFor(() => expect(bubbles().at(-1)).toBe('Switched to dark mode.'))
+    expect(driver.click).toHaveBeenCalledWith(0)
+    const firstSent = JSON.parse(customFetch.mock.calls[0][1].body as string)
+    expect(firstSent).toMatchObject({ type: 'flow', event: 'flow_step_failed', selector: '#missing' })
+    const secondSent = JSON.parse(customFetch.mock.calls[1][1].body as string)
+    expect(secondSent).toMatchObject({ type: 'dom_step', goal: 'switch to dark mode', mode: 'do' })
+  })
 })

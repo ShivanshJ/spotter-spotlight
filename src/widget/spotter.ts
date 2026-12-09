@@ -1,4 +1,5 @@
 import { createUI, type ChoicesHandle, type StepOutputDisplay, type UIController } from './ui'
+import { currentPathname } from '../graph/paths'
 import { NavigatorController } from './navigator'
 import { sendDomStep, sendFlowEvent, sendQuery, SpotterRequestError } from './client'
 import { createFlowStore } from './flow-store'
@@ -73,8 +74,8 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       const navigator = new NavigatorController()
       const ui = createUI()
       const activeFlow: ActiveFlow = {}
-      const runner = buildRunner(options, { navigator, ui, activeFlow }, env)
       const domRunner = buildDomRunner(options, { navigator, ui }, env)
+      const runner = buildRunner(options, { navigator, ui, activeFlow, domRunner }, env)
       instance = { ui, navigator, runner, domRunner, location: env.location, activeFlow, userSubmitted: false }
       document.body.appendChild(ui.container)
 
@@ -97,22 +98,42 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
   }
 }
 
+type FlowRecoveryTarget = {
+  domRunner: DomRunner
+  ui: UIController
+  goal: string
+  path: string
+  mode: FlowMode
+}
+
+async function recoverFlowWithDom(target: FlowRecoveryTarget): Promise<void> {
+  const { domRunner, ui, goal, path, mode } = target
+  const outcome = await domRunner.start({
+    goal,
+    mode: mode === 'guided' ? 'locate' : 'do',
+    path,
+  })
+  if (!outcome) return
+  ui.showMessage(outcome.ok ? outcome.message : STEP_NOT_FOUND)
+}
+
 function buildRunner(
   options: SpotterInitOptions,
-  parts: Pick<Instance, 'navigator' | 'ui' | 'activeFlow'>,
+  parts: Pick<Instance, 'navigator' | 'ui' | 'activeFlow' | 'domRunner'>,
   env: SpotterEnvironment,
 ): FlowRunner {
-  const { navigator, ui, activeFlow } = parts
+  const { navigator, ui, activeFlow, domRunner } = parts
   const report = safely(options.onFlowEvent)
+  const mode = options.mode ?? 'auto'
   return createFlowRunner({
     highlighter: navigator,
     store: createFlowStore(),
     waitForElement: (selector) => waitForElement(selector, { timeoutMs: env.waitTimeoutMs }),
     location: env.location,
-    mode: options.mode ?? 'auto',
+    mode,
     onEvent: (event) => {
       if (event.type === 'flow_step_failed') {
-        ui.showMessage(STEP_NOT_FOUND)
+        const failedQuery = activeFlow.query
         sendFlowEvent(
           options.proxyUrl,
           {
@@ -124,11 +145,22 @@ function buildRunner(
             ...(event.selector ? { selector: event.selector } : {}),
             reason: 'selector_not_found',
             message: STEP_NOT_FOUND,
-            ...(activeFlow.query ? { query: activeFlow.query } : {}),
+            ...(failedQuery ? { query: failedQuery } : {}),
             ...(activeFlow.path ? { path: activeFlow.path } : {}),
           },
           options.fetch,
         )
+        if (failedQuery) {
+          void recoverFlowWithDom({
+            domRunner,
+            ui,
+            goal: failedQuery,
+            path: currentPathname(env.location.href) || '/',
+            mode,
+          })
+        } else {
+          ui.showMessage(STEP_NOT_FOUND)
+        }
       }
       if (event.type !== 'flow_started') {
         activeFlow.query = undefined

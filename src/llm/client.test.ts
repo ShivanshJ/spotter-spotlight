@@ -33,6 +33,12 @@ describe('completeJson', () => {
     expect(create).toHaveBeenCalledWith({ model: 'm', messages })
   })
 
+  it('leaves JSON mode off for Claude models routed via OpenRouter', async () => {
+    const { create, client } = fake('{"a":1}', { baseURL: 'https://openrouter.ai/api/v1' })
+    await completeJson(client, { model: 'anthropic/claude-haiku-4.5', messages })
+    expect(create).toHaveBeenCalledWith({ model: 'anthropic/claude-haiku-4.5', messages })
+  })
+
   it('parses JSON wrapped in code fences or prose', async () => {
     expect(await completeJson(fake('```json\n{"a":1}\n```').client, { model: 'm', messages })).toEqual({ a: 1 })
     expect(await completeJson(fake('Sure! {"a":1} Hope that helps').client, { model: 'm', messages })).toEqual({ a: 1 })

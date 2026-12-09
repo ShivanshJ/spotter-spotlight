@@ -16,7 +16,7 @@ export type Provider = { name: string; baseURL?: string; model?: string; confirm
 
 const PROVIDERS: { prefix: string; provider: Provider }[] = [
   { prefix: 'sk-ant-', provider: { name: 'Anthropic', baseURL: 'https://api.anthropic.com/v1/', model: 'claude-haiku-5-5' } },
-  { prefix: 'sk-or-', provider: { name: 'OpenRouter', baseURL: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini', confirmModel: true } },
+  { prefix: 'sk-or-', provider: { name: 'OpenRouter', baseURL: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4.1-mini', confirmModel: true } },
   { prefix: 'sk-', provider: { name: 'OpenAI' } },
 ]
 

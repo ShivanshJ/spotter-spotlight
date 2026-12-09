@@ -306,7 +306,7 @@ async def test_logs_usage_trace_id_model_decision_and_run_action_args(model):
     )
     _, event = await ask({**QUESTION, "actions": MANIFEST})
     assert isinstance(event["traceId"], str) and event["traceId"]
-    assert event["model"] == "gpt-4o-mini"
+    assert event["model"] == "gpt-4.1-mini"
     assert event["usage"] == {"promptTokens": 120, "completionTokens": 15, "cachedTokens": 60}
     assert event["decision"] == {"type": "do", "action": "change_theme", "args": {"theme": "dark"}}
     assert event["actionArgs"] == {"theme": "dark"}

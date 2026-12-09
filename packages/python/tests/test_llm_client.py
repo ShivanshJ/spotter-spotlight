@@ -32,6 +32,12 @@ async def test_leaves_json_mode_off_on_anthropic():
     client.chat.completions.create.assert_called_once_with(model="m", messages=MESSAGES)
 
 
+async def test_leaves_json_mode_off_for_claude_via_openrouter():
+    client = fake_client('{"a":1}', "https://openrouter.ai/api/v1")
+    await complete_json(client, CompletionRequest(model="anthropic/claude-haiku-4.5", messages=MESSAGES))
+    client.chat.completions.create.assert_called_once_with(model="anthropic/claude-haiku-4.5", messages=MESSAGES)
+
+
 @pytest.mark.parametrize("content", ['```json\n{"a":1}\n```', 'Sure! {"a":1} Hope that helps'])
 async def test_parses_json_wrapped_in_fences_or_prose(content):
     assert await complete_json(fake_client(content), CompletionRequest(model="m", messages=MESSAGES)) == {"a": 1}

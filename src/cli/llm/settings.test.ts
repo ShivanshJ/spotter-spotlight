@@ -36,7 +36,7 @@ describe('resolveLLMSettings', () => {
 describe('provider detection', () => {
   it('reads the provider from the shape of the key', () => {
     expect(providerFromKey('sk-ant-api03-abc')).toMatchObject({ name: 'Anthropic', baseURL: 'https://api.anthropic.com/v1/', model: 'claude-haiku-5-5' })
-    expect(providerFromKey('sk-or-v1-abc')).toMatchObject({ name: 'OpenRouter', model: 'openai/gpt-4o-mini' })
+    expect(providerFromKey('sk-or-v1-abc')).toMatchObject({ name: 'OpenRouter', model: 'openai/gpt-4.1-mini' })
     expect(providerFromKey('sk-proj-abc')).toEqual({ name: 'OpenAI' })
     expect(providerFromKey('gsk_abc')).toBeNull()
   })
