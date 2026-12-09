@@ -55,6 +55,8 @@ export type DomStepLogEvent = {
   step: number
   op: DomStepReply['op']
   index?: number
+  reason?: string
+  lastResult?: string
   message?: string
   latencyMs: number
   model?: string

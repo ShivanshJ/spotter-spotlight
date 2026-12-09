@@ -211,6 +211,13 @@ def _build_dom_step_log_event(request: DomStepRequest, answer: DomStepAnswer) ->
     }
     if "index" in reply:
         event["index"] = reply["index"]
+    reason = reply.get("reason")
+    if isinstance(reason, str) and reason:
+        event["reason"] = cut_text(reason, _MAX_LOG_MESSAGE_CHARS)
+    if history:
+        last_result = history[-1].get("result")
+        if isinstance(last_result, str) and last_result:
+            event["lastResult"] = cut_text(last_result, _MAX_LOG_MESSAGE_CHARS)
     message = _response_message(reply)
     if message:
         event["message"] = message

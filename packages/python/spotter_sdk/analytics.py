@@ -87,6 +87,8 @@ class DomStepLogEvent(TypedDict):
     step: int
     op: DomStepOp
     index: NotRequired[int]
+    reason: NotRequired[str]
+    lastResult: NotRequired[str]
     message: NotRequired[str]
     latencyMs: int
     model: NotRequired[str]

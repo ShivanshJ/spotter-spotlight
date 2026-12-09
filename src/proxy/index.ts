@@ -161,6 +161,9 @@ type DomStepRuntime = {
 function buildDomStepLogEvent(request: DomStepRequest, answer: DomStepAnswer): DomStepLogEvent {
   const { reply, latencyMs, model, usage, error } = answer
   const index = 'index' in reply ? reply.index : undefined
+  const reason = 'reason' in reply && reply.reason ? cutText(reply.reason, MAX_LOG_MESSAGE_CHARS) : undefined
+  const lastStepResult = request.history?.at(-1)?.result
+  const lastResult = lastStepResult ? cutText(lastStepResult, MAX_LOG_MESSAGE_CHARS) : undefined
   const message = 'message' in reply && reply.message ? cutText(reply.message, MAX_LOG_MESSAGE_CHARS) : undefined
   return {
     type: 'dom_step',
@@ -170,6 +173,8 @@ function buildDomStepLogEvent(request: DomStepRequest, answer: DomStepAnswer): D
     step: (request.history?.length ?? 0) + 1,
     op: reply.op,
     ...(index !== undefined ? { index } : {}),
+    ...(reason ? { reason } : {}),
+    ...(lastResult ? { lastResult } : {}),
     ...(message ? { message } : {}),
     latencyMs,
     model,

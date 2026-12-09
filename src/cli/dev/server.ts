@@ -112,7 +112,8 @@ function formatDomStepLog(event: DomStepLogEvent): string {
   const pathname = currentPathname(event.url)
   const where = pathname ? `[${pathname}] ` : ''
   const target = event.index !== undefined ? ` [${event.index}]` : ''
-  const detail = event.message ? `: ${event.message}` : ''
+  const detailText = event.message ?? event.reason
+  const detail = detailText ? `: ${detailText}` : ''
   const err = event.error ? ` (LLM error: ${event.error})` : ''
   return `${where}dom_step #${event.step} ("${event.goal}") → ${event.op}${target}${detail}${err}`
 }
