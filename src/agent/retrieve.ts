@@ -70,6 +70,7 @@ export type MapSliceOptions = {
 }
 
 const MAX_MATCHED_PAGES = 5
+const MAX_MATCHED_SURFACES = 4
 const MAX_MATCHED_CONTROLS = 6
 const MAX_MATCHED_ACTIONS = 6
 const MAX_LISTED_PAGES = 5
@@ -77,6 +78,8 @@ const MAX_OWNING_PAGES = 2
 const MAX_ROUTE_DEPTH = 3
 const PREFIX_MIN_LENGTH = 4
 const PREFIX_STRENGTH = 0.6
+const STRONG_MATCH_SCORE = 4
+const MIN_RELATIVE_SCORE = 0.5
 
 const WEIGHT_PAGE_TITLE = 5
 const WEIGHT_PAGE_KEYWORDS = 4
@@ -96,7 +99,7 @@ const STOP_WORDS = new Set([
   'be', 'am', 'are', 'was', 'at', 'by', 'as', 'or', 'and', 'if', 'so', 'we', 'you',
   'your', 'our', 'can', 'could', 'would', 'should', 'will', 'how', 'where', 'what',
   'which', 'who', 'please', 'want', 'need', 'this', 'that', 'these', 'those', 'with',
-  'from', 'into', 'about', 'here', 'there', 'some', 'any', 'turn', 'get', 'let',
+  'from', 'into', 'about', 'here', 'there', 'some', 'any', 'turn', 'switch', 'get', 'let',
 ])
 
 type ScoredControl = { element: GraphElement; score: number; index: number }
@@ -127,8 +130,8 @@ export function retrieveGraphSlice(view: View, actions: GraphAction[], query: st
   const terms = queryTerms(query)
   if (terms.length === 0) return null
   const collector = createCollector(view)
-  collectMatchedPages(view, terms, collector)
-  collectMatchedSurfaces(view, terms, collector)
+  const topPageScore = collectMatchedPages(view, terms, collector)
+  collectMatchedSurfaces(view, { terms, topPageScore }, collector)
   const matchedActions = collectMatchedActions(view, actions, { terms, collector })
   if (collector.pages.size === 0 && collector.surfaces.size === 0 && matchedActions.length === 0) {
     return null
@@ -215,7 +218,7 @@ function addLocatedWithOpeners(context: PageContext, located: Located, collector
   }
 }
 
-function collectMatchedPages(view: View, terms: string[], collector: Collector): void {
+function collectMatchedPages(view: View, terms: string[], collector: Collector): number {
   const scored = view.graph.pages.flatMap((page, index) => {
     const matchedControls = rankControls(page.elements ?? [], terms)
     const controlScore = matchedControls[0]?.score ?? 0
@@ -231,22 +234,46 @@ function collectMatchedPages(view: View, terms: string[], collector: Collector):
     addPage(collector, item.page, item.controls)
     collectRouteSurfaces(view, item.page, collector)
   }
+  return top[0]?.score ?? 0
 }
 
-function collectMatchedSurfaces(view: View, terms: string[], collector: Collector): void {
-  const current = currentPage(view)
-  for (const surface of view.graph.surfaces) {
+type SurfaceCandidate = {
+  surface: Surface
+  presentOn: string[]
+  matched: ScoredControl[]
+  score: number
+  index: number
+}
+
+function collectMatchedSurfaces(
+  view: View,
+  match: { terms: string[]; topPageScore: number },
+  collector: Collector,
+): void {
+  const candidates: SurfaceCandidate[] = []
+  view.graph.surfaces.forEach((surface, index) => {
     const presentOn = collector.presence.get(surface.id)
-    if (!presentOn || presentOn.length === 0) continue
+    if (!presentOn || presentOn.length === 0) return
     const nonNav = surface.elements.filter(e => !e.to || !collector.pagePaths.has(e.to))
-    const matched = rankControls(nonNav, terms)
-    if (matched.length === 0) continue
-    const controls = matched.slice(0, MAX_MATCHED_CONTROLS).map(c => c.element)
-    const onCurrent = current !== undefined && presentOn.includes(current.path)
-    if (!onCurrent) ensureOwningPages(view, presentOn, collector)
-    const hostPath = onCurrent ? current.path : presentOn[0]
+    const matched = rankControls(nonNav, match.terms)
+    if (matched.length === 0) return
+    candidates.push({ surface, presentOn, matched, score: matched[0].score, index })
+  })
+  if (candidates.length === 0) return
+  const maxScore = Math.max(match.topPageScore, ...candidates.map(c => c.score))
+  const floor = maxScore >= STRONG_MATCH_SCORE ? maxScore * MIN_RELATIVE_SCORE : 0
+  const kept = candidates
+    .filter(c => c.score >= floor)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, MAX_MATCHED_SURFACES)
+  const current = currentPage(view)
+  for (const item of kept) {
+    const controls = item.matched.filter(c => c.score >= floor).slice(0, MAX_MATCHED_CONTROLS).map(c => c.element)
+    const onCurrent = current !== undefined && item.presentOn.includes(current.path)
+    if (!onCurrent) ensureOwningPages(view, item.presentOn, collector)
+    const hostPath = onCurrent ? current.path : item.presentOn[0]
     const hostPage = view.graph.pages.find(p => p.path === hostPath)
-    if (hostPage) addSurfaceWithOpeners(pageContext(view, hostPage), { surface, controls }, collector)
+    if (hostPage) addSurfaceWithOpeners(pageContext(view, hostPage), { surface: item.surface, controls }, collector)
   }
 }
 
@@ -421,7 +448,8 @@ function assembleSlice(
     }),
   )
   const prunedActions = actions.map(action => toPrunedAction(action, view))
-  const current = currentSection(view, collector.presence)
+  const shownSurfaceIds = new Set(surfaces.map(s => s.id))
+  const current = currentSection(view, collector.presence, shownSurfaceIds)
   return {
     ...(app ? { app } : {}),
     pages,
@@ -444,12 +472,16 @@ function recordPagesSection(view: View): PrunedPage[] | undefined {
   return view.dynamicPages.map(page => toPrunedPage(page, [], new Set()))
 }
 
-function currentSection(view: View, presence: Map<string, string[]>): CurrentLocation | undefined {
+function currentSection(
+  view: View,
+  presence: Map<string, string[]>,
+  shownSurfaceIds?: Set<string>,
+): CurrentLocation | undefined {
   const path = view.current.page.path
   if (!path) return undefined
   const page = currentPage(view)
   const directSurfaces = surfacesOn(currentContext(view))
-    .filter(s => presence.has(s.id) && (s.on !== undefined || !view.opened.has(s.id)))
+    .filter(s => presence.has(s.id) && (!shownSurfaceIds || shownSurfaceIds.has(s.id)) && (s.on !== undefined || !view.opened.has(s.id)))
     .map(s => s.id)
   return {
     path,

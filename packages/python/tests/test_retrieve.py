@@ -120,3 +120,58 @@ async def test_answer_message_falls_back_to_history_and_compact_index_on_zero_hi
     json_b = serialize_map_slice(build_map_slice(view_b, runnable_actions(view_b), MapSliceOptions(query="hello")))
     assert "s0_btn_0" not in json_a
     assert json_a.split(',"current":')[0] == json_b.split(',"current":')[0]
+
+
+def test_retrieve_prunes_weak_mode_matches_and_respond_resolves_dotted_surface_element():
+    from spotter_sdk.respond import RespondContext, respond
+
+    graph = parse_graph(
+        {
+            "version": "1",
+            "pages": [{"path": "/rules", "title": "Rules"}],
+            "surfaces": [
+                {
+                    "id": "policy_repositories_editor",
+                    "on": ["/rules"],
+                    "elements": [
+                        {
+                            "id": "write_button",
+                            "label": "Write",
+                            "role": "button",
+                            "description": "Switch to write mode in the Markdown editor",
+                        }
+                    ],
+                },
+                {
+                    "id": "repo_selector",
+                    "on": ["/rules"],
+                    "elements": [
+                        {"id": "user_profile_button", "label": "Profile", "role": "button", "opens": "user_dropdown"},
+                        {
+                            "id": "visual_button",
+                            "label": "Visual",
+                            "role": "button",
+                            "description": "Switch to visual mode",
+                        },
+                    ],
+                },
+                {
+                    "id": "user_dropdown",
+                    "elements": [{"id": "dark_button", "label": "Dark", "role": "button", "selector": "#menu-dark"}],
+                },
+            ],
+        }
+    )
+    view = build_view(graph, "https://app.com/rules")
+    result = retrieve_graph_slice(view, runnable_actions(view), "switch to dark mode")
+    assert result is not None
+    assert [s["id"] for s in result["surfaces"]] == ["repo_selector", "user_dropdown"]
+    assert [e["id"] for e in result["surfaces"][0]["elements"]] == ["user_profile_button"]
+    assert result["current"]["surfaces"] == ["repo_selector"]
+
+    reply = respond(
+        {"type": "go", "page": "/rules", "element": "user_dropdown.dark_button", "message": "Use Dark in menu."},
+        RespondContext(view=view, query="switch to dark mode", actions=[], file_actions=[]),
+    )
+    assert reply["element"] == "dark_button"
+    assert [s["selector"] for s in reply["response"]["steps"]] == ['role=button[name="Profile"]', "#menu-dark"]

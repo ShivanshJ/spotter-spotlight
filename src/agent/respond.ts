@@ -34,7 +34,7 @@ export type Responded = { response: AgentResponse; routePath?: string; actionNam
 
 type Resolved = { reply: NavigateReply | RunReply | CallReply | ActReply; label: string; routePath?: string; action?: GraphAction; element?: string }
 type Outcome = Resolved | { message: string } | null
-type Target = { page: Page; element?: GraphElement }
+type Target = { page: Page; element?: GraphElement; lookupId?: string }
 
 export function formatModelError(failure: ModelFailure): string {
   if (failure.timedOut) return MODEL_TIMED_OUT
@@ -240,10 +240,10 @@ function resolveRequest(
 }
 
 function goTo(context: RespondContext, page: Page, elementId?: string): Resolved {
-  const { page: target, element } = targetOf(context.view, page, elementId)
+  const { page: target, element, lookupId } = targetOf(context.view, page, elementId)
   const onPage = target.path === context.view.current.page.path
   return {
-    reply: navigateReply(context.view, { page: target, elementId: element?.id }),
+    reply: navigateReply(context.view, { page: target, elementId: lookupId ?? element?.id }),
     label: onPage && element ? element.label : `Open ${titleOf(target)}`,
     routePath: context.view.patternOf.get(target.path) ?? target.path,
     ...(element ? { element: element.id } : {}),
@@ -254,7 +254,11 @@ function targetOf(view: View, page: Page, elementId?: string): Target {
   const context = pageContext(view, page)
   const located = elementId ? (findElement(context, elementId) ?? surfaceFallback(context, elementId)) : null
   if (!located) return { page }
-  return inPlace(view, located) ?? { page, element: located.element }
+  const qualified = elementId !== undefined && elementId.includes('.')
+  if (qualified && page.path === view.current.page.path) {
+    return { page, element: located.element, lookupId: elementId }
+  }
+  return inPlace(view, located) ?? { page, element: located.element, ...(qualified ? { lookupId: elementId } : {}) }
 }
 
 // The same control (by selector) on the user's own page is shown there instead of on another copy.

@@ -69,6 +69,14 @@ function locate(context: PageContext, match: (element: GraphElement) => boolean,
 }
 
 export function findElement(context: PageContext, id: string): Located | null {
+  const dot = id.indexOf('.')
+  if (dot > 0 && dot < id.length - 1) {
+    const surfaceId = id.slice(0, dot)
+    const elementId = id.slice(dot + 1)
+    const surface = surfacesOn(context).find(s => s.id === surfaceId)
+    const element = surface?.elements.find(e => e.id === elementId && selectorOf(e) !== undefined)
+    if (surface && element) return { element, surface }
+  }
   return locate(context, e => e.id === id && selectorOf(e) !== undefined)
 }
 

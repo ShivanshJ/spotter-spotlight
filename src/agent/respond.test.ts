@@ -286,6 +286,45 @@ describe('respond', () => {
         steps: [{ selector: 'role=button[name="Dark"]', description: 'Dark', interactionType: 'none' }],
       })
     })
+
+    it('resolves a dotted surface.element id to the specified surface and its opener chain', () => {
+      const localGraph = parseGraph({
+        version: '1',
+        pages: [{ path: '/rules', title: 'Rules' }],
+        surfaces: [
+          {
+            id: 'navbar_ui',
+            on: ['/rules'],
+            elements: [{ id: 'dark_button', label: 'Dark', role: 'button', selector: '#nav-dark' }],
+          },
+          {
+            id: 'repo_selector',
+            on: ['/rules'],
+            elements: [{ id: 'user_profile_button', label: 'Profile', role: 'button', opens: 'user_dropdown' }],
+          },
+          {
+            id: 'user_dropdown',
+            elements: [{ id: 'dark_button', label: 'Dark', role: 'button', selector: '#menu-dark' }],
+          },
+        ],
+      })
+      const localView = buildView(localGraph, { url: 'https://app.com/rules' })
+      const res = respond(
+        { type: 'go', page: '/rules', element: 'user_dropdown.dark_button', message: 'Use Dark in the profile menu.' },
+        { view: localView, query: 'switch to dark mode', actions: [], fileActions: [] },
+      )
+      expect(res.element).toBe('dark_button')
+      expect(res.response).toEqual({
+        type: 'navigate',
+        message: 'Use Dark in the profile menu.',
+        path: '/rules',
+        breadcrumb: ['Rules'],
+        steps: [
+          { selector: 'role=button[name="Profile"]', description: 'Profile', interactionType: 'click' },
+          { selector: '#menu-dark', description: 'Dark', interactionType: 'none' },
+        ],
+      })
+    })
   })
 
   describe('act decisions and API-first precedence', () => {

@@ -738,7 +738,7 @@ describe('Tanagram real-world map & routing regressions (docs/map_cases.md)', ()
     })
 
     const map = mapJsonOf(prompts[0])
-    expect(map.current).toEqual({ path: '/rules', title: 'Rules', surfaces: ['sidebar'] })
+    expect(map.current).toEqual({ path: '/rules', title: 'Rules' })
     const rulesPage = map.pages.find(p => p.path === '/rules')
     expect(rulesPage?.elements?.some(e => e.id === 'create_policy_cta' && e.label === 'Add Rule')).toBe(true)
 

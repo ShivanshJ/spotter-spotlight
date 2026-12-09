@@ -78,6 +78,7 @@ _Outcome = _Resolved | _Ask | None
 class _Target:
     page: Page
     element: GraphElement | None = None
+    lookup_id: str | None = None
 
 
 @dataclass
@@ -207,15 +208,19 @@ def _target_of(view: GraphView, page: Page, element_id: str | None) -> _Target:
     located = (find_element(context, element_id) or _surface_fallback(context, element_id)) if element_id else None
     if located is None:
         return _Target(page)
-    return _in_place(view, located) or _Target(page, located.element)
+    qualified = element_id is not None and "." in element_id
+    if qualified and page.path == view.current.page.path:
+        return _Target(page, located.element, element_id)
+    return _in_place(view, located) or _Target(page, located.element, element_id if qualified else None)
 
 
 def _go_to(context: RespondContext, page: Page, element_id: str | None) -> _Resolved:
     target = _target_of(context.view, page, element_id)
     element = target.element
     on_page = target.page.path == context.view.current.page.path
+    lookup_id = target.lookup_id if target.lookup_id is not None else (element.id if element else None)
     return _Resolved(
-        reply=navigate_reply(context.view, target.page, element.id if element else None),
+        reply=navigate_reply(context.view, target.page, lookup_id),
         label=element.label if on_page and element else f"Open {title_of(target.page)}",
         route_path=context.view.pattern_of.get(target.page.path, target.page.path),
         element=element.id if element else None,

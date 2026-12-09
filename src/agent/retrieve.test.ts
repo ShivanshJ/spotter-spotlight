@@ -76,12 +76,23 @@ const noisyAppGraph = parseGraph({
   ],
   surfaces: [
     {
+      id: 'policy_repositories_editor',
+      description: 'Side panel for policy details and actions',
+      on: ['/rules'],
+      elements: [
+        { id: 'write_button', label: 'Write', role: 'button', description: 'Switch to write mode in the Markdown editor' },
+        { id: 'preview_button', label: 'Preview', role: 'button', description: 'Switch to preview mode in the Markdown editor' },
+      ],
+    },
+    {
       id: 'repo_selector',
       description: 'Sidebar navigation for managing policies and rules',
       source: { file: 'app/components/sidebar/Sidebar.tsx' },
       on: ['/rules', '/d-2'],
       elements: [
         { id: 'user_profile_button', label: 'user-profile-button', role: 'button', opens: 'user_dropdown' },
+        { id: 'visual_button', label: 'Visual', role: 'button', description: 'Switch to visual mode' },
+        { id: 'source_button', label: 'Source', role: 'button', description: 'Switch to source mode' },
         { id: 'select_all_button', label: 'Select all', role: 'button' },
       ],
     },

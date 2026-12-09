@@ -16,6 +16,7 @@ from .types import ToolObservation, Turn
 from .view import GraphView, current_context, current_page, page_context, page_of_pattern, path_of_pattern
 
 _MAX_MATCHED_PAGES = 5
+_MAX_MATCHED_SURFACES = 4
 _MAX_MATCHED_CONTROLS = 6
 _MAX_MATCHED_ACTIONS = 6
 _MAX_LISTED_PAGES = 5
@@ -23,6 +24,8 @@ _MAX_OWNING_PAGES = 2
 _MAX_ROUTE_DEPTH = 3
 _PREFIX_MIN_LENGTH = 4
 _PREFIX_STRENGTH = 0.6
+_STRONG_MATCH_SCORE = 4.0
+_MIN_RELATIVE_SCORE = 0.5
 
 _WEIGHT_PAGE_TITLE = 5
 _WEIGHT_PAGE_KEYWORDS = 4
@@ -47,7 +50,7 @@ _STOP_WORDS = frozenset(
         "be", "am", "are", "was", "at", "by", "as", "or", "and", "if", "so", "we", "you",
         "your", "our", "can", "could", "would", "should", "will", "how", "where", "what",
         "which", "who", "please", "want", "need", "this", "that", "these", "those", "with",
-        "from", "into", "about", "here", "there", "some", "any", "turn", "get", "let",
+        "from", "into", "about", "here", "there", "some", "any", "turn", "switch", "get", "let",
     }
 )
 
@@ -116,8 +119,8 @@ def retrieve_graph_slice(view: GraphView, actions: list[GraphAction], query: str
     if not terms:
         return None
     collector = _create_collector(view)
-    _collect_matched_pages(view, terms, collector)
-    _collect_matched_surfaces(view, terms, collector)
+    top_page_score = _collect_matched_pages(view, terms, collector)
+    _collect_matched_surfaces(view, (terms, top_page_score), collector)
     matched_actions = _collect_matched_actions(view, actions, (terms, collector))
     if not collector.pages and not collector.surfaces and not matched_actions:
         return None
@@ -206,7 +209,7 @@ def _add_located_with_openers(context: PageContext, located: Located, collector:
             _add_page(collector, context.page, [item.element])
 
 
-def _collect_matched_pages(view: GraphView, terms: list[str], collector: _Collector) -> None:
+def _collect_matched_pages(view: GraphView, terms: list[str], collector: _Collector) -> float:
     scored: list[tuple[float, int, Page, list[GraphElement]]] = []
     for index, page in enumerate(view.graph.pages):
         matched_controls = _rank_controls(page.elements or [], terms)
@@ -215,14 +218,19 @@ def _collect_matched_pages(view: GraphView, terms: list[str], collector: _Collec
         if score > 0:
             scored.append((score, index, page, [c.element for c in matched_controls[:_MAX_MATCHED_CONTROLS]]))
     scored.sort(key=lambda item: (-item[0], item[1]))
-    for _, _, page, controls in scored[:_MAX_MATCHED_PAGES]:
+    top = scored[:_MAX_MATCHED_PAGES]
+    for _, _, page, controls in top:
         _add_page(collector, page, controls)
         _collect_route_surfaces(view, page, collector)
+    return top[0][0] if top else 0.0
 
 
-def _collect_matched_surfaces(view: GraphView, terms: list[str], collector: _Collector) -> None:
-    current = current_page(view)
-    for surface in view.graph.surfaces:
+def _collect_matched_surfaces(
+    view: GraphView, match: tuple[list[str], float], collector: _Collector
+) -> None:
+    terms, top_page_score = match
+    candidates: list[tuple[float, int, Surface, list[str], list[_ScoredControl]]] = []
+    for index, surface in enumerate(view.graph.surfaces):
         present_on = collector.presence.get(surface.id)
         if not present_on:
             continue
@@ -230,7 +238,16 @@ def _collect_matched_surfaces(view: GraphView, terms: list[str], collector: _Col
         matched = _rank_controls(non_nav, terms)
         if not matched:
             continue
-        controls = [c.element for c in matched[:_MAX_MATCHED_CONTROLS]]
+        candidates.append((matched[0].score, index, surface, present_on, matched))
+    if not candidates:
+        return
+    max_score = max(top_page_score, *(c[0] for c in candidates))
+    floor = max_score * _MIN_RELATIVE_SCORE if max_score >= _STRONG_MATCH_SCORE else 0.0
+    kept = [c for c in candidates if c[0] >= floor]
+    kept.sort(key=lambda item: (-item[0], item[1]))
+    current = current_page(view)
+    for _, _, surface, present_on, matched in kept[:_MAX_MATCHED_SURFACES]:
+        controls = [c.element for c in matched if c.score >= floor][:_MAX_MATCHED_CONTROLS]
         on_current = current is not None and current.path in present_on
         if not on_current:
             _ensure_owning_pages(view, present_on, collector)
@@ -412,7 +429,8 @@ def _assemble_slice(view: GraphView, collector: _Collector, actions: list[GraphA
         for bucket in collector.surfaces.values()
     ]
     result["actions"] = [_to_pruned_action(action, view) for action in actions]
-    current = _current_section(view, collector.presence)
+    shown_surface_ids = {s["id"] for s in result["surfaces"]}
+    current = _current_section(view, collector.presence, shown_surface_ids)
     if current:
         result["current"] = current
     return result
@@ -436,7 +454,9 @@ def _record_pages_section(view: GraphView) -> list[dict[str, Any]] | None:
     return [_to_pruned_page(page, [], set()) for page in view.dynamic_pages]
 
 
-def _current_section(view: GraphView, presence: dict[str, list[str]]) -> dict[str, Any] | None:
+def _current_section(
+    view: GraphView, presence: dict[str, list[str]], shown_surface_ids: set[str] | None = None
+) -> dict[str, Any] | None:
     path = view.current.page.path
     if not path:
         return None
@@ -447,7 +467,9 @@ def _current_section(view: GraphView, presence: dict[str, list[str]]) -> dict[st
     direct_surfaces = [
         s.id
         for s in surfaces_on(current_context(view))
-        if s.id in presence and (s.on is not None or s.id not in view.opened)
+        if s.id in presence
+        and (shown_surface_ids is None or s.id in shown_surface_ids)
+        and (s.on is not None or s.id not in view.opened)
     ]
     if direct_surfaces:
         item["surfaces"] = direct_surfaces

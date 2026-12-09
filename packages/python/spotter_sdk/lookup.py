@@ -107,6 +107,17 @@ def _locate(
 
 
 def find_element(context: PageContext, element_id: str) -> Located | None:
+    dot = element_id.find(".")
+    if 0 < dot < len(element_id) - 1:
+        surface_id, bare_id = element_id[:dot], element_id[dot + 1 :]
+        surface = next((s for s in surfaces_on(context) if s.id == surface_id), None)
+        element = (
+            next((e for e in surface.elements if e.id == bare_id and selector_of(e) is not None), None)
+            if surface is not None
+            else None
+        )
+        if surface is not None and element is not None:
+            return Located(element, surface)
     return _locate(context, lambda e: e.id == element_id and selector_of(e) is not None)
 
 
