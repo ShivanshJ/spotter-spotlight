@@ -38,6 +38,14 @@ async def _read_body(request: Request) -> Any:
         raise _BadBody(400, _NOT_JSON) from err
 
 
+def _status_for(reply: dict[str, Any]) -> int:
+    if reply == {"ok": False, "error": "Invalid flow event"}:
+        return 400
+    if reply == {"op": "fail", "message": "Invalid dom_step request"}:
+        return 400
+    return 200
+
+
 def create_spotter_router(handle: Handler, path: str = "/api/spotter") -> APIRouter:
     router = APIRouter()
 
@@ -47,6 +55,10 @@ def create_spotter_router(handle: Handler, path: str = "/api/spotter") -> APIRou
             body = await _read_body(request)
         except _BadBody as err:
             return JSONResponse({"type": "error", "message": str(err)}, status_code=err.status)
-        return await handle(body, request)
+        reply = await handle(body, request)
+        status = _status_for(reply)
+        if status != 200:
+            return JSONResponse(reply, status_code=status)
+        return reply
 
     return router

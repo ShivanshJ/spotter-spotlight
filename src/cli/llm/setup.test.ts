@@ -50,7 +50,7 @@ describe('ensureLLMSettings', () => {
 
   it('needs nothing more for an Anthropic key', async () => {
     const { io, asked } = scripted(['sk-ant-abc', 'y'])
-    expect((await run(io)).config).toEqual({ apiKey: 'sk-ant-abc', baseURL: 'https://api.anthropic.com/v1/', model: 'claude-haiku-5-5' })
+    expect((await run(io)).config).toEqual({ apiKey: 'sk-ant-abc', baseURL: 'https://api.anthropic.com/v1/', model: 'claude-haiku-4-5' })
     expect(asked).toHaveLength(2)
     expect(fs.readFileSync(path.join(dir, '.env.local'), 'utf-8')).toBe('SPOTTER_LLM_API_KEY=sk-ant-abc\n')
   })

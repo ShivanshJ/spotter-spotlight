@@ -75,7 +75,7 @@ function probe(url: string): Promise<boolean> {
 
 async function findTarget(explicit?: string): Promise<URL> {
   if (explicit) {
-    const url = new URL(/^https?:\/\//.test(explicit) ? explicit : `http://${explicit}`)
+    const url = parseUrlInput(explicit)
     if (!(await probe(url.href))) throw new Error(`Nothing is answering at ${url.origin}. Start your dev server first.`)
     return url
   }

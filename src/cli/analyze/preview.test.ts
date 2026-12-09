@@ -3,7 +3,7 @@ import fsp from 'fs/promises'
 import os from 'os'
 import path from 'path'
 import { runnableActions } from '../../agent/actions'
-import { summarizeView } from '../../agent/summary'
+import { buildMapSlice } from '../../agent/retrieve'
 import { buildView } from '../../agent/view'
 import type { Graph } from '../../graph/schema'
 import { previewPathFor, renderMapPreview, writeMapPreview } from './preview'
@@ -164,7 +164,7 @@ describe('renderMapPreview', () => {
     const graph = healthyGraph()
     const html = renderMapPreview(graph, META)
     const view = buildView(graph)
-    const expectedChars = summarizeView(view, runnableActions(view)).length
+    const expectedChars = JSON.stringify(buildMapSlice(view, runnableActions(view), { query: '' })).length
     const expectedTokens = Math.ceil(expectedChars / 4)
 
     expect(html).toContain('Acme Console')

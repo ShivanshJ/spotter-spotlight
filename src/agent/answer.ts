@@ -1,4 +1,4 @@
-// The whole agent turn: view, summary, prompt, model call and response.
+// The whole agent turn: view, map slice, prompt, model call and response.
 import { DEFAULT_MODEL, type ChatClient, type TokenUsage } from '../llm/client'
 import { GraphActionSchema, type Graph, type Page } from '../graph/schema'
 import { runnableActions } from './actions'

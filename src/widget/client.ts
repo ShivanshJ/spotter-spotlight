@@ -40,7 +40,7 @@ export function sendFlowEvent(proxyUrl: string, payload: FlowEventPayload, fetch
   }
 }
 
-type PostOptions = { timeoutMs?: number; fetchImpl?: typeof fetch }
+export type PostOptions = { timeoutMs?: number; fetchImpl?: typeof fetch }
 
 async function postJson<T>(proxyUrl: string, body: unknown, options: PostOptions = {}): Promise<T> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_PROXY_TIMEOUT_MS
@@ -74,7 +74,7 @@ async function postJson<T>(proxyUrl: string, body: unknown, options: PostOptions
 export async function sendQuery(
   proxyUrl: string,
   body: AgentQuery,
-  options: { timeoutMs?: number } = {},
+  options: PostOptions = {},
 ): Promise<AgentResponse> {
   return postJson<AgentResponse>(proxyUrl, body, options)
 }
@@ -82,9 +82,10 @@ export async function sendQuery(
 export async function sendDomStep(
   proxyUrl: string,
   body: DomStepRequest,
-  fetchImpl?: typeof fetch,
+  options?: typeof fetch | PostOptions,
 ): Promise<DomStepReply> {
-  return postJson<DomStepReply>(proxyUrl, body, fetchImpl ? { fetchImpl } : undefined)
+  const resolved = typeof options === 'function' ? { fetchImpl: options } : options
+  return postJson<DomStepReply>(proxyUrl, body, resolved)
 }
 
 async function readProxyError(res: Response): Promise<string> {

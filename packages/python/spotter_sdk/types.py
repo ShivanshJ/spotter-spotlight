@@ -6,13 +6,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 from typing_extensions import NotRequired, TypedDict
 
-from .graph import HttpMethod, Identifier, Param, StrictModel
+from .graph import Identifier, Param, StrictModel
 
 MAX_TURNS = 6
 MAX_TOOL_ROUNDS = 5
 MAX_DOM_STEPS = 6
 
-FieldValue = str | int | float | bool
 ActMode = Literal["do", "locate"]
 
 
@@ -33,34 +32,6 @@ class Turn(BaseModel):
 
     role: Literal["user", "assistant"]
     text: str
-
-
-class CallRequest(TypedDict):
-    id: str
-    action: str
-    args: dict[str, FieldValue]
-    method: HttpMethod
-    url: str
-    body: NotRequired[dict[str, Any]]
-    headers: NotRequired[dict[str, str]]
-    readOnly: bool
-    after: NotRequired[str]
-    message: NotRequired[str]
-
-
-class CallReply(TypedDict):
-    type: Literal["call"]
-    calls: list[CallRequest]
-    message: NotRequired[str]
-
-
-class ActReply(TypedDict):
-    type: Literal["act"]
-    path: str
-    goal: str
-    mode: ActMode
-    message: str
-    breadcrumb: list[str]
 
 
 class ToolObservation(BaseModel):

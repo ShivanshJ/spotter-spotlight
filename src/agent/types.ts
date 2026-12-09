@@ -3,6 +3,7 @@ import type { GraphAction, HttpMethod } from '../graph/schema'
 export const MAX_TURNS = 6
 export const MAX_TOOL_ROUNDS = 5
 export const MAX_DOM_STEPS = 6
+export const MAX_DOM_CONTENT_CHARS = 24_000
 export const INVALID_DOM_STEP_REPLY = 'Could not determine the next UI step.'
 
 export type FieldValue = string | number | boolean

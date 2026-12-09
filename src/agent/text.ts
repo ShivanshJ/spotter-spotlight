@@ -13,6 +13,12 @@ export function inline(text: string): string {
   return trimText(text.replace(/[ \t\r\n]+/g, ' '))
 }
 
+const ENDS_SENTENCE = /[.!?]$/
+
+export function ensureSentence(text: string): string {
+  return ENDS_SENTENCE.test(text) ? text : `${text}.`
+}
+
 // Counts code points, so an emoji is never split. Python's text[:max] agrees.
 export function cutText(text: string, max: number): string {
   let cut = ''

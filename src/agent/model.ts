@@ -40,7 +40,7 @@ export async function askAgent(client: ChatClient, request: AgentRequest): Promi
   return decision
 }
 
-function classifyFailure(err: unknown): ModelFailure {
+export function classifyFailure(err: unknown): ModelFailure {
   const error = errorMessage(err)
   const record = err && typeof err === 'object' ? (err as { status?: unknown; name?: unknown; timedOut?: unknown }) : null
   const status = typeof record?.status === 'number' && Number.isFinite(record.status) ? record.status : undefined

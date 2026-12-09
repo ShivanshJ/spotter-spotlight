@@ -1,18 +1,17 @@
 // Bounded server-side live DOM step planner and validator.
-import { errorMessage } from '../errors'
 import {
   completeJsonWithUsage,
   DEFAULT_MODEL,
-  LLMTimeoutError,
   type ChatClient,
   type ChatMessage,
   type TokenUsage,
 } from '../llm/client'
-import type { ModelFailure } from './model'
+import { classifyFailure } from './model'
 import { formatModelError } from './respond'
-import { cutText, trimText } from './text'
+import { cutText, ensureSentence, trimText } from './text'
 import {
   INVALID_DOM_STEP_REPLY,
+  MAX_DOM_CONTENT_CHARS,
   MAX_DOM_STEPS,
   type ActMode,
   type DomSnapshot,
@@ -21,7 +20,7 @@ import {
   type DomStepRequest,
 } from './types'
 
-export const MAX_DOM_CONTENT_CHARS = 24_000
+export { MAX_DOM_CONTENT_CHARS }
 export const DOM_STEP_LIMIT_MESSAGE = 'Reached the maximum number of UI steps for this request.'
 
 const MAX_GOAL_CHARS = 240
@@ -34,7 +33,6 @@ const MAX_OPTION_CHARS = 240
 const MAX_INPUT_TEXT_CHARS = 500
 const MAX_RESULT_CHARS = 300
 const FAILED_RESULT_PATTERN = /^\s*(?:❌|error:|failed\b)/i
-const ENDS_SENTENCE = /[.!?]$/
 const RECORD_OPS = new Set<DomStepRecord['op']>(['click', 'input', 'select', 'scroll'])
 
 export const DOM_STEP_PROMPT = `You control a web page one UI step at a time using an indexed snapshot of the live DOM.
@@ -278,31 +276,13 @@ function buildMessages(request: DomStepRequest): ChatMessage[] {
   ]
 }
 
-function classifyFailure(err: unknown): ModelFailure {
-  const error = errorMessage(err)
-  const record = err && typeof err === 'object' ? (err as { status?: unknown; name?: unknown; timedOut?: unknown }) : null
-  const status = typeof record?.status === 'number' && Number.isFinite(record.status) ? record.status : undefined
-  const timedOut = err instanceof LLMTimeoutError
-    || record?.timedOut === true
-    || record?.name === 'APIConnectionTimeoutError'
-    || record?.name === 'AbortError'
-    || /\btimed?\s*out\b/i.test(error)
-  return {
-    type: 'failed',
-    error,
-    ...(status !== undefined ? { status } : {}),
-    ...(timedOut ? { timedOut: true } : {}),
-  }
-}
-
 function isSuccessfulClick(step: DomStepRecord | undefined): step is DomStepRecord & { op: 'click'; index: number } {
   return !!step && step.op === 'click' && step.index !== undefined && !FAILED_RESULT_PATTERN.test(step.result)
 }
 
 function doneMessageFrom(step: DomStepRecord): string {
   const base = step.reason?.trim()
-  if (!base) return 'Done.'
-  return ENDS_SENTENCE.test(base) ? base : `${base}.`
+  return base ? ensureSentence(base) : 'Done.'
 }
 
 // Breaks degenerate repeat-click and 2-step oscillation loops after the target click already succeeded.

@@ -1,5 +1,5 @@
 import { runnableActions } from '../../agent/actions'
-import { summarizeView } from '../../agent/summary'
+import { buildMapSlice } from '../../agent/retrieve'
 import { buildView } from '../../agent/view'
 import { isClickable } from '../../graph/lookup'
 import { isReadOnlyAction, isRequestAction, type Graph, type GraphAction, type GraphElement, type Page, type Surface } from '../../graph/schema'
@@ -50,7 +50,7 @@ export function computeMetrics(graph: Graph): MapMetrics {
   const pageControls = visiblePages.reduce((sum, p) => sum + (p.elements?.length ?? 0), 0)
   const surfaceControls = surfaces.reduce((sum, s) => sum + s.elements.length, 0)
   const view = buildView(graph)
-  const promptChars = summarizeView(view, runnableActions(view)).length
+  const promptChars = JSON.stringify(buildMapSlice(view, runnableActions(view), { query: '' })).length
 
   return {
     visiblePages,

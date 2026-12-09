@@ -64,3 +64,14 @@ def test_passes_the_request_to_the_route_filter(monkeypatch):
     client = make_app(monkeypatch, route_filter=pro_only)
     assert client.post("/api/spotter", json=BODY).json()["type"] == "answer"
     assert client.post("/api/spotter", json=BODY, headers={"x-plan": "pro"}).json()["type"] == "navigate"
+
+
+def test_returns_400_on_invalid_flow_and_dom_step_payloads(monkeypatch):
+    client = make_app(monkeypatch)
+    flow_res = client.post("/api/spotter", json={"type": "flow", "event": "unknown"})
+    assert flow_res.status_code == 400
+    assert flow_res.json() == {"ok": False, "error": "Invalid flow event"}
+
+    dom_res = client.post("/api/spotter", json={"type": "dom_step", "goal": ""})
+    assert dom_res.status_code == 400
+    assert dom_res.json() == {"op": "fail", "message": "Invalid dom_step request"}

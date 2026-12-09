@@ -7,7 +7,7 @@ import { NOT_FOUND, type ActDecision, type ChoiceDecision, type Decision, type D
 import type { ModelFailure } from './model'
 import { pressTarget } from './actions'
 import { breadcrumb, navigateReply, pressContext, pressReply, type Fill, type PressTarget } from './steps'
-import { cutText, inline } from './text'
+import { cutText, ensureSentence, inline } from './text'
 import { MAX_TOOL_ROUNDS, type ActReply, type AgentResponse, type CallReply, type CallRequest, type FieldValue, type NavigateReply, type Offered, type RunReply, type ToolObservation } from './types'
 import { currentContext, currentPage, pageContext, pageOfPattern, type View } from './view'
 
@@ -21,7 +21,6 @@ const SECRET_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+)\b/gi
 const MAX_CHOICES = 4
 const URL_PARAM = /\{([^}]+)\}/g
 const NUMBER_TEXT = /^-?\d+(\.\d+)?$/
-const ENDS_SENTENCE = /[.!?]$/
 
 export type RespondContext = {
   view: View
@@ -322,7 +321,7 @@ function fillsOf(context: PageContext, action: GraphAction, args: Record<string,
 }
 
 function sentence(text: string): string {
-  return ENDS_SENTENCE.test(text) ? text : `${text}.`
+  return ensureSentence(text)
 }
 
 // Builds a concrete relative URL from a template like `/api/projects/{project_id}`, rejecting traversal segments.

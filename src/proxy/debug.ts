@@ -30,6 +30,7 @@ export function recordLLM(client: ChatClient): DebugRecorder {
   const debug: SpotterDebug = { host: hostOf(client) }
   const wrapped: ChatClient = {
     baseURL: client.baseURL,
+    ...(client.timeoutMs !== undefined ? { timeoutMs: client.timeoutMs } : {}),
     chat: {
       completions: {
         async create(params: Params) {

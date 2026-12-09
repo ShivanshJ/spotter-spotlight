@@ -1,4 +1,4 @@
-"""The whole agent turn: view, summary, prompt, model call and response. Mirrors ``src/agent/answer.ts``."""
+"""The whole agent turn: view, map slice, prompt, model call and response. Mirrors ``src/agent/answer.ts``."""
 
 import math
 import time
@@ -169,7 +169,7 @@ async def answer_message(client: Any, graph: Graph, request: AgentInput) -> dict
     )
     result = respond(decision, context)
     extra: dict[str, Any] = {"model": model, "latencyMs": round((time.monotonic() - started) * 1000)}
-    if result["response"]["type"] == "navigate":
+    if result["response"]["type"] in ("navigate", "act"):
         extra["path"] = result["response"]["path"]
     if call_result.usage is not None:
         extra["usage"] = call_result.usage

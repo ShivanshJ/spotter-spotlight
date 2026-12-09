@@ -22,7 +22,7 @@ export class NavigatorController {
   private rafId: number | null = null
   private settleTimer: ReturnType<typeof setTimeout> | null = null
 
-  onComplete(handler: () => void): void {
+  onComplete(handler: (() => void) | null): void {
     this.completeHandler = handler
   }
 

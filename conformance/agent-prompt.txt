@@ -19,32 +19,4 @@ Rules:
 - On go/do/act, "message" is one short plain-English sentence stating where it is (here, elsewhere, or in a shared/opened surface) without claiming anything not in the map or whether a control is clicked or highlighted.
 
 App map:
-App: Acme. Invoicing for small agencies
-
-Pages:
-  - /settings: "Settings" Account settings hub
-      controls: billing_tab "Billing" (tab → /settings/billing)
-  - /settings/billing: "Billing" Manage subscription and payment (also: pay, upgrade) [in: /settings]
-      controls: change_plan "Change plan" (button): Upgrade or downgrade the subscription plan; cancel_subscription "Cancel subscription" (button); download_invoices "Download invoices" (button)
-  - /settings/appearance: "Appearance" Theme and display preferences [in: /settings]
-      controls: theme_toggle "Dark mode" (switch)
-  - /projects: "Projects" All your projects
-  - /projects/new: "New project" Create a project [in: /projects]
-  - /reports: "Reports" Usage reports
-      controls: add_rule_button "Add rule" (button)
-  - /alerts: "Alerts" Alert rules
-      controls: add_rule_button "Add rule" (button)
-
-Shared controls:
-  surface app_shell (every page): Sidebar
-      controls: projects_link "Projects" (link → /projects); account "Account" (button, opens account_menu)
-  surface account_menu:
-      controls: billing_item "Billing" (menuitem → /settings/billing); log_out "Log out" (menuitem)
-
-Actions:
-  - change_theme(theme: "light" | "dark"): Change the application theme [in the UI: /settings/appearance]
-  - log_out: Log out of your account
-  - download_invoices: Download all invoices [in the UI: /settings/billing]
-  - cancel_subscription: Cancel your subscription [in the UI: /settings/billing] [asks first]
-
-User is on: /settings "Settings" (shared here: app_shell)
+{}

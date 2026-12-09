@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 
 vi.mock('../llm/client', async importOriginal => ({ ...(await importOriginal<object>()), createLLMClient: vi.fn(() => ({ chat: { completions: { create: vi.fn() } } })) }))
-vi.mock('../agent/model', () => ({ askAgentDetailed: vi.fn() }))
+vi.mock('../agent/model', async importOriginal => ({ ...(await importOriginal<object>()), askAgentDetailed: vi.fn() }))
 
 import { createLLMClient } from '../llm/client'
 import { askAgentDetailed, type AgentCallResult } from '../agent/model'

@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { parseGraph } from '../graph/load'
 import { readConformanceJson, loadConformanceGraph, readConformanceText } from '../test-helpers/conformance'
 import { buildView } from './view'
-import { summarizeView } from './summary'
 import { retrieveGraphSlice } from './retrieve'
 import { runnableActions } from './actions'
 import { parseDecision } from './decide'
@@ -27,7 +26,6 @@ type ViewCase = {
   expectedLinks?: Record<string, Record<string, string | null>>
 }
 type StepsCase = { name: string; graph?: unknown; url?: string; page: string; element?: string; expected: Record<string, unknown> }
-type SummaryCase = { name: string; graph: unknown; url?: string; deny?: string[]; manifest?: ActionManifest[]; expected: string }
 type RetrieveCase = {
   name: string
   graph?: unknown
@@ -65,26 +63,9 @@ describe('view conformance', () => {
   }
 })
 
-describe('summary conformance', () => {
-  it('matches graph-summary.txt', () => {
-    const graph = loadConformanceGraph()
-    const view = buildView(graph, { url: 'https://app.com/settings' })
-    const actions = runnableActions(view, readConformanceJson<ActionManifest[]>('manifest.json'))
-    expect(summarizeView(view, actions)).toBe(readConformanceText('graph-summary.txt'))
-  })
-
-  for (const c of readConformanceJson<SummaryCase[]>('summary-cases.json')) {
-    it(c.name, () => {
-      const graph = parseGraph(c.graph)
-      const view = buildView(graph, { url: c.url, allow: denying(c.deny) })
-      expect(summarizeView(view, runnableActions(view, c.manifest))).toBe(c.expected)
-    })
-  }
-})
-
 describe('prompt conformance', () => {
   it('matches agent-prompt.txt', () => {
-    expect(buildAgentPrompt(readConformanceText('graph-summary.txt'))).toBe(readConformanceText('agent-prompt.txt'))
+    expect(buildAgentPrompt('{}')).toBe(readConformanceText('agent-prompt.txt'))
   })
 })
 

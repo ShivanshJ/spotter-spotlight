@@ -1,6 +1,6 @@
 import fs from 'fs/promises'
 import path from 'path'
-import type { ActMode, DomStepReply } from '../agent/types'
+import type { ActMode, AgentResponse, DomStepReply, Offered } from '../agent/types'
 import type { TokenUsage } from '../llm/client'
 
 export type { TokenUsage }
@@ -9,7 +9,7 @@ export type ToolResultSummary = { action: string; ok: boolean; status: number; e
 export type QueryEvent = {
   type: 'query'
   query: string
-  responseType: 'navigate' | 'run' | 'call' | 'act' | 'offer' | 'answer' | 'unhandled' | 'error'
+  responseType: AgentResponse['type']
   url: string
   role?: string
   ts?: string
@@ -21,7 +21,7 @@ export type QueryEvent = {
   routePath?: string
   actionName?: string
   element?: string
-  offered?: { routePath?: string; actionName?: string }[]
+  offered?: Offered[]
   error?: string
   traceId?: string
   model?: string

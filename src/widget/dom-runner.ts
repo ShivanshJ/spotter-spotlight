@@ -1,7 +1,8 @@
 import { PATH } from '../graph/ids'
 import { currentPathname } from '../graph/paths'
-import { cutText } from '../agent/text'
+import { cutText, ensureSentence } from '../agent/text'
 import {
+  MAX_DOM_CONTENT_CHARS,
   MAX_DOM_STEPS,
   type ActMode,
   type DomSnapshot,
@@ -13,7 +14,7 @@ import type { DomDriver } from './dom-adapter'
 import type { FlowLocation, FlowMode } from './flow-runner'
 
 export const DOM_GOAL_STORAGE_KEY = 'spotter:dom-goal'
-export const MAX_DOM_CONTENT_CHARS = 24_000
+export { MAX_DOM_CONTENT_CHARS }
 
 const MAX_DOM_SECTION_CHARS = 1000
 const MAX_DOM_TITLE_CHARS = 500
@@ -213,7 +214,6 @@ function waitToSettle(run: ActiveRun, ms: number): Promise<void> {
 }
 
 const STATE_ATTRS = ['aria-checked', 'aria-selected', 'aria-pressed', 'aria-expanded'] as const
-const ENDS_SENTENCE = /[.!?]$/
 
 function isDisabledElement(el: HTMLElement): boolean {
   const field = el as HTMLButtonElement | HTMLInputElement | HTMLSelectElement
@@ -260,8 +260,7 @@ function describeStateChange(before: ElementState, after: ElementState): string 
 function finishMessage(reply: ActionStep): string {
   if ('message' in reply && reply.message) return reply.message
   const base = reply.reason?.trim()
-  if (!base) return 'Done.'
-  return ENDS_SENTENCE.test(base) ? base : `${base}.`
+  return base ? ensureSentence(base) : 'Done.'
 }
 
 async function performAction(driver: DomDriver, reply: ActionStep): Promise<StepExecution> {

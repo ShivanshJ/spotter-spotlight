@@ -198,7 +198,10 @@ function buildDomRunner(
   return createDomRunner({
     createDriver: () => options.domDriver ?? createPageControllerDriver(() => ui.container),
     sendStep: (request) => sendDomStep(options.proxyUrl, request, options.fetch),
-    highlightElement: (target, description) => navigator.highlightElement(target, description),
+    highlightElement: (target, description) => {
+      navigator.onComplete(null)
+      navigator.highlightElement(target, description)
+    },
     location: env.location,
     mode: options.mode ?? 'auto',
     now: env.now,
@@ -333,7 +336,10 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       observations.push(...batch)
       rounds += 1
       ui.showWorking()
-      current = await sendQuery(options.proxyUrl, { ...baseQuery, observations: [...observations] })
+      const nextQuery = { ...baseQuery, observations: [...observations] }
+      current = options.fetch
+        ? await sendQuery(options.proxyUrl, nextQuery, { fetchImpl: options.fetch })
+        : await sendQuery(options.proxyUrl, nextQuery)
     }
 
     await handleNonCall(current, baseQuery.query)
@@ -385,8 +391,6 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   }
 
   return async (text: string): Promise<void> => {
-    instance.userSubmitted = true
-    domRunner.cancel()
     ui.showUser(text)
     const historyBefore = conversation.history()
     const match = matchReply(text, conversation.offer())
@@ -402,7 +406,9 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     userSaid(text)
     ui.showWorking()
     try {
-      const response = await sendQuery(options.proxyUrl, body)
+      const response = options.fetch
+        ? await sendQuery(options.proxyUrl, body, { fetchImpl: options.fetch })
+        : await sendQuery(options.proxyUrl, body)
       await dispatch(response, body)
     } catch (err) {
       sayError(transportError(err))
