@@ -882,4 +882,19 @@ describe('live DOM act runner', () => {
     const secondSent = JSON.parse(customFetch.mock.calls[1][1].body as string)
     expect(secondSent).toMatchObject({ type: 'dom_step', goal: 'switch to dark mode', mode: 'do' })
   })
+
+  it('shows the specific dom_step failure reason instead of generic STEP_NOT_FOUND during flow recovery', async () => {
+    const customFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true } as Response)
+      .mockResolvedValueOnce(jsonResponse({ op: 'fail', message: 'The Add Rule button is disabled until you connect a repository.' }))
+    const driver = makeDomDriver({ 0: document.getElementById('one')! })
+
+    spotter.init({ proxyUrl: '/p', fetch: customFetch, domDriver: driver })
+    vi.mocked(sendQuery).mockResolvedValueOnce(navigate([step('#missing', 'Add Rule')]))
+    type('add rule modal')
+
+    await vi.waitFor(() =>
+      expect(bubbles().at(-1)).toBe('The Add Rule button is disabled until you connect a repository.'),
+    )
+  })
 })

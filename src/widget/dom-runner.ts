@@ -48,9 +48,10 @@ export interface DomRunner {
 }
 
 type ActionStep = Extract<DomStepReply, { op: 'click' | 'input' | 'select' | 'scroll' }>
+type ElementState = Record<string, string | null>
 
 type StepExecution =
-  | { ok: true; record: DomStepRecord }
+  | { ok: true; record: DomStepRecord; disabled?: boolean; beforeState?: ElementState; target?: HTMLElement }
   | { ok: false; message: string }
 
 interface ActiveRun {
@@ -211,6 +212,58 @@ function waitToSettle(run: ActiveRun, ms: number): Promise<void> {
   })
 }
 
+const STATE_ATTRS = ['aria-checked', 'aria-selected', 'aria-pressed', 'aria-expanded'] as const
+const ENDS_SENTENCE = /[.!?]$/
+
+function isDisabledElement(el: HTMLElement): boolean {
+  const field = el as HTMLButtonElement | HTMLInputElement | HTMLSelectElement
+  return field.disabled === true || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true'
+}
+
+function elementLabel(el: HTMLElement): string {
+  const label = (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim()
+  return cutText(label, 60)
+}
+
+function disabledHint(el: HTMLElement): string {
+  const direct = (el.getAttribute('title') || el.getAttribute('aria-description') || '').replace(/\s+/g, ' ').trim()
+  if (direct) return cutText(direct, 120)
+  const describedBy = el.getAttribute('aria-describedby')
+  if (!describedBy) return ''
+  const text = describedBy
+    .split(/\s+/)
+    .map(id => el.ownerDocument.getElementById(id)?.textContent?.trim() ?? '')
+    .filter(Boolean)
+    .join(' ')
+  return text ? cutText(text.replace(/\s+/g, ' '), 120) : ''
+}
+
+function readElementState(el: HTMLElement): ElementState {
+  const state: ElementState = {}
+  for (const attr of STATE_ATTRS) state[attr] = el.getAttribute(attr)
+  if ('checked' in el && typeof (el as HTMLInputElement).checked === 'boolean') {
+    state.checked = String((el as HTMLInputElement).checked)
+  }
+  return state
+}
+
+function describeStateChange(before: ElementState, after: ElementState): string {
+  const changes: string[] = []
+  for (const key of Object.keys(before)) {
+    if (before[key] !== after[key] && after[key] !== null) {
+      changes.push(`${key}: ${before[key] ?? 'unset'} → ${after[key]}`)
+    }
+  }
+  return changes.join('; ')
+}
+
+function finishMessage(reply: ActionStep): string {
+  if ('message' in reply && reply.message) return reply.message
+  const base = reply.reason?.trim()
+  if (!base) return 'Done.'
+  return ENDS_SENTENCE.test(base) ? base : `${base}.`
+}
+
 async function performAction(driver: DomDriver, reply: ActionStep): Promise<StepExecution> {
   if (reply.op === 'scroll') {
     const result = await driver.scroll(reply.down)
@@ -224,13 +277,33 @@ async function performAction(driver: DomDriver, reply: ActionStep): Promise<Step
       },
     }
   }
-  if (!driver.getElement(reply.index)) {
+  const element = driver.getElement(reply.index)
+  if (!element) {
     return { ok: false, message: missingElementMessage(reply.index) }
   }
+  if (isDisabledElement(element)) {
+    const label = elementLabel(element)
+    const hint = disabledHint(element)
+    const namePart = label ? ` ("${label}")` : ''
+    const hintPart = hint ? ` (${hint})` : ''
+    return {
+      ok: true,
+      disabled: true,
+      record: {
+        op: reply.op,
+        index: reply.index,
+        ...(reply.reason ? { reason: reply.reason } : {}),
+        result: `❌ Element [${reply.index}]${namePart} is disabled and cannot be interacted with${hintPart}.`,
+      },
+    }
+  }
   if (reply.op === 'click') {
+    const beforeState = readElementState(element)
     const result = await driver.click(reply.index)
     return {
       ok: true,
+      beforeState,
+      target: element,
       record: {
         op: 'click',
         index: reply.index,
@@ -299,15 +372,18 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
     const history: DomStepRecord[] = []
 
     try {
+      let cachedState: DomSnapshot | null = null
       for (let step = 0; step < MAX_DOM_STEPS; step++) {
-        const state = await run.driver.snapshot()
+        const state = cachedState ?? (await run.driver.snapshot())
+        cachedState = null
         if (run.cancelled) return null
+        const beforeUrl = deps.location.href
 
         const request: DomStepRequest = {
           type: 'dom_step',
           goal: goal.goal,
           mode,
-          url: capText(deps.location.href, MAX_URL_CHARS),
+          url: capText(beforeUrl, MAX_URL_CHARS),
           state: capSnapshot(state),
           ...(history.length > 0 ? { history: history.map(capRecord) } : {}),
         }
@@ -329,12 +405,33 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
         const outcome = await performAction(run.driver, reply)
         if (run.cancelled) return null
         if (!outcome.ok) return { ok: false, message: outcome.message }
-        history.push(outcome.record)
 
-        if (step < MAX_DOM_STEPS - 1) {
+        if (step < MAX_DOM_STEPS - 1 || ('doneAfter' in reply && reply.doneAfter === true)) {
           await waitToSettle(run, settleMs)
           if (run.cancelled) return null
         }
+
+        const stateDiff =
+          outcome.beforeState && outcome.target ? describeStateChange(outcome.beforeState, readElementState(outcome.target)) : ''
+        const doneAfter = 'doneAfter' in reply && reply.doneAfter === true && !outcome.disabled
+        if (stateDiff) {
+          outcome.record.result = `Clicked [${reply.op === 'click' ? reply.index : ''}] — state changed: ${stateDiff}`
+          if (doneAfter) return { ok: true, message: finishMessage(reply) }
+        } else if (reply.op === 'click' && !outcome.disabled) {
+          const afterState = await run.driver.snapshot()
+          if (run.cancelled) return null
+          cachedState = afterState
+          const changed = afterState.content !== state.content || deps.location.href !== beforeUrl
+          if (!changed) {
+            outcome.record.result = `${outcome.record.result} (no visible DOM change — control may be disabled, already active, or require a prerequisite)`
+          } else if (doneAfter) {
+            return { ok: true, message: finishMessage(reply) }
+          }
+        } else if (doneAfter) {
+          return { ok: true, message: finishMessage(reply) }
+        }
+
+        history.push(outcome.record)
       }
       return { ok: false, message: STEP_LIMIT_MESSAGE }
     } catch (err) {

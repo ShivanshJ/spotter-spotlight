@@ -139,6 +139,12 @@ describe('parseDomStepReply', () => {
       reason: 'Open menu',
     })
     expect(parseDomStepReply({ op: 'click', index: 2 })).toEqual({ op: 'click', index: 2 })
+    expect(parseDomStepReply({ op: 'click', index: 2, doneAfter: true, message: 'Switched to dark mode.' })).toEqual({
+      op: 'click',
+      index: 2,
+      doneAfter: true,
+      message: 'Switched to dark mode.',
+    })
     expect(parseDomStepReply({ op: 'input', index: 1, text: 'hello', reason: 'Enter name' })).toEqual({
       op: 'input',
       index: 1,

@@ -79,7 +79,9 @@ const MAX_ROUTE_DEPTH = 3
 const PREFIX_MIN_LENGTH = 4
 const PREFIX_STRENGTH = 0.6
 const STRONG_MATCH_SCORE = 4
+const STRONG_PAGE_SCORE = 8
 const MIN_RELATIVE_SCORE = 0.5
+const MIN_RELATIVE_PAGE_SCORE = 0.4
 
 const WEIGHT_PAGE_TITLE = 5
 const WEIGHT_PAGE_KEYWORDS = 4
@@ -222,19 +224,21 @@ function collectMatchedPages(view: View, terms: string[], collector: Collector):
   const scored = view.graph.pages.flatMap((page, index) => {
     const matchedControls = rankControls(page.elements ?? [], terms)
     const controlScore = matchedControls[0]?.score ?? 0
+    const controlFloor = controlScore >= STRONG_MATCH_SCORE ? controlScore * MIN_RELATIVE_SCORE : 0
+    const controls = matchedControls.filter(c => c.score >= controlFloor).slice(0, MAX_MATCHED_CONTROLS).map(c => c.element)
     const score = scorePageFields(page, terms) + controlScore
-    return score > 0
-      ? [{ page, index, score, controls: matchedControls.slice(0, MAX_MATCHED_CONTROLS).map(c => c.element) }]
-      : []
+    return score > 0 ? [{ page, index, score, controls }] : []
   })
-  const top = scored
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, MAX_MATCHED_PAGES)
+  if (scored.length === 0) return 0
+  scored.sort((a, b) => b.score - a.score || a.index - b.index)
+  const topScore = scored[0].score
+  const pageFloor = topScore >= STRONG_PAGE_SCORE ? topScore * MIN_RELATIVE_PAGE_SCORE : 0
+  const top = scored.filter(item => item.score >= pageFloor).slice(0, MAX_MATCHED_PAGES)
   for (const item of top) {
     addPage(collector, item.page, item.controls)
     collectRouteSurfaces(view, item.page, collector)
   }
-  return top[0]?.score ?? 0
+  return topScore
 }
 
 type SurfaceCandidate = {

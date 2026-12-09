@@ -65,7 +65,10 @@ const noisyAppGraph = parseGraph({
       path: '/d-2',
       title: 'Google Docs Clone',
       description: 'View and edit documents',
-      elements: [{ id: 'file_button', label: 'File', role: 'button' }],
+      elements: [
+        { id: 'file_button', label: 'File', role: 'button' },
+        { id: 'doc_tabs_add', label: 'doc-tabs-add', role: 'button' },
+      ],
     },
     {
       path: '/puzzle',
@@ -162,6 +165,14 @@ describe('retrieveGraphSlice (pruned JSON sub-graph)', () => {
     expect(serialized).not.toContain('update_policy')
     expect(serialized).not.toContain('"selector":')
     expect(serialized).not.toContain('Sidebar.tsx')
+  })
+
+  it('prunes weak partial page matches like Google Docs Clone when a strong page match exists', () => {
+    const view = buildView(noisyAppGraph, { url: 'https://app.com/rules' })
+    const slice = retrieveGraphSlice(view, runnableActions(view), 'add rule')
+
+    expect(slice?.pages.map(p => p.path)).toEqual(['/rules'])
+    expect(slice?.pages[0].elements?.map(e => e.id)).toEqual(['create_policy_cta'])
   })
 
   it('returns matching page, control, app shell link edge, matching action, and trailing current', () => {

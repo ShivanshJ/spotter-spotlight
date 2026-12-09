@@ -47,10 +47,14 @@ DOM_STEP_PROMPT = (
     "Interactive controls are marked with [index] (for example [3]<button>Save</button>).\n"
     "\n"
     "Respond with a single JSON object, exactly one of:\n"
-    '- {"op":"click","index":<int>,"reason":"<short reason>"} to click an element\n'
-    '- {"op":"input","index":<int>,"text":"<value>","reason":"<short reason>"} to type into an input or textarea\n'
-    '- {"op":"select","index":<int>,"option":"<visible label or value>","reason":"<short reason>"} '
-    "to choose an option in a <select>\n"
+    '- {"op":"click","index":<int>,"reason":"<short reason>",'
+    '"doneAfter"?:true,"message"?:"<short completion sentence>"} '
+    'to click an element (set "doneAfter":true with "message" when this click completes the goal, '
+    "such as selecting a theme option or submitting a form)\n"
+    '- {"op":"input","index":<int>,"text":"<value>","reason":"<short reason>","doneAfter"?:true,"message"?:"..."} '
+    "to type into an input or textarea\n"
+    '- {"op":"select","index":<int>,"option":"<visible label or value>","reason":"<short reason>",'
+    '"doneAfter"?:true,"message"?:"..."} to choose an option in a <select>\n'
     '- {"op":"scroll","down":true|false,"reason":"<short reason>"} '
     "to scroll the page down or up when the target is off-screen\n"
     '- {"op":"highlight","index":<int>,"message":"<one short sentence>"} '
@@ -65,12 +69,15 @@ DOM_STEP_PROMPT = (
     "- Take one concrete step toward the user's goal, using the prior step history "
     "to avoid repeating failed or already-completed steps.\n"
     '- When mode is "do", perform the UI steps needed to complete the goal, '
-    'then return "done" once the page reflects completion.\n'
+    'then return "done" once the page reflects completion (or set "doneAfter":true on the final step).\n'
     "- If the target control already reflects the desired state "
     "(e.g. aria-checked=true, aria-selected=true, aria-pressed=true, checked) "
     "or a prior step already clicked the target control and succeeded, "
     'return "done" immediately. Never repeat the same click on an element that just succeeded, '
     "and never toggle back and forth between sibling options.\n"
+    '- When returning "fail", explain the specific reason visible in the snapshot or prior step results '
+    "(for example, that a button is disabled or requires selecting an item first, "
+    "or that clicking it did not open a dialog).\n"
     '- When mode is "locate", return "highlight" on the target control rather than clicking '
     "destructive or final controls; only click a menu, tab, or dropdown opener "
     "if the target control is hidden behind one.\n"
@@ -201,11 +208,21 @@ def _reason_of(raw: dict[str, Any]) -> dict[str, str]:
     return {"reason": reason} if reason else {}
 
 
+def _done_after_of(raw: dict[str, Any]) -> dict[str, Any]:
+    if raw.get("doneAfter") is not True:
+        return {}
+    extra: dict[str, Any] = {"doneAfter": True}
+    message = _capped_text(raw.get("message"), _MAX_MESSAGE_CHARS)
+    if message:
+        extra["message"] = message
+    return extra
+
+
 def _parse_click_reply(raw: dict[str, Any]) -> DomStepReply:
     index = _non_negative_int(raw.get("index"))
     if index is None:
         return _fail_reply()
-    return {"op": "click", "index": index, **_reason_of(raw)}  # type: ignore[return-value]
+    return {"op": "click", "index": index, **_reason_of(raw), **_done_after_of(raw)}  # type: ignore[return-value]
 
 
 def _parse_input_reply(raw: dict[str, Any]) -> DomStepReply:
@@ -218,6 +235,7 @@ def _parse_input_reply(raw: dict[str, Any]) -> DomStepReply:
         "index": index,
         "text": cut_text(text, _MAX_INPUT_TEXT_CHARS),
         **_reason_of(raw),
+        **_done_after_of(raw),
     }
 
 
@@ -226,7 +244,13 @@ def _parse_select_reply(raw: dict[str, Any]) -> DomStepReply:
     option = _capped_text(raw.get("option"), _MAX_OPTION_CHARS)
     if index is None or not option:
         return _fail_reply()
-    return {"op": "select", "index": index, "option": option, **_reason_of(raw)}  # type: ignore[return-value]
+    return {  # type: ignore[return-value]
+        "op": "select",
+        "index": index,
+        "option": option,
+        **_reason_of(raw),
+        **_done_after_of(raw),
+    }
 
 
 def _parse_scroll_reply(raw: dict[str, Any]) -> DomStepReply:

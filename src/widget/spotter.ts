@@ -12,6 +12,7 @@ import { createActionRegistry, type ActionRegistry, type BrowserAction } from '.
 import { createConversation, matchReply } from './conversation'
 import { executeCall, isSafeRelativeUrl, type RequestRunnerOptions } from './request-runner'
 import {
+  INVALID_DOM_STEP_REPLY,
   MAX_TOOL_ROUNDS,
   type ActReply,
   type AgentQuery,
@@ -74,8 +75,9 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       const navigator = new NavigatorController()
       const ui = createUI()
       const activeFlow: ActiveFlow = {}
-      const domRunner = buildDomRunner(options, { navigator, ui }, env)
-      const runner = buildRunner(options, { navigator, ui, activeFlow, domRunner }, env)
+      const lastDomStep: { reply: DomStepReply | null } = { reply: null }
+      const domRunner = buildDomRunner(options, { navigator, ui, lastDomStep }, env)
+      const runner = buildRunner(options, { navigator, ui, activeFlow, domRunner, lastDomStep }, env)
       instance = { ui, navigator, runner, domRunner, location: env.location, activeFlow, userSubmitted: false }
       document.body.appendChild(ui.container)
 
@@ -104,25 +106,39 @@ type FlowRecoveryTarget = {
   goal: string
   path: string
   mode: FlowMode
+  lastDomStep: { reply: DomStepReply | null }
+}
+
+type LastDomStep = { reply: DomStepReply | null }
+
+function readLastDomStep(slot: LastDomStep): DomStepReply | null {
+  return slot.reply
 }
 
 async function recoverFlowWithDom(target: FlowRecoveryTarget): Promise<void> {
-  const { domRunner, ui, goal, path, mode } = target
+  const { domRunner, ui, goal, path, mode, lastDomStep } = target
+  lastDomStep.reply = null
   const outcome = await domRunner.start({
     goal,
     mode: mode === 'guided' ? 'locate' : 'do',
     path,
   })
   if (!outcome) return
-  ui.showMessage(outcome.ok ? outcome.message : STEP_NOT_FOUND)
+  if (outcome.ok) {
+    ui.showMessage(outcome.message)
+    return
+  }
+  const finalStep = readLastDomStep(lastDomStep)
+  const hasSpecificReason = finalStep?.op === 'fail' && finalStep.message !== INVALID_DOM_STEP_REPLY
+  ui.showMessage(hasSpecificReason ? outcome.message : STEP_NOT_FOUND)
 }
 
 function buildRunner(
   options: SpotterInitOptions,
-  parts: Pick<Instance, 'navigator' | 'ui' | 'activeFlow' | 'domRunner'>,
+  parts: Pick<Instance, 'navigator' | 'ui' | 'activeFlow' | 'domRunner'> & { lastDomStep: { reply: DomStepReply | null } },
   env: SpotterEnvironment,
 ): FlowRunner {
-  const { navigator, ui, activeFlow, domRunner } = parts
+  const { navigator, ui, activeFlow, domRunner, lastDomStep } = parts
   const report = safely(options.onFlowEvent)
   const mode = options.mode ?? 'auto'
   return createFlowRunner({
@@ -157,6 +173,7 @@ function buildRunner(
             goal: failedQuery,
             path: currentPathname(env.location.href) || '/',
             mode,
+            lastDomStep,
           })
         } else {
           ui.showMessage(STEP_NOT_FOUND)
@@ -174,10 +191,10 @@ function buildRunner(
 
 function buildDomRunner(
   options: SpotterInitOptions,
-  parts: Pick<Instance, 'navigator' | 'ui'>,
+  parts: Pick<Instance, 'navigator' | 'ui'> & { lastDomStep: { reply: DomStepReply | null } },
   env: SpotterEnvironment,
 ): DomRunner {
-  const { navigator, ui } = parts
+  const { navigator, ui, lastDomStep } = parts
   return createDomRunner({
     createDriver: () => options.domDriver ?? createPageControllerDriver(() => ui.container),
     sendStep: (request) => sendDomStep(options.proxyUrl, request, options.fetch),
@@ -187,6 +204,7 @@ function buildDomRunner(
     now: env.now,
     ...(env.domSettleMs !== undefined ? { settleMs: env.domSettleMs } : {}),
     onStep: (step) => {
+      lastDomStep.reply = step
       const status = domStepWorkingText(step)
       if (status) ui.showWorking(status)
     },

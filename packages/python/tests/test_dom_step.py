@@ -295,3 +295,13 @@ async def test_decide_dom_step_stops_repeat_click_and_oscillation_loops():
     )
     osc_answer = await decide_dom_step(osc_client, DomStepInput(request=osc_req, model="m"))
     assert osc_answer["reply"] == {"op": "done", "message": "Select Dark."}
+
+    parsed = parse_dom_step_reply(
+        {"op": "click", "index": 2, "doneAfter": True, "message": "Switched to dark mode."}
+    )
+    assert parsed == {
+        "op": "click",
+        "index": 2,
+        "doneAfter": True,
+        "message": "Switched to dark mode.",
+    }

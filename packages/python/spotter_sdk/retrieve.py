@@ -25,7 +25,9 @@ _MAX_ROUTE_DEPTH = 3
 _PREFIX_MIN_LENGTH = 4
 _PREFIX_STRENGTH = 0.6
 _STRONG_MATCH_SCORE = 4.0
+_STRONG_PAGE_SCORE = 8.0
 _MIN_RELATIVE_SCORE = 0.5
+_MIN_RELATIVE_PAGE_SCORE = 0.4
 
 _WEIGHT_PAGE_TITLE = 5
 _WEIGHT_PAGE_KEYWORDS = 4
@@ -214,15 +216,21 @@ def _collect_matched_pages(view: GraphView, terms: list[str], collector: _Collec
     for index, page in enumerate(view.graph.pages):
         matched_controls = _rank_controls(page.elements or [], terms)
         control_score = matched_controls[0].score if matched_controls else 0.0
+        control_floor = control_score * _MIN_RELATIVE_SCORE if control_score >= _STRONG_MATCH_SCORE else 0.0
+        controls = [c.element for c in matched_controls if c.score >= control_floor][:_MAX_MATCHED_CONTROLS]
         score = _score_page_fields(page, terms) + control_score
         if score > 0:
-            scored.append((score, index, page, [c.element for c in matched_controls[:_MAX_MATCHED_CONTROLS]]))
+            scored.append((score, index, page, controls))
+    if not scored:
+        return 0.0
     scored.sort(key=lambda item: (-item[0], item[1]))
-    top = scored[:_MAX_MATCHED_PAGES]
+    top_score = scored[0][0]
+    page_floor = top_score * _MIN_RELATIVE_PAGE_SCORE if top_score >= _STRONG_PAGE_SCORE else 0.0
+    top = [item for item in scored if item[0] >= page_floor][:_MAX_MATCHED_PAGES]
     for _, _, page, controls in top:
         _add_page(collector, page, controls)
         _collect_route_surfaces(view, page, collector)
-    return top[0][0] if top else 0.0
+    return top_score
 
 
 def _collect_matched_surfaces(

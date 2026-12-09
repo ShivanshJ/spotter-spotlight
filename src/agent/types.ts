@@ -3,6 +3,7 @@ import type { GraphAction, HttpMethod } from '../graph/schema'
 export const MAX_TURNS = 6
 export const MAX_TOOL_ROUNDS = 5
 export const MAX_DOM_STEPS = 6
+export const INVALID_DOM_STEP_REPLY = 'Could not determine the next UI step.'
 
 export type FieldValue = string | number | boolean
 export type ActMode = 'do' | 'locate'
@@ -94,9 +95,9 @@ export type DomStepRequest = {
 }
 
 export type DomStepReply =
-  | { op: 'click'; index: number; reason?: string }
-  | { op: 'input'; index: number; text: string; reason?: string }
-  | { op: 'select'; index: number; option: string; reason?: string }
+  | { op: 'click'; index: number; reason?: string; doneAfter?: boolean; message?: string }
+  | { op: 'input'; index: number; text: string; reason?: string; doneAfter?: boolean; message?: string }
+  | { op: 'select'; index: number; option: string; reason?: string; doneAfter?: boolean; message?: string }
   | { op: 'scroll'; down: boolean; reason?: string }
   | { op: 'highlight'; index: number; message: string }
   | { op: 'done'; message: string }

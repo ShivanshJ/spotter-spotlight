@@ -120,6 +120,8 @@ class DomStepClickReply(TypedDict):
     op: Literal["click"]
     index: int
     reason: NotRequired[str]
+    doneAfter: NotRequired[bool]
+    message: NotRequired[str]
 
 
 class DomStepInputReply(TypedDict):
@@ -127,6 +129,8 @@ class DomStepInputReply(TypedDict):
     index: int
     text: str
     reason: NotRequired[str]
+    doneAfter: NotRequired[bool]
+    message: NotRequired[str]
 
 
 class DomStepSelectReply(TypedDict):
@@ -134,6 +138,8 @@ class DomStepSelectReply(TypedDict):
     index: int
     option: str
     reason: NotRequired[str]
+    doneAfter: NotRequired[bool]
+    message: NotRequired[str]
 
 
 class DomStepScrollReply(TypedDict):

@@ -555,3 +555,94 @@ describe('hard step cap, cancellation, and settle delay', () => {
     })
   })
 })
+
+describe('DomRunner state feedback, disabled detection, and doneAfter', () => {
+  it('detects disabled controls without clicking and reports the disabled hint to the planner', async () => {
+    const h = build()
+    const disabledBtn = h.elements[1] as HTMLButtonElement
+    disabledBtn.textContent = 'Add Rule'
+    disabledBtn.disabled = true
+    disabledBtn.title = 'Connect a repository first'
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'click', index: 1, reason: 'Open Add Rule modal' })
+      .mockResolvedValueOnce({ op: 'fail', message: 'The Add Rule button is disabled until you connect a repository.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'add rule modal', mode: 'do' })
+
+    expect(h.driver.click).not.toHaveBeenCalled()
+    expect(outcome).toEqual({
+      ok: false,
+      message: 'The Add Rule button is disabled until you connect a repository.',
+    })
+    const history = h.sendStep.mock.calls[1][0].history ?? []
+    expect(history[0].result).toContain('disabled')
+    expect(history[0].result).toContain('Connect a repository first')
+  })
+
+  it('reports post-click aria-checked transitions instead of stale pre-click text', async () => {
+    const h = build()
+    const darkRadio = h.elements[0]
+    darkRadio.textContent = 'Dark'
+    darkRadio.setAttribute('role', 'radio')
+    darkRadio.setAttribute('aria-checked', 'false')
+    h.driver.click.mockImplementationOnce(async () => {
+      darkRadio.setAttribute('aria-checked', 'true')
+      return '✅ Clicked element ([0]<button role=radio aria-checked=false>Dark />).'
+    })
+    h.driver.snapshot
+      .mockResolvedValueOnce(makeSnapshot('[0]<button role=radio aria-checked=false>Dark</button>'))
+      .mockResolvedValueOnce(makeSnapshot('[0]<button role=radio aria-checked=true>Dark</button>'))
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Select Dark' })
+      .mockResolvedValueOnce({ op: 'done', message: 'Switched to dark mode.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Switch to dark mode', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Switched to dark mode.' })
+    const history = h.sendStep.mock.calls[1][0].history ?? []
+    expect(history[0].result).toContain('aria-checked: false → true')
+  })
+
+  it('finishes immediately without another LLM call when doneAfter is true and state changes', async () => {
+    const h = build()
+    const darkRadio = h.elements[0]
+    darkRadio.setAttribute('aria-checked', 'false')
+    h.driver.click.mockImplementationOnce(async () => {
+      darkRadio.setAttribute('aria-checked', 'true')
+      return 'Clicked [0]'
+    })
+    h.sendStep.mockResolvedValueOnce({
+      op: 'click',
+      index: 0,
+      reason: 'Select Dark',
+      doneAfter: true,
+      message: 'Switched to dark mode.',
+    })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'Switch to dark mode', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Switched to dark mode.' })
+    expect(h.sendStep).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not finish early on doneAfter when clicking caused no DOM or state change', async () => {
+    const h = build()
+    const sameSnap = makeSnapshot('[0]<button>Add Rule</button>')
+    h.driver.snapshot.mockResolvedValue(sameSnap)
+    h.sendStep
+      .mockResolvedValueOnce({
+        op: 'click',
+        index: 0,
+        reason: 'Open modal',
+        doneAfter: true,
+        message: 'Opened modal.',
+      })
+      .mockResolvedValueOnce({ op: 'fail', message: 'Clicking Add Rule did not open a modal.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'add rule modal', mode: 'do' })
+
+    expect(h.sendStep).toHaveBeenCalledTimes(2)
+    expect(outcome).toEqual({ ok: false, message: 'Clicking Add Rule did not open a modal.' })
+    expect(h.sendStep.mock.calls[1][0].history?.[0].result).toContain('no visible DOM change')
+  })
+})
