@@ -9,6 +9,7 @@ export type AgentRequest = {
   system: string
   history: Turn[]
   message: string
+  context?: string
   observations?: ToolObservation[]
   timeoutMs?: number
 }
@@ -19,13 +20,14 @@ export type AgentCallResult = {
 
 export async function askAgentDetailed(client: ChatClient, request: AgentRequest): Promise<AgentCallResult> {
   try {
+    const userContent = request.context ? `${request.context}\n\nUser request:\n${request.message}` : request.message
     const { data, usage } = await completeJsonWithUsage(client, {
       model: request.model,
       timeoutMs: request.timeoutMs,
       messages: [
         { role: 'system', content: request.system },
         ...request.history.map(turn => ({ role: turn.role, content: turn.text })),
-        { role: 'user', content: request.message },
+        { role: 'user', content: userContent },
         ...observationMessages(request.observations ?? []),
       ],
     })

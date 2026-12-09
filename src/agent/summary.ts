@@ -6,6 +6,8 @@ import { currentContext, currentPage, pageContext, pathOfPattern, type View } fr
 
 const MAX_CONTROLS = 40
 const MAX_LISTED_PAGES = 5
+export const COMPACT_PAGE_THRESHOLD = 25
+export const COMPACT_CONTROL_THRESHOLD = 150
 
 function quoted(text: string): string {
   return JSON.stringify(inline(text))
@@ -18,9 +20,9 @@ function controlText(element: GraphElement, pagePaths: Set<string>): string {
   return `${element.id} ${quoted(element.label)} (${element.role ?? 'element'}${target}${opens})${description ? `: ${description}` : ''}`
 }
 
-// What the control lists need: the pages in the view (an arrow only points at one), and the ids of
-// the controls click actions press, by the page path or surface id that holds them.
-type Listing = { pagePaths: Set<string>; pressed: Map<string, Set<string>> }
+// What the control lists need: the pages in the view (an arrow only points at one), the ids of
+// the controls click actions press, and whether inline controls are rendered.
+type Listing = { pagePaths: Set<string>; pressed: Map<string, Set<string>>; includeControls: boolean }
 
 // Where each runnable click action's control is pressed for this request: in a surface, on the page
 // it goes to first, or on the user's page.
@@ -46,7 +48,7 @@ function listedControls(elements: GraphElement[], pressed: Set<string>): GraphEl
 
 // `holder` is the page path or surface id the elements belong to.
 function controlsLine(elements: GraphElement[], holder: string, listing: Listing): string[] {
-  if (elements.length === 0) return []
+  if (!listing.includeControls || elements.length === 0) return []
   const listed = listedControls(elements, listing.pressed.get(holder) ?? new Set())
   const shown = listed.map(e => controlText(e, listing.pagePaths))
   const more = elements.length > listed.length ? [`+${elements.length - listed.length} more`] : []
@@ -141,8 +143,37 @@ function userLine(view: View, hereSurfaces: string[]): string {
   return `\n\nUser is on: ${path}${title}${here}`
 }
 
-export function summarizeView(view: View, actions: GraphAction[]): string {
-  const listing = { pagePaths: new Set(view.graph.pages.map(p => p.path)), pressed: pressedControls(view, actions) }
+function visibleSurfaces(view: View): Surface[] {
+  const seen = new Set<string>()
+  for (const page of view.graph.pages) {
+    for (const surface of surfacesOn(pageContext(view, page))) seen.add(surface.id)
+  }
+  return view.graph.surfaces.filter(surface => seen.has(surface.id))
+}
+
+function totalVisibleControls(view: View): number {
+  const pageControls = view.graph.pages.reduce((sum, page) => sum + (page.elements?.length ?? 0), 0)
+  const surfaceControls = visibleSurfaces(view).reduce((sum, surface) => sum + surface.elements.length, 0)
+  return pageControls + surfaceControls
+}
+
+export function hasTruncatedControls(view: View): boolean {
+  return (
+    view.graph.pages.some(page => (page.elements?.length ?? 0) > MAX_CONTROLS) ||
+    visibleSurfaces(view).some(surface => surface.elements.length > MAX_CONTROLS)
+  )
+}
+
+export function shouldUseCompactSummary(view: View): boolean {
+  return view.graph.pages.length > COMPACT_PAGE_THRESHOLD || totalVisibleControls(view) > COMPACT_CONTROL_THRESHOLD
+}
+
+function renderSummary(view: View, actions: GraphAction[], includeControls: boolean): string {
+  const listing: Listing = {
+    pagePaths: new Set(view.graph.pages.map(p => p.path)),
+    pressed: includeControls ? pressedControls(view, actions) : new Map(),
+    includeControls,
+  }
   const pageText = view.graph.pages.flatMap(p => pageLines(p, listing)).join('\n') || '  (none)'
   const recordPages = recordPagesSection(view, actions)
   const { lines: surfaceText, shownIds } = sharedSection(view, listing)
@@ -150,4 +181,12 @@ export function summarizeView(view: View, actions: GraphAction[]): string {
   const actionText = actions.map(a => actionLine(a, view)).join('\n') || '  (none)'
   const hereSurfaces = directSurfacesHere(view, shownIds)
   return `${appLine(view)}Pages:\n${pageText}\n\n${recordPages}${shared}Actions:\n${actionText}${userLine(view, hereSurfaces)}`
+}
+
+export function summarizeView(view: View, actions: GraphAction[]): string {
+  return renderSummary(view, actions, true)
+}
+
+export function summarizeCompactView(view: View, actions: GraphAction[]): string {
+  return renderSummary(view, actions, false)
 }

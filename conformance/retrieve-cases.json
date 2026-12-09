@@ -1,0 +1,199 @@
+[
+  {
+    "name": "dark mode from dashboard retrieves matching page, control, shell link, route, and request action",
+    "graph": {
+      "version": "1",
+      "pages": [
+        { "path": "/dashboard", "title": "Dashboard", "description": "Overview of your workspace" },
+        { "path": "/settings", "title": "Settings", "description": "Account settings hub" },
+        {
+          "path": "/settings/appearance",
+          "title": "Appearance",
+          "description": "Choose the application theme",
+          "parent": "/settings",
+          "elements": [
+            { "id": "light_theme", "label": "Light", "role": "button", "description": "Set the application theme to light" },
+            { "id": "dark_theme", "label": "Dark", "role": "button", "description": "Set the application theme to dark" }
+          ]
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "app_shell",
+          "description": "Global navigation sidebar",
+          "elements": [
+            { "id": "dashboard_link", "label": "Dashboard", "role": "link", "to": "/dashboard" },
+            { "id": "settings_link", "label": "Settings", "role": "link", "to": "/settings" }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "set_theme",
+          "description": "Set the application theme",
+          "run": "request",
+          "request": { "method": "PATCH", "url": "/api/theme" },
+          "params": { "theme": { "type": "string", "enum": ["light", "dark"], "description": "Target color theme" } },
+          "required": ["theme"]
+        },
+        {
+          "name": "delete_workspace",
+          "description": "Permanently delete the workspace",
+          "run": "request",
+          "request": { "method": "DELETE", "url": "/api/workspace" },
+          "confirm": true
+        }
+      ]
+    },
+    "url": "https://app.com/dashboard",
+    "query": "Turn on dark mode",
+    "expected": {
+      "matches": [
+        {
+          "page": {
+            "path": "/settings/appearance",
+            "title": "Appearance",
+            "description": "Choose the application theme",
+            "parent": "/settings"
+          },
+          "controls": [
+            {
+              "id": "dark_theme",
+              "label": "Dark",
+              "role": "button",
+              "description": "Set the application theme to dark"
+            }
+          ],
+          "surfaces": [
+            {
+              "id": "app_shell",
+              "description": "Global navigation sidebar",
+              "controls": [
+                { "id": "settings_link", "label": "Settings", "role": "link", "to": "/settings" }
+              ]
+            }
+          ],
+          "route_from_current": [
+            { "label": "Settings", "to": "/settings" },
+            { "label": "Appearance", "to": "/settings/appearance" }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "name": "set_theme",
+          "description": "Set the application theme",
+          "run": "request",
+          "readOnly": false,
+          "params": {
+            "theme": { "type": "string", "enum": ["light", "dark"], "description": "Target color theme" }
+          },
+          "required": ["theme"]
+        }
+      ]
+    }
+  },
+  {
+    "name": "opened surface opener chain from projects to billing on canonical graph",
+    "url": "https://app.com/projects",
+    "query": "billing",
+    "expected": {
+      "matches": [
+        {
+          "page": {
+            "path": "/settings/billing",
+            "title": "Billing",
+            "description": "Manage subscription and payment",
+            "keywords": ["pay", "upgrade"],
+            "parent": "/settings"
+          },
+          "controls": [],
+          "surfaces": [
+            {
+              "id": "app_shell",
+              "description": "Sidebar",
+              "controls": [
+                { "id": "account", "label": "Account", "role": "button", "opens": "account_menu" }
+              ]
+            },
+            {
+              "id": "account_menu",
+              "controls": [
+                { "id": "billing_item", "label": "Billing", "role": "menuitem", "to": "/settings/billing" }
+              ]
+            }
+          ],
+          "route_from_current": [
+            { "label": "Account", "opens": "account_menu" },
+            { "label": "Billing", "to": "/settings/billing" }
+          ]
+        },
+        {
+          "page": {
+            "path": "/settings",
+            "title": "Settings",
+            "description": "Account settings hub"
+          },
+          "controls": [
+            { "id": "billing_tab", "label": "Billing", "role": "tab", "to": "/settings/billing" }
+          ],
+          "surfaces": [],
+          "route_from_current": [
+            { "label": "Settings", "to": "/settings" }
+          ]
+        }
+      ],
+      "actions": []
+    }
+  },
+  {
+    "name": "log out matches opened surface on current page and runnable click action",
+    "url": "https://app.com/settings",
+    "query": "log out",
+    "expected": {
+      "matches": [
+        {
+          "page": {
+            "path": "/settings",
+            "title": "Settings",
+            "description": "Account settings hub"
+          },
+          "controls": [],
+          "surfaces": [
+            {
+              "id": "app_shell",
+              "description": "Sidebar",
+              "controls": [
+                { "id": "account", "label": "Account", "role": "button", "opens": "account_menu" }
+              ]
+            },
+            {
+              "id": "account_menu",
+              "controls": [
+                { "id": "log_out", "label": "Log out", "role": "menuitem" }
+              ]
+            }
+          ],
+          "route_from_current": []
+        }
+      ],
+      "actions": [
+        {
+          "name": "log_out",
+          "description": "Log out of your account",
+          "run": "click",
+          "element": "log_out"
+        }
+      ]
+    }
+  },
+  {
+    "name": "unrelated query returns empty matches and actions",
+    "url": "https://app.com/settings",
+    "query": "weather in tokyo",
+    "expected": {
+      "matches": [],
+      "actions": []
+    }
+  }
+]

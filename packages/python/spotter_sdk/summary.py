@@ -12,6 +12,8 @@ from .view import GraphView, current_context, current_page, page_context, path_o
 
 _MAX_CONTROLS = 40
 _MAX_LISTED_PAGES = 5
+COMPACT_PAGE_THRESHOLD = 25
+COMPACT_CONTROL_THRESHOLD = 150
 _ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
 _MAX_ARRAY_INDEX = 2**32 - 2
 
@@ -40,11 +42,12 @@ def _control_text(element: GraphElement, page_paths: set[str]) -> str:
 
 @dataclass
 class _Listing:
-    """What the control lists need: the pages in the view (an arrow only points at one), and the ids of
-    the controls click actions press, by the page path or surface id that holds them."""
+    """What the control lists need: the pages in the view (an arrow only points at one), the ids of
+    the controls click actions press, and whether inline controls are rendered."""
 
     page_paths: set[str]
     pressed: dict[str, set[str]]
+    include_controls: bool = True
 
 
 def _pressed_controls(view: GraphView, actions: list[GraphAction]) -> dict[str, set[str]]:
@@ -73,7 +76,7 @@ def _listed_controls(elements: list[GraphElement], pressed: set[str]) -> list[Gr
 
 def _controls_line(elements: list[GraphElement], holder: str, listing: _Listing) -> list[str]:
     """``holder`` is the page path or surface id the elements belong to."""
-    if not elements:
+    if not listing.include_controls or not elements:
         return []
     listed = _listed_controls(elements, listing.pressed.get(holder, set()))
     shown = [_control_text(e, listing.page_paths) for e in listed]
@@ -183,8 +186,30 @@ def _user_line(view: GraphView, here_surfaces: list[str]) -> str:
     return f"\n\nUser is on: {path}{title}{here}"
 
 
-def summarize_view(view: GraphView, actions: list[GraphAction]) -> str:
-    listing = _Listing({p.path for p in view.graph.pages}, _pressed_controls(view, actions))
+def _visible_surfaces(view: GraphView) -> list[Surface]:
+    seen = {surface.id for page in view.graph.pages for surface in surfaces_on(page_context(view, page))}
+    return [surface for surface in view.graph.surfaces if surface.id in seen]
+
+
+def _total_visible_controls(view: GraphView) -> int:
+    page_controls = sum(len(page.elements or []) for page in view.graph.pages)
+    surface_controls = sum(len(surface.elements) for surface in _visible_surfaces(view))
+    return page_controls + surface_controls
+
+
+def has_truncated_controls(view: GraphView) -> bool:
+    return any(len(page.elements or []) > _MAX_CONTROLS for page in view.graph.pages) or any(
+        len(surface.elements) > _MAX_CONTROLS for surface in _visible_surfaces(view)
+    )
+
+
+def should_use_compact_summary(view: GraphView) -> bool:
+    return len(view.graph.pages) > COMPACT_PAGE_THRESHOLD or _total_visible_controls(view) > COMPACT_CONTROL_THRESHOLD
+
+
+def _render_summary(view: GraphView, actions: list[GraphAction], include_controls: bool) -> str:
+    pressed = _pressed_controls(view, actions) if include_controls else {}
+    listing = _Listing({p.path for p in view.graph.pages}, pressed, include_controls)
     page_text = "\n".join(line for p in view.graph.pages for line in _page_lines(p, listing)) or "  (none)"
     record_pages = _record_pages_section(view, actions)
     surface_text, shown_ids = _shared_section(view, listing)
@@ -193,3 +218,11 @@ def summarize_view(view: GraphView, actions: list[GraphAction]) -> str:
     here_surfaces = _direct_surfaces_here(view, shown_ids)
     user = _user_line(view, here_surfaces)
     return f"{_app_line(view)}Pages:\n{page_text}\n\n{record_pages}{shared}Actions:\n{action_text}{user}"
+
+
+def summarize_view(view: GraphView, actions: list[GraphAction]) -> str:
+    return _render_summary(view, actions, True)
+
+
+def summarize_compact_view(view: GraphView, actions: list[GraphAction]) -> str:
+    return _render_summary(view, actions, False)

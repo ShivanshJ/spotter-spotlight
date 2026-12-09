@@ -9,16 +9,17 @@ from typing import Any
 from pydantic import ValidationError
 
 from .actions import runnable_actions
-from .graph import Graph, Page, Param
+from .graph import Graph, GraphAction, Page, Param
 from .js_json import js_stringify
 from .llm_client import DEFAULT_MODEL
 from .model import AgentRequest, ask_agent_detailed
 from .prompt import build_agent_prompt
 from .respond import RespondContext, respond
-from .summary import summarize_view
+from .retrieve import format_graph_slice, retrieve_graph_slice
+from .summary import has_truncated_controls, should_use_compact_summary, summarize_compact_view, summarize_view
 from .text import cut_text
 from .types import MAX_TOOL_ROUNDS, MAX_TURNS, ActionManifest, ToolObservation, Turn
-from .view import build_view
+from .view import GraphView, build_view
 
 _MAX_TURN_CHARS = 2000
 _MAX_OBSERVATION_CHARS = 16_000
@@ -139,17 +140,38 @@ def parse_manifest(raw: Any) -> list[ActionManifest]:
     return [_capped(action) for action in valid[:_MAX_ACTIONS]]
 
 
+def _retrieve_slice_for_turn(
+    view: GraphView, actions: list[GraphAction], request: AgentInput
+) -> dict[str, Any]:
+    """Fall back to the previous user turn when a short follow-up has no lexical hits."""
+    direct = retrieve_graph_slice(view, actions, request.query)
+    if direct["matches"] or direct["actions"]:
+        return direct
+    last_user = next((turn for turn in reversed(request.history) if turn.role == "user"), None)
+    if last_user is None:
+        return direct
+    return retrieve_graph_slice(view, actions, f"{last_user.text} {request.query}")
+
+
 async def answer_message(client: Any, graph: Graph, request: AgentInput) -> dict[str, Any]:
     """The ``Responded`` dict plus ``latencyMs``, ``model``, optional ``usage``/``decision``, and ``path``."""
     started = time.monotonic()
     model = request.model or DEFAULT_MODEL
     view = build_view(graph, request.url, request.allow)
     actions = runnable_actions(view, request.actions)
+    compact = should_use_compact_summary(view)
+    base_summary = summarize_compact_view(view, actions) if compact else summarize_view(view, actions)
+    context = (
+        format_graph_slice(_retrieve_slice_for_turn(view, actions, request))
+        if compact or has_truncated_controls(view)
+        else ""
+    )
     agent_request = AgentRequest(
         model=model,
-        system=build_agent_prompt(summarize_view(view, actions)),
+        system=build_agent_prompt(base_summary),
         history=request.history,
         message=request.query,
+        context=context or None,
         observations=request.observations,
         timeout_ms=request.timeout_ms,
     )

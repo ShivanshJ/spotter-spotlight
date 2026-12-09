@@ -242,6 +242,44 @@ Actions:
 User is on: /settings "Settings" (shared here: app_shell)
 ```
 
+### Targeted graph retrieval
+
+When the per-request view omits or truncates control detail, the endpoint retrieves a small structured slice directly from the view (keeping `spotter.config.json` as the single source of truth) and prepends it to the current user turn — leaving the system prompt and conversation history prefix-cacheable:
+
+- **Small views (≤ 25 pages, ≤ 150 visible controls, no page or surface over 40 controls):** the full summary already contains every control, so no extra retrieval block is sent.
+- **Dense pages or surfaces (> 40 controls on any page or visible surface):** the full summary stays intact, and retrieval searches *all* controls in the view (uncapped) so matching controls cut by `+N more` are surfaced to the model.
+- **Large views (> 25 pages or > 150 visible controls):** the system prompt switches to a compact page index (page paths, titles, descriptions, keywords, surface headers, and runnable actions without inline control lists — still prefix-cacheable before `User is on:`), paired with the retrieved slice for the current request.
+
+For example, when the user is on `/dashboard` and asks “Turn on dark mode,” a retrieval result contains the matching page and control, the route through the app shell, and any matching runnable action:
+
+```json
+{
+  "matches": [{
+    "page": { "path": "/settings/appearance", "title": "Appearance", "description": "Choose the application theme", "parent": "/settings" },
+    "controls": [{ "id": "dark_theme", "label": "Dark", "role": "button", "description": "Set the application theme to dark" }],
+    "surfaces": [{
+      "id": "app_shell",
+      "description": "Global navigation sidebar",
+      "controls": [{ "id": "settings_link", "label": "Settings", "role": "link", "to": "/settings" }]
+    }],
+    "route_from_current": [
+      { "label": "Settings", "to": "/settings" },
+      { "label": "Appearance", "to": "/settings/appearance" }
+    ]
+  }],
+  "actions": [{
+    "name": "set_theme",
+    "description": "Set the application theme",
+    "run": "request",
+    "readOnly": false,
+    "params": { "theme": { "type": "string", "enum": ["light", "dark"], "description": "Target color theme" } },
+    "required": ["theme"]
+  }]
+}
+```
+
+Retrieval matches lexically across page titles, paths, descriptions, keywords, control labels/ids/descriptions, and runnable action names/keywords/descriptions/params/returns, falling back to the previous user turn when a short follow-up has no hits. Because it operates on the already-filtered `View` and `runnableActions`, hidden/filtered pages, unseen links, and unimplemented actions never leak. Every model selection is still validated and executed against the full per-request view. Pinned by `conformance/retrieve-cases.json`.
+
 Only what the user can reach is listed:
 
 - Pages are listed in file order. Each lists at most 40 controls (a surface too), then `+N more`. A control that a listed click action presses (its `element`, on the page or surface where the action resolves for this request) is never cut: when a list is cut, those controls come first, then the rest in file order up to 40. A list that fits keeps file order.
@@ -441,3 +479,4 @@ The `/conformance` directory holds fixtures every SDK must pass. The TypeScript 
 | `respond-cases.json` | How a decision becomes a response |
 | `steps-cases.json` | Navigation steps and breadcrumbs |
 | `query-cases.json` | How a request body's `history` and `actions` are read |
+| `retrieve-cases.json` | Targeted graph slice retrieval (matched pages, controls, surfaces/openers, routes, and runnable actions) |

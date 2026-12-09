@@ -26,20 +26,24 @@ function stepFor(element: GraphElement, path: string | undefined): NavigateStep 
   }
 }
 
-// The controls to press to reach `located`, outermost opener first. A surface that is not found
-// opened, or is opened from itself, ends the chain.
-function controlsTo(context: PageContext, located: Located): GraphElement[] {
-  const chain = [located.element]
+// The located controls to press to reach `located`, outermost opener first. A surface that is not
+// found opened, or is opened from itself, ends the chain.
+export function locatedChain(context: PageContext, located: Located): Located[] {
+  const chain: Located[] = [located]
   const seen = new Set<string>()
   let surface = located.surface
   while (surface && !seen.has(surface.id)) {
     seen.add(surface.id)
     const opener = openerLocated(context, surface.id)
     if (!opener) break
-    chain.unshift(opener.element)
+    chain.unshift(opener)
     surface = opener.surface
   }
   return chain
+}
+
+function controlsTo(context: PageContext, located: Located): GraphElement[] {
+  return locatedChain(context, located).map(item => item.element)
 }
 
 // Every step that leads to a page carries that page's path, so the widget can jump there when a

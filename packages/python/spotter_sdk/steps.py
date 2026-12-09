@@ -61,10 +61,10 @@ def _step_for(element: GraphElement, path: str | None) -> Step:
     return step
 
 
-def _controls_to(context: PageContext, located: Located) -> list[GraphElement]:
-    """The controls to press to reach ``located``, outermost opener first. A surface that is not found
-    opened, or is opened from itself, ends the chain."""
-    chain = [located.element]
+def located_chain(context: PageContext, located: Located) -> list[Located]:
+    """The located controls to press to reach ``located``, outermost opener first. A surface that is not
+    found opened, or is opened from itself, ends the chain."""
+    chain = [located]
     seen: set[str] = set()
     surface = located.surface
     while surface is not None and surface.id not in seen:
@@ -72,9 +72,13 @@ def _controls_to(context: PageContext, located: Located) -> list[GraphElement]:
         opener = opener_located(context, surface.id)
         if opener is None:
             break
-        chain.insert(0, opener.element)
+        chain.insert(0, opener)
         surface = opener.surface
     return chain
+
+
+def _controls_to(context: PageContext, located: Located) -> list[GraphElement]:
+    return [item.element for item in located_chain(context, located)]
 
 
 def _steps_through(context: PageContext, located: Located, path: str | None = None) -> list[Step]:

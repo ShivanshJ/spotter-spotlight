@@ -32,6 +32,19 @@ describe('askAgent', () => {
       ],
     })
   })
+  it('prepends per-turn context to the current user message without altering system or history', async () => {
+    const { create, client } = fakeClient('{"type":"go","page":"/a"}')
+    await askAgent(client, { ...request, context: 'SLICE' })
+    expect(create).toHaveBeenCalledWith({
+      model: 'm',
+      response_format: { type: 'json_object' },
+      temperature: 0,
+      messages: [
+        { role: 'system', content: 'SYS' },
+        { role: 'user', content: 'SLICE\n\nUser request:\nhi' },
+      ],
+    })
+  })
   it('fails with the message when the call throws', async () => {
     expect(await askAgent(fakeClient(new Error('400 bad')).client, request)).toEqual({ type: 'failed', error: '400 bad' })
   })

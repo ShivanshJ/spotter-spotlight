@@ -3,6 +3,7 @@ import { parseGraph } from '../graph/load'
 import { readConformanceJson, loadConformanceGraph, readConformanceText } from '../test-helpers/conformance'
 import { buildView } from './view'
 import { summarizeView } from './summary'
+import { retrieveGraphSlice } from './retrieve'
 import { runnableActions } from './actions'
 import { parseDecision } from './decide'
 import { buildAgentPrompt } from './prompt'
@@ -27,6 +28,15 @@ type ViewCase = {
 }
 type StepsCase = { name: string; graph?: unknown; url?: string; page: string; element?: string; expected: Record<string, unknown> }
 type SummaryCase = { name: string; graph: unknown; url?: string; deny?: string[]; manifest?: ActionManifest[]; expected: string }
+type RetrieveCase = {
+  name: string
+  graph?: unknown
+  url?: string
+  deny?: string[]
+  manifest?: ActionManifest[]
+  query: string
+  expected: unknown
+}
 
 const denying = (deny: string[] | undefined) => (deny ? (p: { path: string }) => !deny.includes(p.path) : undefined)
 
@@ -116,6 +126,17 @@ describe('query conformance', () => {
   for (const c of readConformanceJson<QueryCase[]>('query-cases.json')) {
     it(c.name, () => {
       expect({ history: parseHistory(c.body.history), actions: parseManifest(c.body.actions) }).toEqual(c.expected)
+    })
+  }
+})
+
+describe('retrieve conformance', () => {
+  for (const c of readConformanceJson<RetrieveCase[]>('retrieve-cases.json')) {
+    it(c.name, () => {
+      const graph = c.graph ? parseGraph(c.graph) : loadConformanceGraph()
+      const view = buildView(graph, { url: c.url, allow: denying(c.deny) })
+      const actions = runnableActions(view, c.manifest)
+      expect(retrieveGraphSlice(view, actions, c.query)).toEqual(c.expected)
     })
   }
 })
