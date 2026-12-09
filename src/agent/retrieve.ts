@@ -69,32 +69,30 @@ export type MapSliceOptions = {
   observations?: ToolObservation[]
 }
 
-const MAX_MATCHED_PAGES = 5
-const MAX_MATCHED_SURFACES = 4
-const MAX_MATCHED_CONTROLS = 6
-const MAX_MATCHED_ACTIONS = 6
-const MAX_LISTED_PAGES = 5
-const MAX_OWNING_PAGES = 2
-const MAX_ROUTE_DEPTH = 3
-const PREFIX_MIN_LENGTH = 4
-const PREFIX_STRENGTH = 0.6
-const STRONG_MATCH_SCORE = 4
-const STRONG_PAGE_SCORE = 8
-const MIN_RELATIVE_SCORE = 0.5
-const MIN_RELATIVE_PAGE_SCORE = 0.4
+const LIMITS = {
+  pages: 5,
+  surfaces: 4,
+  controls: 6,
+  actions: 6,
+  listedPages: 5,
+  owningPages: 2,
+  routeDepth: 3,
+} as const
 
-const WEIGHT_PAGE_TITLE = 5
-const WEIGHT_PAGE_KEYWORDS = 4
-const WEIGHT_PAGE_PATH = 3
-const WEIGHT_PAGE_DESCRIPTION = 2
-const WEIGHT_CONTROL_LABEL = 4
-const WEIGHT_CONTROL_ID = 3
-const WEIGHT_CONTROL_DESCRIPTION = 2
-const WEIGHT_ACTION_NAME = 5
-const WEIGHT_ACTION_KEYWORDS = 4
-const WEIGHT_ACTION_DESCRIPTION = 3
-const WEIGHT_ACTION_PARAMS = 2
-const WEIGHT_ACTION_RETURNS = 1
+const SCORING = {
+  prefixMinLength: 4,
+  prefixStrength: 0.6,
+  strongControl: 4,
+  strongPage: 8,
+  relativeControl: 0.5,
+  relativePage: 0.4,
+} as const
+
+const WEIGHT = {
+  page: { title: 5, keywords: 4, path: 3, description: 2 },
+  control: { label: 4, id: 3, description: 2 },
+  action: { name: 5, keywords: 4, description: 3, params: 2, returns: 1 },
+} as const
 
 const STOP_WORDS = new Set([
   'a', 'an', 'the', 'to', 'in', 'on', 'of', 'for', 'is', 'it', 'my', 'me', 'do', 'go',
@@ -104,20 +102,20 @@ const STOP_WORDS = new Set([
   'from', 'into', 'about', 'here', 'there', 'some', 'any', 'turn', 'switch', 'get', 'let',
 ])
 
-type ScoredControl = { element: GraphElement; score: number; index: number }
-type PageBucket = { page: Page; controls: GraphElement[]; seen: Set<string> }
-type SurfaceBucket = { surface: Surface; controls: GraphElement[]; seen: Set<string> }
+const EMPTY_PAGES = new Map<string, Page>()
+
+type Scored = { score: number; index: number }
+type ScoredControl = Scored & { element: GraphElement }
+type ControlBucket<T> = { item: T; controls: GraphElement[]; seen: Set<string> }
 type Collector = {
-  pages: Map<string, PageBucket>
-  surfaces: Map<string, SurfaceBucket>
+  pages: Map<string, ControlBucket<Page>>
+  surfaces: Map<string, ControlBucket<Surface>>
   presence: Map<string, string[]>
-  pagePaths: Set<string>
+  pagesByPath: Map<string, Page>
 }
 
 export function buildMapSlice(view: View, actions: GraphAction[], options: MapSliceOptions): PrunedGraphSlice {
-  if (options.observations && options.observations.length > 0) {
-    return observationSlice(view, actions, options.query)
-  }
+  if (options.observations?.length) return observationSlice(view, actions, options.query)
   const direct = retrieveGraphSlice(view, actions, options.query)
   if (direct) return direct
   const lastUser = [...(options.history ?? [])].reverse().find(turn => turn.role === 'user')
@@ -131,7 +129,12 @@ export function buildMapSlice(view: View, actions: GraphAction[], options: MapSl
 export function retrieveGraphSlice(view: View, actions: GraphAction[], query: string): PrunedGraphSlice | null {
   const terms = queryTerms(query)
   if (terms.length === 0) return null
-  const collector = createCollector(view)
+  const collector: Collector = {
+    pages: new Map(),
+    surfaces: new Map(),
+    presence: surfacePresence(view),
+    pagesByPath: new Map(view.graph.pages.map(p => [p.path, p])),
+  }
   const topPageScore = collectMatchedPages(view, terms, collector)
   collectMatchedSurfaces(view, { terms, topPageScore }, collector)
   const matchedActions = collectMatchedActions(view, actions, { terms, collector })
@@ -151,72 +154,95 @@ function observationSlice(view: View, actions: GraphAction[], query: string): Pr
   if (!direct) return index
   const pagesByPath = new Map(direct.pages.map(p => [p.path, p]))
   const surfacesById = new Map(direct.surfaces.map(s => [s.id, s]))
-  return {
-    ...(index.app ? { app: index.app } : {}),
+  return composeSlice({
+    app: index.app,
     pages: index.pages.map(p => pagesByPath.get(p.path) ?? p),
-    ...(index.record_pages ? { record_pages: index.record_pages } : {}),
+    recordPages: index.record_pages,
     surfaces: index.surfaces.map(s => surfacesById.get(s.id) ?? s),
     actions: index.actions,
-    ...(index.current ? { current: index.current } : {}),
-  }
+    current: index.current,
+  })
 }
 
 function fallbackIndexSlice(view: View, actions: GraphAction[]): PrunedGraphSlice {
   const presence = surfacePresence(view)
-  const app = appSection(view)
-  const pages = view.graph.pages.map(page => toPrunedPage(page, [], new Set()))
-  const recordPages = hasReadApi(actions) ? recordPagesSection(view) : undefined
-  const surfaces = view.graph.surfaces
-    .filter(s => s.elements.length > 0 && presence.has(s.id))
-    .map(s => toPrunedSurface(s, view, { presentOn: presence.get(s.id)!, controls: [], pagePaths: new Set() }))
-  const prunedActions = actions.map(action => toPrunedAction(action, view))
-  const current = currentSection(view, presence)
-  return {
-    ...(app ? { app } : {}),
-    pages,
-    ...(recordPages ? { record_pages: recordPages } : {}),
+  return composeSlice({
+    app: appSection(view),
+    pages: view.graph.pages.map(page => toPrunedPage(page, [], EMPTY_PAGES)),
+    recordPages: hasReadApi(actions) ? recordPagesSection(view) : undefined,
+    surfaces: view.graph.surfaces
+      .filter(s => s.elements.length > 0 && presence.has(s.id))
+      .map(s => toPrunedSurface(s, view, { presentOn: presence.get(s.id)!, controls: [], pagesByPath: EMPTY_PAGES })),
+    actions: actions.map(action => toPrunedAction(action, view)),
+    current: currentSection(view, presence),
+  })
+}
+
+function assembleSlice(
+  view: View,
+  parts: { collector: Collector; actions: GraphAction[]; includeRecordPages: boolean },
+): PrunedGraphSlice {
+  const { collector, actions, includeRecordPages } = parts
+  const surfaces = [...collector.surfaces.values()].map(b =>
+    toPrunedSurface(b.item, view, {
+      presentOn: collector.presence.get(b.item.id) ?? [],
+      controls: b.controls,
+      pagesByPath: collector.pagesByPath,
+    }),
+  )
+  return composeSlice({
+    app: appSection(view),
+    pages: [...collector.pages.values()].map(b => toPrunedPage(b.item, b.controls, collector.pagesByPath)),
+    recordPages: includeRecordPages ? recordPagesSection(view) : undefined,
     surfaces,
-    actions: prunedActions,
-    ...(current ? { current } : {}),
+    actions: actions.map(action => toPrunedAction(action, view)),
+    current: currentSection(view, collector.presence, new Set(surfaces.map(s => s.id))),
+  })
+}
+
+// Keep "current" last so fallback prompts share an identical prefix across navigations.
+function composeSlice(parts: {
+  app?: PrunedGraphSlice['app']
+  pages: PrunedPage[]
+  recordPages?: PrunedPage[]
+  surfaces: PrunedSurface[]
+  actions: PrunedAction[]
+  current?: CurrentLocation
+}): PrunedGraphSlice {
+  return {
+    ...(parts.app ? { app: parts.app } : {}),
+    pages: parts.pages,
+    ...(parts.recordPages ? { record_pages: parts.recordPages } : {}),
+    surfaces: parts.surfaces,
+    actions: parts.actions,
+    ...(parts.current ? { current: parts.current } : {}),
   }
 }
 
-function createCollector(view: View): Collector {
-  return {
-    pages: new Map(),
-    surfaces: new Map(),
-    presence: surfacePresence(view),
-    pagePaths: new Set(view.graph.pages.map(p => p.path)),
+function appendUnique(bucket: ControlBucket<unknown>, controls: GraphElement[]): void {
+  for (const control of controls) {
+    if (bucket.seen.has(control.id)) continue
+    bucket.seen.add(control.id)
+    bucket.controls.push(control)
   }
 }
 
 function addPage(collector: Collector, page: Page, controls: GraphElement[] = []): void {
-  const bucket = collector.pages.get(page.path) ?? { page, controls: [], seen: new Set<string>() }
-  for (const control of controls) {
-    if (bucket.seen.has(control.id)) continue
-    bucket.seen.add(control.id)
-    bucket.controls.push(control)
-  }
+  const bucket = collector.pages.get(page.path) ?? { item: page, controls: [], seen: new Set<string>() }
+  appendUnique(bucket, controls)
   collector.pages.set(page.path, bucket)
 }
 
 function addSurface(collector: Collector, surface: Surface, controls: GraphElement[]): void {
-  const bucket = collector.surfaces.get(surface.id) ?? { surface, controls: [], seen: new Set<string>() }
-  for (const control of controls) {
-    if (bucket.seen.has(control.id)) continue
-    bucket.seen.add(control.id)
-    bucket.controls.push(control)
-  }
+  const bucket = collector.surfaces.get(surface.id) ?? { item: surface, controls: [], seen: new Set<string>() }
+  appendUnique(bucket, controls)
   collector.surfaces.set(surface.id, bucket)
 }
 
 function addLocatedWithOpeners(context: PageContext, located: Located, collector: Collector): void {
   for (const item of locatedChain(context, located)) {
-    if (item.surface) {
-      addSurface(collector, item.surface, [item.element])
-    } else {
-      addPage(collector, context.page, [item.element])
-    }
+    if (item.surface) addSurface(collector, item.surface, [item.element])
+    else addPage(collector, context.page, [item.element])
   }
 }
 
@@ -224,29 +250,20 @@ function collectMatchedPages(view: View, terms: string[], collector: Collector):
   const scored = view.graph.pages.flatMap((page, index) => {
     const matchedControls = rankControls(page.elements ?? [], terms)
     const controlScore = matchedControls[0]?.score ?? 0
-    const controlFloor = controlScore >= STRONG_MATCH_SCORE ? controlScore * MIN_RELATIVE_SCORE : 0
-    const controls = matchedControls.filter(c => c.score >= controlFloor).slice(0, MAX_MATCHED_CONTROLS).map(c => c.element)
+    const controlFloor = relativeFloor(controlScore, SCORING.strongControl, SCORING.relativeControl)
+    const controls = matchedControls.filter(c => c.score >= controlFloor).slice(0, LIMITS.controls).map(c => c.element)
     const score = scorePageFields(page, terms) + controlScore
     return score > 0 ? [{ page, index, score, controls }] : []
   })
   if (scored.length === 0) return 0
-  scored.sort((a, b) => b.score - a.score || a.index - b.index)
+  scored.sort(byScoreDesc)
   const topScore = scored[0].score
-  const pageFloor = topScore >= STRONG_PAGE_SCORE ? topScore * MIN_RELATIVE_PAGE_SCORE : 0
-  const top = scored.filter(item => item.score >= pageFloor).slice(0, MAX_MATCHED_PAGES)
-  for (const item of top) {
+  const pageFloor = relativeFloor(topScore, SCORING.strongPage, SCORING.relativePage)
+  for (const item of scored.filter(i => i.score >= pageFloor).slice(0, LIMITS.pages)) {
     addPage(collector, item.page, item.controls)
     collectRouteSurfaces(view, item.page, collector)
   }
   return topScore
-}
-
-type SurfaceCandidate = {
-  surface: Surface
-  presentOn: string[]
-  matched: ScoredControl[]
-  score: number
-  index: number
 }
 
 function collectMatchedSurfaces(
@@ -254,56 +271,34 @@ function collectMatchedSurfaces(
   match: { terms: string[]; topPageScore: number },
   collector: Collector,
 ): void {
-  const candidates: SurfaceCandidate[] = []
-  view.graph.surfaces.forEach((surface, index) => {
+  const candidates = view.graph.surfaces.flatMap((surface, index) => {
     const presentOn = collector.presence.get(surface.id)
-    if (!presentOn || presentOn.length === 0) return
-    const nonNav = surface.elements.filter(e => !e.to || !collector.pagePaths.has(e.to))
+    if (!presentOn?.length) return []
+    const nonNav = surface.elements.filter(e => !e.to || !collector.pagesByPath.has(e.to))
     const matched = rankControls(nonNav, match.terms)
-    if (matched.length === 0) return
-    candidates.push({ surface, presentOn, matched, score: matched[0].score, index })
+    return matched.length ? [{ surface, presentOn, matched, score: matched[0].score, index }] : []
   })
   if (candidates.length === 0) return
   const maxScore = Math.max(match.topPageScore, ...candidates.map(c => c.score))
-  const floor = maxScore >= STRONG_MATCH_SCORE ? maxScore * MIN_RELATIVE_SCORE : 0
-  const kept = candidates
-    .filter(c => c.score >= floor)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, MAX_MATCHED_SURFACES)
+  const floor = relativeFloor(maxScore, SCORING.strongControl, SCORING.relativeControl)
+  const kept = candidates.filter(c => c.score >= floor).sort(byScoreDesc).slice(0, LIMITS.surfaces)
   const current = currentPage(view)
   for (const item of kept) {
-    const controls = item.matched.filter(c => c.score >= floor).slice(0, MAX_MATCHED_CONTROLS).map(c => c.element)
+    const controls = item.matched.filter(c => c.score >= floor).slice(0, LIMITS.controls).map(c => c.element)
     const onCurrent = current !== undefined && item.presentOn.includes(current.path)
     if (!onCurrent) ensureOwningPages(view, item.presentOn, collector)
-    const hostPath = onCurrent ? current.path : item.presentOn[0]
-    const hostPage = view.graph.pages.find(p => p.path === hostPath)
-    if (hostPage) addSurfaceWithOpeners(pageContext(view, hostPage), { surface: item.surface, controls }, collector)
+    const hostPage = collector.pagesByPath.get(onCurrent ? current.path : item.presentOn[0])
+    if (!hostPage) continue
+    if (controls[0]) addLocatedWithOpeners(pageContext(view, hostPage), { element: controls[0], surface: item.surface }, collector)
+    addSurface(collector, item.surface, controls)
   }
-}
-
-function addSurfaceWithOpeners(
-  context: PageContext,
-  entry: { surface: Surface; controls: GraphElement[] },
-  collector: Collector,
-): void {
-  const first = entry.controls[0]
-  if (first) {
-    for (const item of locatedChain(context, { element: first, surface: entry.surface })) {
-      if (item.surface && item.surface.id !== entry.surface.id) {
-        addSurface(collector, item.surface, [item.element])
-      } else if (!item.surface) {
-        addPage(collector, context.page, [item.element])
-      }
-    }
-  }
-  addSurface(collector, entry.surface, entry.controls)
 }
 
 function ensureOwningPages(view: View, presentOn: string[], collector: Collector): void {
   let added = 0
   for (const path of presentOn) {
-    if (added >= MAX_OWNING_PAGES) break
-    const page = view.graph.pages.find(p => p.path === path)
+    if (added >= LIMITS.owningPages) break
+    const page = collector.pagesByPath.get(path)
     if (!page) continue
     addPage(collector, page)
     if (added === 0) collectRouteSurfaces(view, page, collector)
@@ -317,43 +312,36 @@ function collectMatchedActions(
   query: { terms: string[]; collector: Collector },
 ): GraphAction[] {
   const matchedIds = matchedControlIds(query.collector)
-  const scored = actions.flatMap((action, index) => {
-    const fieldScore = scoreActionFields(action, query.terms)
-    const controlBoost = action.element && matchedIds.has(action.element) ? 1 : 0
-    const score = fieldScore + controlBoost
-    return score > 0 ? [{ action, score, index }] : []
-  })
-  const dynamicHit = view.dynamicPages.some(page => scorePageFields(page, query.terms) > 0)
-  const kept = scored
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, MAX_MATCHED_ACTIONS)
+  const kept = actions
+    .flatMap((action, index) => {
+      const score = scoreActionFields(action, query.terms) + (action.element && matchedIds.has(action.element) ? 1 : 0)
+      return score > 0 ? [{ action, score, index }] : []
+    })
+    .sort(byScoreDesc)
+    .slice(0, LIMITS.actions)
     .map(item => item.action)
-  const withDynamicReads = dynamicHit && !hasReadApi(kept)
-    ? [...kept, ...actions.filter(a => isRequestAction(a) && isReadOnlyAction(a)).slice(0, MAX_MATCHED_ACTIONS - kept.length)]
+  const dynamicHit = view.dynamicPages.some(page => scorePageFields(page, query.terms) > 0)
+  const result = dynamicHit && !hasReadApi(kept)
+    ? [...kept, ...actions.filter(a => isRequestAction(a) && isReadOnlyAction(a)).slice(0, LIMITS.actions - kept.length)]
     : kept
-  for (const action of withDynamicReads) attachActionLocation(view, action, query.collector)
-  return withDynamicReads
+  for (const action of result) attachActionLocation(view, action, query.collector)
+  return result
 }
 
 function attachActionLocation(view: View, action: GraphAction, collector: Collector): void {
   if (!action.page) return
   const page = pageOfPattern(view, action.page)
   if (!page) return
-  const located = action.element ? findElement(pageContext(view, page), action.element) : null
-  if (located) {
-    addLocatedWithOpeners(pageContext(view, page), located, collector)
-  } else {
-    addPage(collector, page)
-  }
+  const ctx = pageContext(view, page)
+  const located = action.element ? findElement(ctx, action.element) : null
+  if (located) addLocatedWithOpeners(ctx, located, collector)
+  else addPage(collector, page)
   collectRouteSurfaces(view, page, collector)
 }
 
 function matchedControlIds(collector: Collector): Set<string> {
   const ids = new Set<string>()
-  for (const bucket of collector.pages.values()) {
-    for (const c of bucket.controls) ids.add(c.id)
-  }
-  for (const bucket of collector.surfaces.values()) {
+  for (const bucket of [...collector.pages.values(), ...collector.surfaces.values()]) {
     for (const c of bucket.controls) ids.add(c.id)
   }
   return ids
@@ -363,32 +351,21 @@ function collectRouteSurfaces(view: View, target: Page, collector: Collector): v
   const currentPath = view.current.page.path
   if (!currentPath || currentPath === target.path) return
   const currentCtx = currentContext(view)
-  const direct = findControlTo(currentCtx, target.path)
-  if (direct) {
-    addRouteChain(currentCtx, direct, collector)
-    return
-  }
-  const parentHit = firstReachableAncestor(view, target)
-  if (parentHit) {
-    addRouteChain(currentCtx, parentHit, collector)
-    return
-  }
-  const bfsFirst = firstBfsLink(view, target)
-  if (bfsFirst) addRouteChain(currentCtx, bfsFirst, collector)
-}
-
-function addRouteChain(context: PageContext, located: Located, collector: Collector): void {
-  for (const item of locatedChain(context, located)) {
+  const hop = findControlTo(currentCtx, target.path)
+    ?? firstReachableAncestor(view, target, collector.pagesByPath)
+    ?? firstBfsLink(view, target, collector.pagesByPath)
+  if (!hop) return
+  for (const item of locatedChain(currentCtx, hop)) {
     if (item.surface) addSurface(collector, item.surface, [item.element])
   }
 }
 
-function firstReachableAncestor(view: View, target: Page): Located | null {
+function firstReachableAncestor(view: View, target: Page, pagesByPath: Map<string, Page>): Located | null {
   const currentCtx = currentContext(view)
   const seen = new Set<string>([target.path])
   let cursor = target
-  while (seen.size <= MAX_ROUTE_DEPTH && cursor.parent) {
-    const parent = view.graph.pages.find(p => p.path === cursor.parent)
+  while (seen.size <= LIMITS.routeDepth && cursor.parent) {
+    const parent = pagesByPath.get(cursor.parent)
     if (!parent || seen.has(parent.path)) break
     seen.add(parent.path)
     if (parent.path === currentCtx.page.path) return null
@@ -399,16 +376,13 @@ function firstReachableAncestor(view: View, target: Page): Located | null {
   return null
 }
 
-type BfsEntry = { context: PageContext; depth: number; firstLink?: Located }
-
-function firstBfsLink(view: View, target: Page): Located | null {
-  const pagesByPath = new Map(view.graph.pages.map(p => [p.path, p]))
+function firstBfsLink(view: View, target: Page, pagesByPath: Map<string, Page>): Located | null {
   const currentCtx = currentContext(view)
   const visited = new Set<string>([currentCtx.page.path])
-  const queue: BfsEntry[] = [{ context: currentCtx, depth: 0 }]
+  const queue: { context: PageContext; depth: number; firstLink?: Located }[] = [{ context: currentCtx, depth: 0 }]
   while (queue.length > 0) {
     const node = queue.shift()!
-    if (node.depth >= MAX_ROUTE_DEPTH) continue
+    if (node.depth >= LIMITS.routeDepth) continue
     for (const { targetPath, located } of outgoingLinks(node.context, pagesByPath)) {
       if (visited.has(targetPath)) continue
       visited.add(targetPath)
@@ -436,34 +410,6 @@ function outgoingLinks(context: PageContext, pagesByPath: Map<string, Page>): { 
   return links
 }
 
-function assembleSlice(
-  view: View,
-  parts: { collector: Collector; actions: GraphAction[]; includeRecordPages: boolean },
-): PrunedGraphSlice {
-  const { collector, actions, includeRecordPages } = parts
-  const app = appSection(view)
-  const pages = [...collector.pages.values()].map(b => toPrunedPage(b.page, b.controls, collector.pagePaths))
-  const recordPages = includeRecordPages ? recordPagesSection(view) : undefined
-  const surfaces = [...collector.surfaces.values()].map(b =>
-    toPrunedSurface(b.surface, view, {
-      presentOn: collector.presence.get(b.surface.id) ?? [],
-      controls: b.controls,
-      pagePaths: collector.pagePaths,
-    }),
-  )
-  const prunedActions = actions.map(action => toPrunedAction(action, view))
-  const shownSurfaceIds = new Set(surfaces.map(s => s.id))
-  const current = currentSection(view, collector.presence, shownSurfaceIds)
-  return {
-    ...(app ? { app } : {}),
-    pages,
-    ...(recordPages ? { record_pages: recordPages } : {}),
-    surfaces,
-    actions: prunedActions,
-    ...(current ? { current } : {}),
-  }
-}
-
 function appSection(view: View): { name: string; description?: string } | undefined {
   const name = inline(view.graph.app?.name ?? '')
   if (!name) return undefined
@@ -472,8 +418,7 @@ function appSection(view: View): { name: string; description?: string } | undefi
 }
 
 function recordPagesSection(view: View): PrunedPage[] | undefined {
-  if (view.dynamicPages.length === 0) return undefined
-  return view.dynamicPages.map(page => toPrunedPage(page, [], new Set()))
+  return view.dynamicPages.length ? view.dynamicPages.map(page => toPrunedPage(page, [], EMPTY_PAGES)) : undefined
 }
 
 function currentSection(
@@ -510,10 +455,10 @@ function hasReadApi(actions: GraphAction[]): boolean {
   return actions.some(a => isRequestAction(a) && isReadOnlyAction(a))
 }
 
-function toPrunedPage(page: Page, controls: GraphElement[], pagePaths: Set<string>): PrunedPage {
+function toPrunedPage(page: Page, controls: GraphElement[], pagesByPath: ReadonlyMap<string, Page>): PrunedPage {
   const description = inline(page.description ?? '')
   const keywords = (page.keywords ?? []).map(inline).filter(Boolean)
-  const elements = controls.map(c => toPrunedElement(c, pagePaths))
+  const elements = controls.map(c => toPrunedElement(c, pagesByPath))
   return {
     path: page.path,
     title: inline(titleOf(page)),
@@ -527,15 +472,14 @@ function toPrunedPage(page: Page, controls: GraphElement[], pagePaths: Set<strin
 function toPrunedSurface(
   surface: Surface,
   view: View,
-  detail: { presentOn: string[]; controls: GraphElement[]; pagePaths: Set<string> },
+  detail: { presentOn: string[]; controls: GraphElement[]; pagesByPath: ReadonlyMap<string, Page> },
 ): PrunedSurface {
   const description = inline(surface.description ?? '')
-  const elements = detail.controls.map(c => toPrunedElement(c, detail.pagePaths))
-  const presence = surfacePresenceFields(surface, view, detail.presentOn)
+  const elements = detail.controls.map(c => toPrunedElement(c, detail.pagesByPath))
   return {
     id: surface.id,
     ...(description ? { description } : {}),
-    ...presence,
+    ...surfacePresenceFields(surface, view, detail.presentOn),
     ...(elements.length ? { elements } : {}),
   }
 }
@@ -547,18 +491,18 @@ function surfacePresenceFields(
 ): Pick<PrunedSurface, 'everyPage' | 'on' | 'pageCount'> {
   if (!surface.on && view.opened.has(surface.id)) return {}
   if (presentOn.length === view.graph.pages.length && presentOn.length > 0) return { everyPage: true }
-  if (presentOn.length > MAX_LISTED_PAGES) return { pageCount: presentOn.length }
+  if (presentOn.length > LIMITS.listedPages) return { pageCount: presentOn.length }
   return presentOn.length > 0 ? { on: presentOn } : {}
 }
 
-function toPrunedElement(element: GraphElement, pagePaths: Set<string>): PrunedElement {
+function toPrunedElement(element: GraphElement, pagesByPath: ReadonlyMap<string, Page>): PrunedElement {
   const description = inline(element.description ?? '')
   return {
     id: element.id,
     label: inline(element.label),
     ...(element.role ? { role: element.role } : {}),
     ...(description ? { description } : {}),
-    ...(element.to && pagePaths.has(element.to) ? { to: element.to } : {}),
+    ...(element.to && pagesByPath.has(element.to) ? { to: element.to } : {}),
     ...(element.opens ? { opens: element.opens } : {}),
     ...(element.reveals === true ? { reveals: true } : {}),
   }
@@ -598,55 +542,65 @@ function toPrunedAction(action: GraphAction, view: View): PrunedAction {
   }
 }
 
+function byScoreDesc(a: Scored, b: Scored): number {
+  return b.score - a.score || a.index - b.index
+}
+
+function relativeFloor(topScore: number, strongThreshold: number, ratio: number): number {
+  return topScore >= strongThreshold ? topScore * ratio : 0
+}
+
 function rankControls(elements: GraphElement[], terms: string[]): ScoredControl[] {
   return elements
     .map((element, index) => ({ element, score: scoreControlFields(element, terms), index }))
     .filter(item => item.score > 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .sort(byScoreDesc)
+}
+
+function scoreWeighted(fields: [string, number][], terms: string[]): number {
+  let total = 0
+  for (const [text, weight] of fields) total += scoreField(text, terms, weight)
+  return total
 }
 
 function scorePageFields(page: Page, terms: string[]): number {
-  const keywords = (page.keywords ?? []).join(' ')
-  return (
-    scoreField(titleOf(page), terms, WEIGHT_PAGE_TITLE) +
-    scoreField(keywords, terms, WEIGHT_PAGE_KEYWORDS) +
-    scoreField(page.path, terms, WEIGHT_PAGE_PATH) +
-    scoreField(page.description ?? '', terms, WEIGHT_PAGE_DESCRIPTION)
-  )
+  return scoreWeighted([
+    [titleOf(page), WEIGHT.page.title],
+    [(page.keywords ?? []).join(' '), WEIGHT.page.keywords],
+    [page.path, WEIGHT.page.path],
+    [page.description ?? '', WEIGHT.page.description],
+  ], terms)
 }
 
 function scoreControlFields(element: GraphElement, terms: string[]): number {
-  return (
-    scoreField(element.label, terms, WEIGHT_CONTROL_LABEL) +
-    scoreField(element.id, terms, WEIGHT_CONTROL_ID) +
-    scoreField(element.description ?? '', terms, WEIGHT_CONTROL_DESCRIPTION)
-  )
+  return scoreWeighted([
+    [element.label, WEIGHT.control.label],
+    [element.id, WEIGHT.control.id],
+    [element.description ?? '', WEIGHT.control.description],
+  ], terms)
 }
 
 function scoreActionFields(action: GraphAction, terms: string[]): number {
-  const keywords = (action.keywords ?? []).join(' ')
   const paramText = Object.entries(action.params ?? {})
     .flatMap(([name, param]) => [name, param.description ?? '', ...(param.enum ?? []).map(String)])
     .join(' ')
-  return (
-    scoreField(action.name, terms, WEIGHT_ACTION_NAME) +
-    scoreField(keywords, terms, WEIGHT_ACTION_KEYWORDS) +
-    scoreField(action.description, terms, WEIGHT_ACTION_DESCRIPTION) +
-    scoreField(paramText, terms, WEIGHT_ACTION_PARAMS) +
-    scoreField(action.returns ?? '', terms, WEIGHT_ACTION_RETURNS)
-  )
+  return scoreWeighted([
+    [action.name, WEIGHT.action.name],
+    [(action.keywords ?? []).join(' '), WEIGHT.action.keywords],
+    [action.description, WEIGHT.action.description],
+    [paramText, WEIGHT.action.params],
+    [action.returns ?? '', WEIGHT.action.returns],
+  ], terms)
 }
 
 function queryTerms(query: string): string[] {
-  const raw = tokenize(query)
-  const kept = raw.filter(token => token.length >= 2 && !STOP_WORDS.has(token))
+  const kept = tokenize(query).filter(token => token.length >= 2 && !STOP_WORDS.has(token))
   return [...new Set(kept.map(normalizeToken))]
 }
 
 function tokenize(text: string): string[] {
   if (!text) return []
-  const split = text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
-  return split.match(/[\p{L}\p{N}]+/gu) ?? []
+  return text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 }
 
 function normalizeToken(token: string): string {
@@ -661,10 +615,10 @@ function normalizeToken(token: string): string {
 function matchStrength(queryTerm: string, fieldToken: string): number {
   if (queryTerm === fieldToken) return 1
   if (
-    Math.min(queryTerm.length, fieldToken.length) >= PREFIX_MIN_LENGTH &&
+    Math.min(queryTerm.length, fieldToken.length) >= SCORING.prefixMinLength &&
     (queryTerm.startsWith(fieldToken) || fieldToken.startsWith(queryTerm))
   ) {
-    return PREFIX_STRENGTH
+    return SCORING.prefixStrength
   }
   return 0
 }

@@ -49,6 +49,7 @@ const UNREACHABLE = "Couldn't reach Spotter. Check your connection."
 const DEFAULT_DONE_MESSAGE = 'Done.'
 
 type ActiveFlow = { query?: string; path?: string }
+type LastDomStep = { reply: DomStepReply | null }
 
 interface Instance {
   ui: UIController
@@ -75,7 +76,7 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       const navigator = new NavigatorController()
       const ui = createUI()
       const activeFlow: ActiveFlow = {}
-      const lastDomStep: { reply: DomStepReply | null } = { reply: null }
+      const lastDomStep: LastDomStep = { reply: null }
       const domRunner = buildDomRunner(options, { navigator, ui, lastDomStep }, env)
       const runner = buildRunner(options, { navigator, ui, activeFlow, domRunner, lastDomStep }, env)
       instance = { ui, navigator, runner, domRunner, location: env.location, activeFlow, userSubmitted: false }
@@ -106,11 +107,10 @@ type FlowRecoveryTarget = {
   goal: string
   path: string
   mode: FlowMode
-  lastDomStep: { reply: DomStepReply | null }
+  lastDomStep: LastDomStep
 }
 
-type LastDomStep = { reply: DomStepReply | null }
-
+// Separate read prevents TypeScript from narrowing slot.reply to null across an await.
 function readLastDomStep(slot: LastDomStep): DomStepReply | null {
   return slot.reply
 }
@@ -118,11 +118,7 @@ function readLastDomStep(slot: LastDomStep): DomStepReply | null {
 async function recoverFlowWithDom(target: FlowRecoveryTarget): Promise<void> {
   const { domRunner, ui, goal, path, mode, lastDomStep } = target
   lastDomStep.reply = null
-  const outcome = await domRunner.start({
-    goal,
-    mode: mode === 'guided' ? 'locate' : 'do',
-    path,
-  })
+  const outcome = await domRunner.start({ goal, mode: mode === 'guided' ? 'locate' : 'do', path })
   if (!outcome) return
   if (outcome.ok) {
     ui.showMessage(outcome.message)
@@ -133,9 +129,53 @@ async function recoverFlowWithDom(target: FlowRecoveryTarget): Promise<void> {
   ui.showMessage(hasSpecificReason ? outcome.message : STEP_NOT_FOUND)
 }
 
+function handleFlowStepFailed(
+  event: FlowEvent,
+  ctx: {
+    options: SpotterInitOptions
+    env: SpotterEnvironment
+    activeFlow: ActiveFlow
+    domRunner: DomRunner
+    ui: UIController
+    mode: FlowMode
+    lastDomStep: LastDomStep
+  },
+): void {
+  const { options, env, activeFlow, domRunner, ui, mode, lastDomStep } = ctx
+  const failedQuery = activeFlow.query
+  sendFlowEvent(
+    options.proxyUrl,
+    {
+      type: 'flow',
+      event: 'flow_step_failed',
+      url: env.location.href,
+      stepIndex: event.stepIndex,
+      totalSteps: event.totalSteps,
+      ...(event.selector ? { selector: event.selector } : {}),
+      reason: 'selector_not_found',
+      message: STEP_NOT_FOUND,
+      ...(failedQuery ? { query: failedQuery } : {}),
+      ...(activeFlow.path ? { path: activeFlow.path } : {}),
+    },
+    options.fetch,
+  )
+  if (!failedQuery) {
+    ui.showMessage(STEP_NOT_FOUND)
+    return
+  }
+  void recoverFlowWithDom({
+    domRunner,
+    ui,
+    goal: failedQuery,
+    path: currentPathname(env.location.href) || '/',
+    mode,
+    lastDomStep,
+  })
+}
+
 function buildRunner(
   options: SpotterInitOptions,
-  parts: Pick<Instance, 'navigator' | 'ui' | 'activeFlow' | 'domRunner'> & { lastDomStep: { reply: DomStepReply | null } },
+  parts: Pick<Instance, 'navigator' | 'ui' | 'activeFlow' | 'domRunner'> & { lastDomStep: LastDomStep },
   env: SpotterEnvironment,
 ): FlowRunner {
   const { navigator, ui, activeFlow, domRunner, lastDomStep } = parts
@@ -149,35 +189,7 @@ function buildRunner(
     mode,
     onEvent: (event) => {
       if (event.type === 'flow_step_failed') {
-        const failedQuery = activeFlow.query
-        sendFlowEvent(
-          options.proxyUrl,
-          {
-            type: 'flow',
-            event: 'flow_step_failed',
-            url: env.location.href,
-            stepIndex: event.stepIndex,
-            totalSteps: event.totalSteps,
-            ...(event.selector ? { selector: event.selector } : {}),
-            reason: 'selector_not_found',
-            message: STEP_NOT_FOUND,
-            ...(failedQuery ? { query: failedQuery } : {}),
-            ...(activeFlow.path ? { path: activeFlow.path } : {}),
-          },
-          options.fetch,
-        )
-        if (failedQuery) {
-          void recoverFlowWithDom({
-            domRunner,
-            ui,
-            goal: failedQuery,
-            path: currentPathname(env.location.href) || '/',
-            mode,
-            lastDomStep,
-          })
-        } else {
-          ui.showMessage(STEP_NOT_FOUND)
-        }
+        handleFlowStepFailed(event, { options, env, activeFlow, domRunner, ui, mode, lastDomStep })
       }
       if (event.type !== 'flow_started') {
         activeFlow.query = undefined
@@ -191,7 +203,7 @@ function buildRunner(
 
 function buildDomRunner(
   options: SpotterInitOptions,
-  parts: Pick<Instance, 'navigator' | 'ui'> & { lastDomStep: { reply: DomStepReply | null } },
+  parts: Pick<Instance, 'navigator' | 'ui'> & { lastDomStep: LastDomStep },
   env: SpotterEnvironment,
 ): DomRunner {
   const { navigator, ui, lastDomStep } = parts
@@ -246,6 +258,12 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     conversation.record({ role: 'assistant', text })
   }
 
+  function queryProxy(body: AgentQuery): Promise<AgentResponse> {
+    return options.fetch
+      ? sendQuery(options.proxyUrl, body, { fetchImpl: options.fetch })
+      : sendQuery(options.proxyUrl, body)
+  }
+
   function buildQuery(text: string, history: Turn[]): AgentQuery {
     return {
       query: text,
@@ -259,25 +277,14 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
 
   async function executeBatch(calls: CallRequest[]): Promise<ToolObservation[]> {
     const results: ToolObservation[] = []
-    for (const call of calls) {
-      results.push(await executeCall(call, runnerOptions))
-    }
+    for (const call of calls) results.push(await executeCall(call, runnerOptions))
     return results
   }
 
   function finishAct(outcome: DomRunnerOutcome | null, initialMessage: string): void {
-    if (!outcome) {
-      ui.clearWorking()
-      return
-    }
-    if (!outcome.ok) {
-      sayError(outcome.message)
-      return
-    }
-    if (outcome.message === initialMessage) {
-      ui.clearWorking()
-      return
-    }
+    if (!outcome) return ui.clearWorking()
+    if (!outcome.ok) return sayError(outcome.message)
+    if (outcome.message === initialMessage) return ui.clearWorking()
     say(outcome.message)
   }
 
@@ -285,12 +292,8 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     runner.cancel()
     navigator.clear()
     say(response.message)
-    ui.showWorking(actWorkingText(response))
-    const outcome = await domRunner.start({
-      path: response.path,
-      goal: response.goal,
-      mode: response.mode,
-    })
+    ui.showWorking(workingLabel(response.goal))
+    const outcome = await domRunner.start({ path: response.path, goal: response.goal, mode: response.mode })
     finishAct(outcome, response.message)
   }
 
@@ -324,7 +327,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
         say(current.message ?? DEFAULT_DONE_MESSAGE)
         return
       }
-      ui.showWorking(workingText(current))
+      ui.showWorking(current.message ?? workingLabel(current.calls[0]?.action))
       const batch = await executeBatch(current.calls)
       for (const obs of batch) ui.showStepOutput(formatStepOutput(obs))
       const post = afterAction(current, batch)
@@ -336,21 +339,15 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       observations.push(...batch)
       rounds += 1
       ui.showWorking()
-      const nextQuery = { ...baseQuery, observations: [...observations] }
-      current = options.fetch
-        ? await sendQuery(options.proxyUrl, nextQuery, { fetchImpl: options.fetch })
-        : await sendQuery(options.proxyUrl, nextQuery)
+      current = await queryProxy({ ...baseQuery, observations: [...observations] })
     }
 
     await handleNonCall(current, baseQuery.query)
   }
 
   async function dispatch(response: AgentResponse, query: AgentQuery): Promise<void> {
-    if (response.type === 'call') {
-      await runCallLoop(response, query)
-      return
-    }
-    await handleNonCall(response, query.query)
+    if (response.type === 'call') return runCallLoop(response, query)
+    return handleNonCall(response, query.query)
   }
 
   async function perform(reply: Reply, query: AgentQuery): Promise<void> {
@@ -406,24 +403,15 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     userSaid(text)
     ui.showWorking()
     try {
-      const response = options.fetch
-        ? await sendQuery(options.proxyUrl, body, { fetchImpl: options.fetch })
-        : await sendQuery(options.proxyUrl, body)
-      await dispatch(response, body)
+      await dispatch(await queryProxy(body), body)
     } catch (err) {
       sayError(transportError(err))
     }
   }
 }
 
-function workingText(reply: CallReply): string {
-  if (reply.message) return reply.message
-  const first = reply.calls[0]?.action
-  return first ? `Working · ${first}...` : 'Working...'
-}
-
-function actWorkingText(reply: ActReply): string {
-  return reply.goal ? `Working · ${reply.goal}...` : 'Working...'
+function workingLabel(detail: string | undefined): string {
+  return detail ? `Working · ${detail}...` : 'Working...'
 }
 
 function domStepWorkingText(step: DomStepReply): string | null {
@@ -449,8 +437,7 @@ function safeJson(value: unknown, pretty: boolean): string {
 }
 
 function transportError(err: unknown): string {
-  if (err instanceof SpotterRequestError) return err.message
-  return UNREACHABLE
+  return err instanceof SpotterRequestError ? err.message : UNREACHABLE
 }
 
 function afterAction(reply: CallReply, observations: ToolObservation[]): { after: string; message: string } | null {
