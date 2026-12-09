@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -35,6 +36,7 @@ _MAX_OPTION_CHARS = 240
 _MAX_INPUT_TEXT_CHARS = 500
 _MAX_RESULT_CHARS = 300
 _INVALID_STEP_REPLY = "Could not determine the next UI step."
+_FAILED_RESULT_PATTERN = re.compile(r"^\s*(?:❌|error:|failed\b)", re.IGNORECASE)
 _RECORD_OPS: frozenset[DomStepRecordOp] = frozenset({"click", "input", "select", "scroll"})
 _MISSING = object()
 
@@ -64,6 +66,11 @@ DOM_STEP_PROMPT = (
     "to avoid repeating failed or already-completed steps.\n"
     '- When mode is "do", perform the UI steps needed to complete the goal, '
     'then return "done" once the page reflects completion.\n'
+    "- If the target control already reflects the desired state "
+    "(e.g. aria-checked=true, aria-selected=true, aria-pressed=true, checked) "
+    "or a prior step already clicked the target control and succeeded, "
+    'return "done" immediately. Never repeat the same click on an element that just succeeded, '
+    "and never toggle back and forth between sibling options.\n"
     '- When mode is "locate", return "highlight" on the target control rather than clicking '
     "destructive or final controls; only click a menu, tab, or dropdown opener "
     "if the target control is hidden behind one.\n"
@@ -319,6 +326,44 @@ def _build_messages(request: DomStepRequest) -> list[dict[str, str]]:
     ]
 
 
+def _is_successful_click(step: DomStepRecord) -> bool:
+    return (
+        step["op"] == "click"
+        and "index" in step
+        and not _FAILED_RESULT_PATTERN.search(step["result"])
+    )
+
+
+def _done_message_from(step: DomStepRecord) -> str:
+    base = (step.get("reason") or "").strip()
+    if not base:
+        return "Done."
+    return base if base.endswith((".", "!", "?")) else f"{base}."
+
+
+def _guard_click_loop(reply: DomStepReply, history: list[DomStepRecord]) -> DomStepReply:
+    """Breaks degenerate repeat-click and 2-step oscillation loops after the target click already succeeded."""
+    if reply["op"] != "click" or not history:
+        return reply
+    target_index = reply["index"]
+    last = history[-1]
+    if _is_successful_click(last) and last.get("index") == target_index:
+        return {"op": "done", "message": _done_message_from(last)}
+    if len(history) >= 3:
+        prev = history[-2]
+        before_prev = history[-3]
+        if (
+            _is_successful_click(last)
+            and _is_successful_click(prev)
+            and _is_successful_click(before_prev)
+            and before_prev.get("index") == last.get("index")
+            and prev.get("index") == target_index
+            and last.get("index") != target_index
+        ):
+            return {"op": "done", "message": _done_message_from(last)}
+    return reply
+
+
 async def decide_dom_step(client: Any, input_data: DomStepInput) -> DomStepAnswer:
     started = time.monotonic()
     model = input_data.model or DEFAULT_MODEL
@@ -339,7 +384,7 @@ async def decide_dom_step(client: Any, input_data: DomStepInput) -> DomStepAnswe
             ),
         )
         answer: DomStepAnswer = {
-            "reply": parse_dom_step_reply(result.data),
+            "reply": _guard_click_loop(parse_dom_step_reply(result.data), history),
             "latencyMs": round((time.monotonic() - started) * 1000),
             "model": model,
         }

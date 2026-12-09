@@ -272,3 +272,26 @@ async def test_decide_dom_step_handles_timeout():
     answer = await decide_dom_step(slow, DomStepInput(request=_sample_request(), model="m", timeout_ms=20))
     assert answer["reply"] == {"op": "fail", "message": MODEL_TIMED_OUT}
     assert "timed out" in answer["error"].lower()
+
+
+async def test_decide_dom_step_stops_repeat_click_and_oscillation_loops():
+    repeat_client = fake_client('{"op":"click","index":13,"reason":"Click dark mode again"}')
+    repeat_req = _sample_request(
+        history=[
+            {"op": "click", "index": 11, "reason": "Open profile menu", "result": "✅ Clicked element (11)."},
+            {"op": "click", "index": 13, "reason": "Switch to dark mode", "result": "✅ Clicked element (13)."},
+        ]
+    )
+    repeat_answer = await decide_dom_step(repeat_client, DomStepInput(request=repeat_req, model="m"))
+    assert repeat_answer["reply"] == {"op": "done", "message": "Switch to dark mode."}
+
+    osc_client = fake_client('{"op":"click","index":12,"reason":"Select Light"}')
+    osc_req = _sample_request(
+        history=[
+            {"op": "click", "index": 13, "reason": "Select Dark", "result": "✅ Clicked element (13)."},
+            {"op": "click", "index": 12, "reason": "Select Light", "result": "✅ Clicked element (12)."},
+            {"op": "click", "index": 13, "reason": "Select Dark", "result": "✅ Clicked element (13)."},
+        ]
+    )
+    osc_answer = await decide_dom_step(osc_client, DomStepInput(request=osc_req, model="m"))
+    assert osc_answer["reply"] == {"op": "done", "message": "Select Dark."}
