@@ -21,6 +21,7 @@ import {
   type CallRequest,
   type Choice,
   type DomStepReply,
+  type NavigateReply,
   type ToolObservation,
   type Turn,
 } from '../agent/types'
@@ -277,7 +278,11 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
 
   async function executeBatch(calls: CallRequest[]): Promise<ToolObservation[]> {
     const results: ToolObservation[] = []
-    for (const call of calls) results.push(await executeCall(call, runnerOptions))
+    for (const call of calls) {
+      const result = await executeCall(call, runnerOptions)
+      conversation.note(`do ${result.action} ${JSON.stringify(result.args)}: ${result.ok ? 'succeeded' : 'failed'}`)
+      results.push(result)
+    }
     return results
   }
 
@@ -291,6 +296,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   async function runAct(response: ActReply): Promise<void> {
     runner.cancel()
     navigator.clear()
+    conversation.note(`act on ${response.path} in mode ${response.mode}: ${response.goal}`)
     say(response.message)
     ui.showWorking(workingLabel(response.goal))
     const outcome = await domRunner.start({ path: response.path, goal: response.goal, mode: response.mode })
@@ -301,12 +307,14 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     switch (response.type) {
       case 'navigate':
         domRunner.cancel()
+        conversation.note(navigateNote(response, options.mode ?? 'auto'))
         say(response.message)
         activeFlow.query = query
         activeFlow.path = response.path
         void runner.start(response.steps)
         return
       case 'run':
+        conversation.note(`do ${response.action} ${JSON.stringify(response.args)}`)
         say(await registry.run(response.action, response.args))
         return
       case 'act': return runAct(response)
@@ -456,6 +464,13 @@ function triggerAfter(location: FlowLocation, after: string): void {
     return
   }
   location.assign(after)
+}
+
+function navigateNote(reply: NavigateReply, mode: FlowMode): string {
+  const clickVerb = mode === 'guided' ? 'point at' : 'click'
+  const verbs = { none: 'point at', click: clickVerb, press: 'click', fill: 'fill in' }
+  const steps = reply.steps.map(step => `${verbs[step.interactionType]} "${step.description}"`)
+  return [`go to ${reply.path}`, ...steps].join(', ')
 }
 
 // The model sees what the user saw, so a later "the second one" can be read from history.

@@ -26,13 +26,22 @@ describe('matchReply', () => {
 })
 
 describe('createConversation', () => {
-  it('keeps the last 6 turns and the pending offer', () => {
+  it('keeps the last 40 turns and the pending offer', () => {
     const c = createConversation()
-    for (let i = 0; i < 8; i++) c.record({ role: 'user', text: `t${i}` })
-    expect(c.history().map(t => t.text)).toEqual(['t2', 't3', 't4', 't5', 't6', 't7'])
+    for (let i = 0; i < 42; i++) c.record({ role: 'user', text: `t${i}` })
+    expect(c.history()).toHaveLength(40)
+    expect(c.history()[0].text).toBe('t2')
     c.setOffer([run('a')])
     expect(c.offer()).toHaveLength(1)
     c.clearOffer()
     expect(c.offer()).toEqual([])
+  })
+  it('adds what Spotter did to its next reply only', () => {
+    const c = createConversation()
+    c.note('go to /settings')
+    c.record({ role: 'user', text: 'light mode' })
+    c.record({ role: 'assistant', text: 'Here it is.' })
+    c.record({ role: 'assistant', text: 'Anything else?' })
+    expect(c.history().map(t => t.text)).toEqual(['light mode', 'Here it is.\n[go to /settings]', 'Anything else?'])
   })
 })

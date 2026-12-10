@@ -251,6 +251,18 @@ describe('chat', () => {
     expect(body.actions?.map((a) => a.name)).toEqual(['set_theme', 'open_appearance'])
   })
 
+  it('tells the agent what it did, so a follow-up can build on it', async () => {
+    spotter.init({ proxyUrl: '/p', mode: 'guided' })
+    await ask([step('#one', 'Light mode')])
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('[data-spotter-input]')!.disabled).toBe(false))
+    type('redo it')
+    await vi.waitFor(() => expect(sendQuery).toHaveBeenCalledTimes(2))
+    expect((vi.mocked(sendQuery).mock.calls[1][1] as AgentQuery).history).toEqual([
+      { role: 'user', text: 'take me there' },
+      { role: 'assistant', text: 'Here you go\n[go to /there, point at "Light mode"]' },
+    ])
+  })
+
   it('shows the message of an error response', async () => {
     spotter.init({ proxyUrl: '/p' })
     vi.mocked(sendQuery).mockResolvedValueOnce({ type: 'error', message: 'Try later.' })

@@ -21,12 +21,25 @@ export function matchReply(text: string, choices: Choice[]): ReplyMatch {
   return NO.has(said) ? { kind: 'cancel' } : { kind: 'none' }
 }
 
+// `note` adds what Spotter did to its next reply in the history, so the agent can build on it.
 export function createConversation() {
   let turns: Turn[] = []
   let pending: Choice[] = []
+  let notes: string[] = []
+
+  function withNotes(text: string): string {
+    const lines = [text, ...notes.map(note => `[${note}]`)]
+    notes = []
+    return lines.join('\n')
+  }
+
   return {
     history: (): Turn[] => [...turns],
-    record(turn: Turn): void { turns = [...turns, turn].slice(-MAX_TURNS) },
+    record(turn: Turn): void {
+      const text = turn.role === 'assistant' ? withNotes(turn.text) : turn.text
+      turns = [...turns, { ...turn, text }].slice(-MAX_TURNS)
+    },
+    note(attempt: string): void { notes.push(attempt) },
     offer: (): Choice[] => pending,
     setOffer(choices: Choice[]): void { pending = choices },
     clearOffer(): void { pending = [] },

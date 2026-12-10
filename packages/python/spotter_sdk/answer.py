@@ -3,7 +3,7 @@
 import math
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from pydantic import ValidationError
@@ -11,13 +11,13 @@ from pydantic import ValidationError
 from .actions import runnable_actions
 from .graph import Graph, Page, Param
 from .js_json import js_stringify
-from .llm_client import DEFAULT_MODEL
-from .model import AgentRequest, ask_agent_detailed
+from .llm_client import DEFAULT_MODEL, TokenUsage
+from .model import AgentCallResult, AgentRequest, MapSearch, ask_agent_detailed
 from .prompt import build_agent_prompt
 from .respond import RespondContext, respond
-from .retrieve import MapSliceOptions, build_map_slice, serialize_map_slice
+from .retrieve import MapSliceOptions, build_map_slice, build_site_map, retrieve_graph_slice, serialize_map_slice
 from .text import cut_text
-from .types import MAX_TOOL_ROUNDS, MAX_TURNS, ActionManifest, ToolObservation, Turn
+from .types import MAX_MAP_SEARCHES, MAX_TOOL_ROUNDS, MAX_TURNS, ActionManifest, ToolObservation, Turn
 from .view import build_view
 
 _MAX_TURN_CHARS = 2000
@@ -139,6 +139,28 @@ def parse_manifest(raw: Any) -> list[ActionManifest]:
     return [_capped(action) for action in valid[:_MAX_ACTIONS]]
 
 
+def _add_usage(total: TokenUsage | None, more: TokenUsage | None) -> TokenUsage | None:
+    if total is None or more is None:
+        return total or more
+    summed: Any = {key: total.get(key, 0) + more.get(key, 0) for key in {**total, **more}}
+    return summed
+
+
+async def _ask_agent_with_search(
+    client: Any, request: AgentRequest, search_map: Callable[[str], str | None]
+) -> AgentCallResult:
+    """Lets the model search the map in its own words before it decides."""
+    searches: list[MapSearch] = []
+    usage: TokenUsage | None = None
+    while True:
+        result = await ask_agent_detailed(client, replace(request, searches=searches))
+        usage = _add_usage(usage, result.usage)
+        decision: Any = result.decision
+        if decision["type"] != "search" or len(searches) >= MAX_MAP_SEARCHES:
+            return AgentCallResult(decision=decision, usage=usage)
+        searches = [*searches, MapSearch(decision["query"], search_map(decision["query"]))]
+
+
 async def answer_message(client: Any, graph: Graph, request: AgentInput) -> dict[str, Any]:
     """The ``Responded`` dict plus ``latencyMs``, ``model``, optional ``usage``/``decision``, and ``path``."""
     started = time.monotonic()
@@ -150,15 +172,21 @@ async def answer_message(client: Any, graph: Graph, request: AgentInput) -> dict
         actions,
         MapSliceOptions(query=request.query, history=request.history, observations=request.observations),
     )
+    system = build_agent_prompt(build_site_map(view, actions), serialize_map_slice(graph_slice))
     agent_request = AgentRequest(
         model=model,
-        system=build_agent_prompt(serialize_map_slice(graph_slice)),
+        system=system,
         history=request.history,
         message=request.query,
         observations=request.observations,
         timeout_ms=request.timeout_ms,
     )
-    call_result = await ask_agent_detailed(client, agent_request)
+
+    def search_map(query: str) -> str | None:
+        found = retrieve_graph_slice(view, actions, [query])
+        return None if found is None else serialize_map_slice(found)
+
+    call_result = await _ask_agent_with_search(client, agent_request, search_map)
     decision = call_result.decision
     context = RespondContext(
         view=view,

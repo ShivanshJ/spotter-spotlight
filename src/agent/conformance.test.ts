@@ -65,7 +65,7 @@ describe('view conformance', () => {
 
 describe('prompt conformance', () => {
   it('matches agent-prompt.txt', () => {
-    expect(buildAgentPrompt('{}')).toBe(readConformanceText('agent-prompt.txt'))
+    expect(buildAgentPrompt('- /a: A', '{}')).toBe(readConformanceText('agent-prompt.txt'))
   })
 })
 
@@ -117,7 +117,7 @@ describe('retrieve conformance', () => {
       const graph = c.graph ? parseGraph(c.graph) : loadConformanceGraph()
       const view = buildView(graph, { url: c.url, allow: denying(c.deny) })
       const actions = runnableActions(view, c.manifest)
-      expect(retrieveGraphSlice(view, actions, c.query)).toEqual(c.expected)
+      expect(retrieveGraphSlice(view, actions, [c.query])).toEqual(c.expected)
     })
   }
 })

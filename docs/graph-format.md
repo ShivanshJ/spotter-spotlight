@@ -381,7 +381,7 @@ The widget sends one JSON body per message:
 }
 ```
 
-- `history` is the conversation so far. The endpoint keeps only valid turns (`role` is `user` or `assistant`, `text` is a string), drops assistant turns before the first user turn, keeps the last 6, and cuts each to 2000 characters. The widget records an offer as its message followed by the numbered choice labels, such as `"Which one?\n1. Change to dark mode\n2. Open Display"`, so the model can read a later "the second one".
+- `history` is the conversation so far. The endpoint keeps only valid turns (`role` is `user` or `assistant`, `text` is a string), drops assistant turns before the first user turn, keeps the last 40, and cuts each to 2000 characters. The widget records an offer as its message followed by the numbered choice labels, such as `"Which one?\n1. Change to dark mode\n2. Open Display"`, so the model can read a later "the second one". It adds a bracketed note of what Spotter did, such as `[go to /settings, click "Dark mode"]`, so the model can act on "redo it".
 - `actions` is the manifest of registered actions: `name`, `description`, `params`, `required`, `confirm`. Never `execute`. Invalid entries are dropped one by one, and other fields are ignored. The first 50 valid entries are kept; `description` is cut to 300 code points and each param `description` to 200.
 - An empty `query` gets an `answer`: "Ask me where to go or what to do."
 - Pinned by `conformance/query-cases.json`.

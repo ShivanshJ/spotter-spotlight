@@ -22,6 +22,7 @@ _MAX_MATCHED_ACTIONS = 6
 _MAX_LISTED_PAGES = 5
 _MAX_OWNING_PAGES = 2
 _MAX_ROUTE_DEPTH = 3
+_MAX_RECENT_MESSAGES = 2
 _PREFIX_MIN_LENGTH = 4
 _PREFIX_STRENGTH = 0.6
 _STRONG_MATCH_SCORE = 4.0
@@ -53,6 +54,8 @@ _STOP_WORDS = frozenset(
         "your", "our", "can", "could", "would", "should", "will", "how", "where", "what",
         "which", "who", "please", "want", "need", "this", "that", "these", "those", "with",
         "from", "into", "about", "here", "there", "some", "any", "turn", "switch", "get", "let",
+        "its", "not", "no", "yes", "ok", "okay", "again", "still", "just", "did", "does", "has", "have", "but",
+        "now", "then", "they", "them", "didn", "doesn", "isn",
     }
 )
 
@@ -102,28 +105,41 @@ class _BfsEntry:
 
 def build_map_slice(view: GraphView, actions: list[GraphAction], options: MapSliceOptions) -> dict[str, Any]:
     """Return the pruned JSON sub-graph for this turn, falling back to a compact index on 0 hits."""
+    queries = [options.query, *_recent_user_texts(options.history)]
     if options.observations:
-        return _observation_slice(view, actions, options.query)
-    direct = retrieve_graph_slice(view, actions, options.query)
-    if direct is not None:
-        return direct
-    last_user = next((turn for turn in reversed(options.history) if turn.role == "user"), None)
-    if last_user is not None:
-        from_history = retrieve_graph_slice(view, actions, f"{last_user.text} {options.query}")
-        if from_history is not None:
-            return from_history
-    return _fallback_index_slice(view, actions)
+        return _observation_slice(view, actions, queries)
+    direct = retrieve_graph_slice(view, actions, queries)
+    return direct if direct is not None else _fallback_index_slice(view, actions)
 
 
-def retrieve_graph_slice(view: GraphView, actions: list[GraphAction], query: str) -> dict[str, Any] | None:
-    """Prune the per-request view into matching pages, parent/opener surfaces, and runnable actions."""
-    terms = _query_terms(query)
-    if not terms:
-        return None
+def build_site_map(view: GraphView, actions: list[GraphAction]) -> str:
+    """Everything the agent can search for, without details, so it knows which words the app uses."""
+    presence = _surface_presence(view)
+    pages = [_outline_line(p.path, title_of(p)) for p in [*view.graph.pages, *view.dynamic_pages]]
+    surfaces = [
+        _outline_line(s.id, s.description or "") for s in view.graph.surfaces if s.elements and s.id in presence
+    ]
+    lines = ["Pages:", *pages]
+    if surfaces:
+        lines += ["Shared surfaces:", *surfaces]
+    if actions:
+        lines.append(f"Actions: {', '.join(a.name for a in actions)}")
+    return "\n".join(lines)
+
+
+def retrieve_graph_slice(view: GraphView, actions: list[GraphAction], queries: list[str]) -> dict[str, Any] | None:
+    """Prune the per-request view into matching pages, parent/opener surfaces, and runnable actions.
+    Each query is searched on its own and results merge in order, so the first query's matches lead."""
     collector = _create_collector(view)
-    top_page_score = _collect_matched_pages(view, terms, collector)
-    _collect_matched_surfaces(view, (terms, top_page_score), collector)
-    matched_actions = _collect_matched_actions(view, actions, (terms, collector))
+    matched: dict[str, GraphAction] = {}
+    for terms in map(_query_terms, queries):
+        if not terms:
+            continue
+        top_page_score = _collect_matched_pages(view, terms, collector)
+        _collect_matched_surfaces(view, (terms, top_page_score), collector)
+        for action in _collect_matched_actions(view, actions, (terms, collector)):
+            matched.setdefault(action.name, action)
+    matched_actions = list(matched.values())
     if not collector.pages and not collector.surfaces and not matched_actions:
         return None
     return _assemble_slice(view, collector, matched_actions)
@@ -133,9 +149,20 @@ def serialize_map_slice(graph_slice: dict[str, Any]) -> str:
     return js_stringify(graph_slice)
 
 
-def _observation_slice(view: GraphView, actions: list[GraphAction], query: str) -> dict[str, Any]:
+def _recent_user_texts(history: list[Turn]) -> list[str]:
+    """A follow-up like "redo it" names nothing, so the messages before it are searched too, newest first."""
+    texts = [turn.text for turn in history if turn.role == "user"]
+    return texts[-_MAX_RECENT_MESSAGES:][::-1]
+
+
+def _outline_line(name: str, detail: str) -> str:
+    text = inline(detail)
+    return f"- {name}: {text}" if text else f"- {name}"
+
+
+def _observation_slice(view: GraphView, actions: list[GraphAction], queries: list[str]) -> dict[str, Any]:
     index = _fallback_index_slice(view, actions)
-    direct = retrieve_graph_slice(view, actions, query)
+    direct = retrieve_graph_slice(view, actions, queries)
     if direct is None:
         return index
     pages_by_path = {p["path"]: p for p in direct["pages"]}

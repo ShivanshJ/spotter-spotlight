@@ -1,6 +1,8 @@
 import type { GraphAction, HttpMethod } from '../graph/schema'
 
-export const MAX_TURNS = 6
+// A safety cap, not a window: the agent is meant to see the whole chat.
+export const MAX_TURNS = 40
+export const MAX_MAP_SEARCHES = 2
 export const MAX_TOOL_ROUNDS = 5
 export const MAX_DOM_STEPS = 6
 export const MAX_DOM_CONTENT_CHARS = 24_000

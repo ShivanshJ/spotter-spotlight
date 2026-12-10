@@ -53,6 +53,7 @@ export function respond(decision: Decision | ModelFailure, context: RespondConte
     case 'act': return single(decision, context)
     case 'choose': return choose(decision, context)
     case 'say': return answer(decision.message)
+    case 'search': return answer(NOT_FOUND)
     case 'off_topic': return { response: { type: 'unhandled', query: context.query, message: OFF_TOPIC } }
     case 'failed': return { response: { type: 'error', message: formatModelError(decision) }, error: decision.error }
   }

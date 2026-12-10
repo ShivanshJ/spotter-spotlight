@@ -1,15 +1,18 @@
 import { completeJsonWithUsage, LLMTimeoutError, type ChatClient, type ChatMessage, type TokenUsage } from '../llm/client'
 import { errorMessage } from '../errors'
 import { parseDecision, type Decision } from './decide'
-import { MAX_TOOL_ROUNDS, type ToolObservation, type Turn } from './types'
+import { MAX_MAP_SEARCHES, MAX_TOOL_ROUNDS, type ToolObservation, type Turn } from './types'
 
 export type ModelFailure = { type: 'failed'; error: string; status?: number; timedOut?: boolean }
+// `found` is the matching part of the map, or null when nothing matched.
+export type MapSearch = { query: string; found: string | null }
 export type AgentRequest = {
   model: string
   system: string
   history: Turn[]
   message: string
   observations?: ToolObservation[]
+  searches?: MapSearch[]
   timeoutMs?: number
 }
 export type AgentCallResult = {
@@ -27,6 +30,7 @@ export async function askAgentDetailed(client: ChatClient, request: AgentRequest
         ...request.history.map(turn => ({ role: turn.role, content: turn.text })),
         { role: 'user', content: request.message },
         ...observationMessages(request.observations ?? []),
+        ...searchMessages(request.searches ?? []),
       ],
     })
     return { decision: parseDecision(data), ...(usage ? { usage } : {}) }
@@ -55,6 +59,17 @@ export function classifyFailure(err: unknown): ModelFailure {
     ...(status !== undefined ? { status } : {}),
     ...(timedOut ? { timedOut: true } : {}),
   }
+}
+
+function searchMessages(searches: MapSearch[]): ChatMessage[] {
+  return searches.flatMap(({ query, found }, index): ChatMessage[] => {
+    const results = found ?? 'No matches.'
+    const limit = index + 1 >= MAX_MAP_SEARCHES ? '\nSearch limit reached. Respond now without searching again.' : ''
+    return [
+      { role: 'assistant', content: JSON.stringify({ type: 'search', query }) },
+      { role: 'user', content: `App map search results:\n${results}${limit}` },
+    ]
+  })
 }
 
 function observationMessages(observations: ToolObservation[]): ChatMessage[] {

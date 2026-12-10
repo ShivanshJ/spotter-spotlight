@@ -13,6 +13,7 @@ NOT_FOUND = "I couldn't find that in my map of this app, so I can't take you the
 _MAX_LABEL = 60
 _MAX_MESSAGE = 240
 _MAX_GOAL = 240
+_MAX_SEARCH = 240
 
 Decision = dict[str, Any]
 
@@ -82,6 +83,11 @@ def _say_of(raw: dict[str, Any]) -> Decision | None:
     return {"type": "say", "message": message} if message else None
 
 
+def _search_of(raw: dict[str, Any]) -> Decision | None:
+    query = _text(raw.get("query"))
+    return {"type": "search", "query": cut_text(query, _MAX_SEARCH)} if query else None
+
+
 def _choice_of(raw: Any) -> Decision | None:
     if not isinstance(raw, dict):
         return None
@@ -117,6 +123,8 @@ def _decision_of(raw: dict[str, Any]) -> Decision | None:
         return _act_of(raw)
     if kind == "choose":
         return _choose_of(raw)
+    if kind == "search":
+        return _search_of(raw)
     if kind == "say":
         return _say_of(raw)
     if kind == "off_topic":

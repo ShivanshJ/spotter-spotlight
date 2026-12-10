@@ -3,12 +3,12 @@ import { DEFAULT_MODEL, type ChatClient, type TokenUsage } from '../llm/client'
 import { GraphActionSchema, type Graph, type Page } from '../graph/schema'
 import { runnableActions } from './actions'
 import type { Decision } from './decide'
-import { askAgentDetailed } from './model'
+import { askAgentDetailed, type AgentCallResult, type AgentRequest, type MapSearch } from './model'
 import { buildAgentPrompt } from './prompt'
 import { respond, type Responded } from './respond'
-import { buildMapSlice, serializeMapSlice } from './retrieve'
+import { buildMapSlice, buildSiteMap, retrieveGraphSlice, serializeMapSlice } from './retrieve'
 import { cutText } from './text'
-import { MAX_TOOL_ROUNDS, MAX_TURNS, type ActionManifest, type ToolObservation, type Turn } from './types'
+import { MAX_MAP_SEARCHES, MAX_TOOL_ROUNDS, MAX_TURNS, type ActionManifest, type ToolObservation, type Turn } from './types'
 import { buildView } from './view'
 
 const MAX_TURN_CHARS = 2000
@@ -50,14 +50,19 @@ export async function answerMessage(client: ChatClient, graph: Graph, input: Age
   const history = input.history ?? []
   const observations = input.observations ?? []
   const slice = buildMapSlice(view, actions, { query: input.query, history, observations })
-  const { decision, usage } = await askAgentDetailed(client, {
+  const system = buildAgentPrompt(buildSiteMap(view, actions), serializeMapSlice(slice))
+  const searchMap = (query: string) => {
+    const found = retrieveGraphSlice(view, actions, [query])
+    return found && serializeMapSlice(found)
+  }
+  const { decision, usage } = await askAgentWithSearch(client, {
     model,
-    system: buildAgentPrompt(serializeMapSlice(slice)),
+    system,
     history,
     message: input.query,
     observations,
     timeoutMs: input.timeoutMs,
-  })
+  }, searchMap)
   const result = respond(decision, { view, query: input.query, actions, fileActions: graph.actions, observations })
   const path = result.response.type === 'navigate' || result.response.type === 'act' ? { path: result.response.path } : {}
   return {
@@ -95,6 +100,30 @@ export function parseObservations(raw: unknown): ToolObservation[] {
     .map(parseObservation)
     .filter((obs): obs is ToolObservation => obs !== null)
     .slice(0, MAX_TOOL_ROUNDS)
+}
+
+// Lets the model search the map in its own words before it decides.
+async function askAgentWithSearch(
+  client: ChatClient,
+  request: AgentRequest,
+  searchMap: (query: string) => string | null,
+): Promise<AgentCallResult> {
+  const searches: MapSearch[] = []
+  let usage: TokenUsage | undefined
+  for (;;) {
+    const result = await askAgentDetailed(client, { ...request, searches })
+    usage = addUsage(usage, result.usage)
+    const { decision } = result
+    if (decision.type !== 'search' || searches.length >= MAX_MAP_SEARCHES) return { decision, ...(usage ? { usage } : {}) }
+    searches.push({ query: decision.query, found: searchMap(decision.query) })
+  }
+}
+
+function addUsage(total: TokenUsage | undefined, next: TokenUsage | undefined): TokenUsage | undefined {
+  if (!total || !next) return total ?? next
+  const sum = { ...total }
+  for (const key of Object.keys(next) as (keyof TokenUsage)[]) sum[key] = (sum[key] ?? 0) + (next[key] ?? 0)
+  return sum
 }
 
 function isTurn(value: unknown): value is Turn {

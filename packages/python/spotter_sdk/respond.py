@@ -569,6 +569,8 @@ def respond(decision: Decision | ModelFailure, context: RespondContext) -> Respo
         return _choose(decision, context)
     if kind == "say":
         return _answer(decision["message"])
+    if kind == "search":
+        return _answer(NOT_FOUND)
     if kind == "off_topic":
         return {"response": {"type": "unhandled", "query": context.query, "message": OFF_TOPIC}}
     return {"response": {"type": "error", "message": format_model_error(decision)}, "error": decision["error"]}

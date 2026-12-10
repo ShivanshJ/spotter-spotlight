@@ -13,7 +13,7 @@ from typing_extensions import NotRequired, TypedDict
 from .decide import Decision, parse_decision
 from .js_json import js_stringify
 from .llm_client import CompletionRequest, LLMTimeoutError, TokenUsage, complete_json_with_usage
-from .types import MAX_TOOL_ROUNDS, ToolObservation, Turn
+from .types import MAX_MAP_SEARCHES, MAX_TOOL_ROUNDS, ToolObservation, Turn
 
 _logger = logging.getLogger("spotter_sdk")
 _TIMEOUT_PATTERN = re.compile(r"\btimed?\s*out\b", re.IGNORECASE)
@@ -29,6 +29,14 @@ class ModelFailure(TypedDict):
     timedOut: NotRequired[bool]
 
 
+@dataclass(frozen=True)
+class MapSearch:
+    """``found`` is the matching part of the map, or ``None`` when nothing matched."""
+
+    query: str
+    found: str | None
+
+
 @dataclass
 class AgentRequest:
     model: str
@@ -36,6 +44,7 @@ class AgentRequest:
     history: list[Turn]
     message: str
     observations: list[ToolObservation] = field(default_factory=list)
+    searches: list[MapSearch] = field(default_factory=list)
     timeout_ms: int | None = None
 
 
@@ -108,6 +117,20 @@ def observation_messages(observations: list[ToolObservation]) -> list[dict[str, 
     return messages
 
 
+def _search_messages(searches: list[MapSearch]) -> list[dict[str, str]]:
+    messages: list[dict[str, str]] = []
+    for number, search in enumerate(searches, start=1):
+        results = search.found if search.found is not None else "No matches."
+        limit = (
+            "\nSearch limit reached. Respond now without searching again." if number >= MAX_MAP_SEARCHES else ""
+        )
+        messages += [
+            {"role": "assistant", "content": js_stringify({"type": "search", "query": search.query})},
+            {"role": "user", "content": f"App map search results:\n{results}{limit}"},
+        ]
+    return messages
+
+
 @dataclass(frozen=True)
 class AgentCallResult:
     decision: Decision | ModelFailure
@@ -121,6 +144,7 @@ async def ask_agent_detailed(client: Any, request: AgentRequest) -> AgentCallRes
         *({"role": turn.role, "content": turn.text} for turn in request.history),
         {"role": "user", "content": request.message},
         *observation_messages(request.observations),
+        *_search_messages(request.searches),
     ]
     try:
         result = await complete_json_with_usage(

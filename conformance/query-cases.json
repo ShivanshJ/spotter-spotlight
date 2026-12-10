@@ -28,7 +28,7 @@
     }
   },
   {
-    "name": "keeps the last 6 valid turns, then drops leading assistant turns",
+    "name": "keeps the last 40 valid turns, then drops leading assistant turns",
     "body": {
       "history": [
         {
@@ -58,19 +58,155 @@
         {
           "role": "user",
           "text": "7"
+        },
+        {
+          "role": "assistant",
+          "text": "8"
+        },
+        {
+          "role": "user",
+          "text": "9"
+        },
+        {
+          "role": "assistant",
+          "text": "10"
+        },
+        {
+          "role": "user",
+          "text": "11"
+        },
+        {
+          "role": "assistant",
+          "text": "12"
+        },
+        {
+          "role": "user",
+          "text": "13"
+        },
+        {
+          "role": "assistant",
+          "text": "14"
+        },
+        {
+          "role": "user",
+          "text": "15"
+        },
+        {
+          "role": "assistant",
+          "text": "16"
+        },
+        {
+          "role": "user",
+          "text": "17"
+        },
+        {
+          "role": "assistant",
+          "text": "18"
+        },
+        {
+          "role": "user",
+          "text": "19"
+        },
+        {
+          "role": "assistant",
+          "text": "20"
+        },
+        {
+          "role": "user",
+          "text": "21"
+        },
+        {
+          "role": "assistant",
+          "text": "22"
+        },
+        {
+          "role": "user",
+          "text": "23"
+        },
+        {
+          "role": "assistant",
+          "text": "24"
+        },
+        {
+          "role": "user",
+          "text": "25"
+        },
+        {
+          "role": "assistant",
+          "text": "26"
+        },
+        {
+          "role": "user",
+          "text": "27"
+        },
+        {
+          "role": "assistant",
+          "text": "28"
+        },
+        {
+          "role": "user",
+          "text": "29"
+        },
+        {
+          "role": "assistant",
+          "text": "30"
+        },
+        {
+          "role": "user",
+          "text": "31"
+        },
+        {
+          "role": "assistant",
+          "text": "32"
+        },
+        {
+          "role": "user",
+          "text": "33"
+        },
+        {
+          "role": "assistant",
+          "text": "34"
+        },
+        {
+          "role": "user",
+          "text": "35"
+        },
+        {
+          "role": "assistant",
+          "text": "36"
+        },
+        {
+          "role": "user",
+          "text": "37"
+        },
+        {
+          "role": "assistant",
+          "text": "38"
+        },
+        {
+          "role": "user",
+          "text": "39"
+        },
+        {
+          "role": "assistant",
+          "text": "40"
+        },
+        {
+          "role": "user",
+          "text": "41"
+        },
+        {
+          "role": "assistant",
+          "text": "42"
+        },
+        {
+          "role": "user",
+          "text": "43"
         }
       ]
     },
     "expected": {
       "history": [
-        {
-          "role": "user",
-          "text": "3"
-        },
-        {
-          "role": "assistant",
-          "text": "4"
-        },
         {
           "role": "user",
           "text": "5"
@@ -82,6 +218,150 @@
         {
           "role": "user",
           "text": "7"
+        },
+        {
+          "role": "assistant",
+          "text": "8"
+        },
+        {
+          "role": "user",
+          "text": "9"
+        },
+        {
+          "role": "assistant",
+          "text": "10"
+        },
+        {
+          "role": "user",
+          "text": "11"
+        },
+        {
+          "role": "assistant",
+          "text": "12"
+        },
+        {
+          "role": "user",
+          "text": "13"
+        },
+        {
+          "role": "assistant",
+          "text": "14"
+        },
+        {
+          "role": "user",
+          "text": "15"
+        },
+        {
+          "role": "assistant",
+          "text": "16"
+        },
+        {
+          "role": "user",
+          "text": "17"
+        },
+        {
+          "role": "assistant",
+          "text": "18"
+        },
+        {
+          "role": "user",
+          "text": "19"
+        },
+        {
+          "role": "assistant",
+          "text": "20"
+        },
+        {
+          "role": "user",
+          "text": "21"
+        },
+        {
+          "role": "assistant",
+          "text": "22"
+        },
+        {
+          "role": "user",
+          "text": "23"
+        },
+        {
+          "role": "assistant",
+          "text": "24"
+        },
+        {
+          "role": "user",
+          "text": "25"
+        },
+        {
+          "role": "assistant",
+          "text": "26"
+        },
+        {
+          "role": "user",
+          "text": "27"
+        },
+        {
+          "role": "assistant",
+          "text": "28"
+        },
+        {
+          "role": "user",
+          "text": "29"
+        },
+        {
+          "role": "assistant",
+          "text": "30"
+        },
+        {
+          "role": "user",
+          "text": "31"
+        },
+        {
+          "role": "assistant",
+          "text": "32"
+        },
+        {
+          "role": "user",
+          "text": "33"
+        },
+        {
+          "role": "assistant",
+          "text": "34"
+        },
+        {
+          "role": "user",
+          "text": "35"
+        },
+        {
+          "role": "assistant",
+          "text": "36"
+        },
+        {
+          "role": "user",
+          "text": "37"
+        },
+        {
+          "role": "assistant",
+          "text": "38"
+        },
+        {
+          "role": "user",
+          "text": "39"
+        },
+        {
+          "role": "assistant",
+          "text": "40"
+        },
+        {
+          "role": "user",
+          "text": "41"
+        },
+        {
+          "role": "assistant",
+          "text": "42"
+        },
+        {
+          "role": "user",
+          "text": "43"
         }
       ],
       "actions": []

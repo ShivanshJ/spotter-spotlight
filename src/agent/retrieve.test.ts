@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { parseGraph } from '../graph/load'
 import { loadConformanceGraph, readConformanceJson } from '../test-helpers/conformance'
 import { runnableActions } from './actions'
-import { buildMapSlice, retrieveGraphSlice, serializeMapSlice } from './retrieve'
+import { buildMapSlice, buildSiteMap, retrieveGraphSlice, serializeMapSlice } from './retrieve'
 import type { ActionManifest } from './types'
 import { buildView } from './view'
 
@@ -134,7 +134,7 @@ const noisyAppGraph = parseGraph({
 describe('retrieveGraphSlice (pruned JSON sub-graph)', () => {
   it('prunes unrelated pages, controls, actions, selectors, and source metadata while keeping parent and opener surfaces', () => {
     const view = buildView(noisyAppGraph, { url: 'https://app.com/rules' })
-    const slice = retrieveGraphSlice(view, runnableActions(view), 'switch to dark mode')
+    const slice = retrieveGraphSlice(view, runnableActions(view), ['switch to dark mode'])
 
     expect(slice).toEqual({
       pages: [],
@@ -169,7 +169,7 @@ describe('retrieveGraphSlice (pruned JSON sub-graph)', () => {
 
   it('prunes weak partial page matches like Google Docs Clone when a strong page match exists', () => {
     const view = buildView(noisyAppGraph, { url: 'https://app.com/rules' })
-    const slice = retrieveGraphSlice(view, runnableActions(view), 'add rule')
+    const slice = retrieveGraphSlice(view, runnableActions(view), ['add rule'])
 
     expect(slice?.pages.map(p => p.path)).toEqual(['/rules'])
     expect(slice?.pages[0].elements?.map(e => e.id)).toEqual(['create_policy_cta'])
@@ -177,7 +177,7 @@ describe('retrieveGraphSlice (pruned JSON sub-graph)', () => {
 
   it('returns matching page, control, app shell link edge, matching action, and trailing current', () => {
     const view = buildView(darkModeGraph, { url: 'https://app.com/dashboard' })
-    const slice = retrieveGraphSlice(view, runnableActions(view), 'Turn on dark mode')
+    const slice = retrieveGraphSlice(view, runnableActions(view), ['Turn on dark mode'])
 
     expect(slice).toEqual({
       pages: [
@@ -238,7 +238,7 @@ describe('retrieveGraphSlice (pruned JSON sub-graph)', () => {
       ],
     })
     const view = buildView(denseGraph, { url: 'https://app.com/settings/appearance' })
-    const slice = retrieveGraphSlice(view, runnableActions(view), 'dark mode')
+    const slice = retrieveGraphSlice(view, runnableActions(view), ['dark mode'])
 
     expect(slice?.pages).toHaveLength(1)
     expect(slice?.pages[0].elements?.map(e => e.id)).toEqual(['dark_theme'])
@@ -248,7 +248,7 @@ describe('retrieveGraphSlice (pruned JSON sub-graph)', () => {
     const graph = loadConformanceGraph()
     const view = buildView(graph, { url: 'https://app.com/projects' })
     const manifest = readConformanceJson<ActionManifest[]>('manifest.json')
-    const slice = retrieveGraphSlice(view, runnableActions(view, manifest), 'billing')
+    const slice = retrieveGraphSlice(view, runnableActions(view, manifest), ['billing'])
 
     expect(slice?.pages.map(p => p.path)).toEqual(['/settings/billing', '/settings'])
     expect(slice?.surfaces).toEqual([
@@ -288,7 +288,7 @@ describe('retrieveGraphSlice (pruned JSON sub-graph)', () => {
       ],
     })
     const view = buildView(graph, { url: 'https://app.com/settings/billing' })
-    const slice = retrieveGraphSlice(view, runnableActions(view), 'threshold')
+    const slice = retrieveGraphSlice(view, runnableActions(view), ['threshold'])
 
     expect(slice?.pages.map(p => p.path)).toEqual(['/metrics', '/ultrawatch'])
     expect(slice?.surfaces.map(s => s.id)).toEqual(['left_nav', 'rule_dialog'])
@@ -318,7 +318,7 @@ describe('retrieveGraphSlice (pruned JSON sub-graph)', () => {
       ],
     })
     const view = buildView(graph, { url: 'https://app.com/dashboard' })
-    const slice = retrieveGraphSlice(view, runnableActions(view), 'threshold')
+    const slice = retrieveGraphSlice(view, runnableActions(view), ['threshold'])
 
     expect(slice?.pages).toEqual([
       {
@@ -332,8 +332,17 @@ describe('retrieveGraphSlice (pruned JSON sub-graph)', () => {
 
   it('returns null when nothing matches the query', () => {
     const view = buildView(darkModeGraph, { url: 'https://app.com/dashboard' })
-    expect(retrieveGraphSlice(view, runnableActions(view), 'what is the weather in paris')).toBeNull()
-    expect(retrieveGraphSlice(view, runnableActions(view), 'where do I go')).toBeNull()
+    expect(retrieveGraphSlice(view, runnableActions(view), ['what is the weather in paris'])).toBeNull()
+    expect(retrieveGraphSlice(view, runnableActions(view), ['where do I go'])).toBeNull()
+  })
+})
+
+describe('buildSiteMap', () => {
+  it('outlines pages, shared surfaces and runnable actions without controls', () => {
+    const view = buildView(loadConformanceGraph(), { url: 'https://app.com/projects', allow: p => !p.path.startsWith('/settings') })
+    const lines = buildSiteMap(view, runnableActions(view)).split('\n')
+    expect(lines).toEqual(expect.arrayContaining(['- /projects: Projects', '- app_shell: Sidebar', 'Actions: log_out']))
+    expect(lines.join()).not.toMatch(/billing|projects_link/)
   })
 })
 

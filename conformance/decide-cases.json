@@ -519,5 +519,26 @@
       "page": "/a",
       "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx "
     }
+  },
+  {
+    "name": "search keeps its words",
+    "raw": {
+      "type": "search",
+      "query": "  dark theme "
+    },
+    "expected": {
+      "type": "search",
+      "query": "dark theme"
+    }
+  },
+  {
+    "name": "search without words is not found",
+    "raw": {
+      "type": "search"
+    },
+    "expected": {
+      "type": "say",
+      "message": "I couldn't find that in my map of this app, so I can't take you there."
+    }
   }
 ]

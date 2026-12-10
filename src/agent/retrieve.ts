@@ -77,6 +77,7 @@ const LIMITS = {
   listedPages: 5,
   owningPages: 2,
   routeDepth: 3,
+  recentMessages: 2,
 } as const
 
 const SCORING = {
@@ -100,6 +101,8 @@ const STOP_WORDS = new Set([
   'your', 'our', 'can', 'could', 'would', 'should', 'will', 'how', 'where', 'what',
   'which', 'who', 'please', 'want', 'need', 'this', 'that', 'these', 'those', 'with',
   'from', 'into', 'about', 'here', 'there', 'some', 'any', 'turn', 'switch', 'get', 'let',
+  'its', 'not', 'no', 'yes', 'ok', 'okay', 'again', 'still', 'just', 'did', 'does', 'has', 'have', 'but', 'now',
+  'then', 'they', 'them', 'didn', 'doesn', 'isn',
 ])
 
 const EMPTY_PAGES = new Map<string, Page>()
@@ -115,29 +118,41 @@ type Collector = {
 }
 
 export function buildMapSlice(view: View, actions: GraphAction[], options: MapSliceOptions): PrunedGraphSlice {
-  if (options.observations?.length) return observationSlice(view, actions, options.query)
-  const direct = retrieveGraphSlice(view, actions, options.query)
-  if (direct) return direct
-  const lastUser = [...(options.history ?? [])].reverse().find(turn => turn.role === 'user')
-  if (lastUser) {
-    const fromHistory = retrieveGraphSlice(view, actions, `${lastUser.text} ${options.query}`)
-    if (fromHistory) return fromHistory
-  }
-  return fallbackIndexSlice(view, actions)
+  const queries = [options.query, ...recentUserTexts(options.history ?? [])]
+  if (options.observations?.length) return observationSlice(view, actions, queries)
+  return retrieveGraphSlice(view, actions, queries) ?? fallbackIndexSlice(view, actions)
 }
 
-export function retrieveGraphSlice(view: View, actions: GraphAction[], query: string): PrunedGraphSlice | null {
-  const terms = queryTerms(query)
-  if (terms.length === 0) return null
+// Everything the agent can search for, without details, so it knows which words the app uses.
+export function buildSiteMap(view: View, actions: GraphAction[]): string {
+  const presence = surfacePresence(view)
+  const pages = [...view.graph.pages, ...view.dynamicPages].map(p => outlineLine(p.path, titleOf(p)))
+  const surfaces = view.graph.surfaces
+    .filter(s => s.elements.length > 0 && presence.has(s.id))
+    .map(s => outlineLine(s.id, s.description))
+  return [
+    'Pages:', ...pages,
+    ...(surfaces.length ? ['Shared surfaces:', ...surfaces] : []),
+    ...(actions.length ? [`Actions: ${actions.map(a => a.name).join(', ')}`] : []),
+  ].join('\n')
+}
+
+// Each query is searched on its own and results merge in order, so the first query's matches lead.
+export function retrieveGraphSlice(view: View, actions: GraphAction[], queries: string[]): PrunedGraphSlice | null {
   const collector: Collector = {
     pages: new Map(),
     surfaces: new Map(),
     presence: surfacePresence(view),
     pagesByPath: new Map(view.graph.pages.map(p => [p.path, p])),
   }
-  const topPageScore = collectMatchedPages(view, terms, collector)
-  collectMatchedSurfaces(view, { terms, topPageScore }, collector)
-  const matchedActions = collectMatchedActions(view, actions, { terms, collector })
+  const matched = new Set<GraphAction>()
+  for (const terms of queries.map(queryTerms)) {
+    if (terms.length === 0) continue
+    const topPageScore = collectMatchedPages(view, terms, collector)
+    collectMatchedSurfaces(view, { terms, topPageScore }, collector)
+    for (const action of collectMatchedActions(view, actions, { terms, collector })) matched.add(action)
+  }
+  const matchedActions = [...matched]
   if (collector.pages.size === 0 && collector.surfaces.size === 0 && matchedActions.length === 0) {
     return null
   }
@@ -148,9 +163,19 @@ export function serializeMapSlice(slice: PrunedGraphSlice): string {
   return JSON.stringify(slice)
 }
 
-function observationSlice(view: View, actions: GraphAction[], query: string): PrunedGraphSlice {
+// A follow-up like "redo it" names nothing, so the messages before it are searched too, newest first.
+function recentUserTexts(history: Turn[]): string[] {
+  return history.filter(turn => turn.role === 'user').slice(-LIMITS.recentMessages).reverse().map(turn => turn.text)
+}
+
+function outlineLine(name: string, detail = ''): string {
+  const text = inline(detail)
+  return text ? `- ${name}: ${text}` : `- ${name}`
+}
+
+function observationSlice(view: View, actions: GraphAction[], queries: string[]): PrunedGraphSlice {
   const index = fallbackIndexSlice(view, actions)
-  const direct = retrieveGraphSlice(view, actions, query)
+  const direct = retrieveGraphSlice(view, actions, queries)
   if (!direct) return index
   const pagesByPath = new Map(direct.pages.map(p => [p.path, p]))
   const surfacesById = new Map(direct.surfaces.map(s => [s.id, s]))

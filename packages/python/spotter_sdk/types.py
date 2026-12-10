@@ -8,7 +8,9 @@ from typing_extensions import NotRequired, TypedDict
 
 from .graph import Identifier, Param, StrictModel
 
-MAX_TURNS = 6
+# A safety cap, not a window: the agent is meant to see the whole chat.
+MAX_TURNS = 40
+MAX_MAP_SEARCHES = 2
 MAX_TOOL_ROUNDS = 5
 MAX_DOM_STEPS = 6
 

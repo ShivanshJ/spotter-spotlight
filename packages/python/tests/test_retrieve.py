@@ -2,8 +2,15 @@ import pytest
 
 from spotter_sdk.actions import runnable_actions
 from spotter_sdk.answer import AgentInput, answer_message
+from spotter_sdk.decide import NOT_FOUND
 from spotter_sdk.graph import parse_graph
-from spotter_sdk.retrieve import MapSliceOptions, build_map_slice, retrieve_graph_slice, serialize_map_slice
+from spotter_sdk.retrieve import (
+    MapSliceOptions,
+    build_map_slice,
+    build_site_map,
+    retrieve_graph_slice,
+    serialize_map_slice,
+)
 from spotter_sdk.types import ActionManifest, Turn
 from spotter_sdk.view import build_view
 from tests.fakes import fake_client
@@ -21,7 +28,7 @@ def test_retrieve_conformance_cases(case):
     deny = set(case.get("deny", []))
     view = build_view(graph, case.get("url"), (lambda p: p.path not in deny) if deny else None)
     actions = runnable_actions(view, _manifest(case.get("manifest", [])))
-    assert retrieve_graph_slice(view, actions, case["query"]) == case["expected"]
+    assert retrieve_graph_slice(view, actions, [case["query"]]) == case["expected"]
 
 
 def test_retrieve_rescues_controls_beyond_40_cap_and_strips_noise():
@@ -49,7 +56,7 @@ def test_retrieve_rescues_controls_beyond_40_cap_and_strips_noise():
         }
     )
     view = build_view(graph, "https://app.com/settings/appearance")
-    result = retrieve_graph_slice(view, runnable_actions(view), "dark mode")
+    result = retrieve_graph_slice(view, runnable_actions(view), ["dark mode"])
     assert result is not None
     assert [e["id"] for e in result["pages"][0]["elements"]] == ["dark_theme"]
     encoded = serialize_map_slice(result)
@@ -163,7 +170,7 @@ def test_retrieve_prunes_weak_mode_matches_and_respond_resolves_dotted_surface_e
         }
     )
     view = build_view(graph, "https://app.com/rules")
-    result = retrieve_graph_slice(view, runnable_actions(view), "switch to dark mode")
+    result = retrieve_graph_slice(view, runnable_actions(view), ["switch to dark mode"])
     assert result is not None
     assert [s["id"] for s in result["surfaces"]] == ["repo_selector", "user_dropdown"]
     assert [e["id"] for e in result["surfaces"][0]["elements"]] == ["user_profile_button"]
@@ -175,3 +182,50 @@ def test_retrieve_prunes_weak_mode_matches_and_respond_resolves_dotted_surface_e
     )
     assert reply["element"] == "dark_button"
     assert [s["selector"] for s in reply["response"]["steps"]] == ['role=button[name="Profile"]', "#menu-dark"]
+
+
+_THEME_GRAPH = {
+    "version": "1",
+    "pages": [
+        {
+            "path": "/viewer",
+            "title": "Viewer",
+            "elements": [{"id": "theme_toggle", "label": "Light mode", "role": "button"}],
+        },
+        {"path": "/undo", "title": "Redo history", "description": "Review a change and its details"},
+    ],
+}
+
+
+def _sent(client, call):
+    return client.chat.completions.create.call_args_list[call].kwargs["messages"]
+
+
+@pytest.mark.asyncio
+async def test_the_model_can_search_the_whole_map_and_gives_up_after_two_searches():
+    client = fake_client({"type": "search", "query": "light mode"})
+    request = AgentInput(query="ligth mdoe", url="https://app.com/undo")
+    answer = await answer_message(client, parse_graph(_THEME_GRAPH), request)
+    assert "theme_toggle" not in _sent(client, 0)[0]["content"]
+    assert '"id":"theme_toggle"' in _sent(client, 1)[-1]["content"]
+    assert "Search limit reached" in _sent(client, 2)[-1]["content"]
+    assert client.chat.completions.create.call_count == 3
+    assert answer["response"] == {"type": "answer", "message": NOT_FOUND}
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_still_sees_the_control_asked_for_earlier():
+    client = fake_client({"type": "off_topic"})
+    history = [Turn(role="user", text="light mode"), Turn(role="assistant", text="Here it is.")]
+    request = AgentInput(query="redo it, its not done", url="https://app.com/viewer", history=history)
+    await answer_message(client, parse_graph(_THEME_GRAPH), request)
+    assert '"id":"theme_toggle"' in _sent(client, 0)[0]["content"]
+    assert client.chat.completions.create.call_count == 1
+
+
+def test_site_map_outlines_pages_surfaces_and_actions_without_controls():
+    graph = parse_graph(read_conformance_json("graph.json"))
+    view = build_view(graph, "https://app.com/projects", lambda p: not p.path.startswith("/settings"))
+    site_map = build_site_map(view, runnable_actions(view))
+    assert {"- /projects: Projects", "- app_shell: Sidebar", "Actions: log_out"} <= set(site_map.split("\n"))
+    assert "billing" not in site_map and "projects_link" not in site_map

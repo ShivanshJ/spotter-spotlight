@@ -23,6 +23,14 @@ const manifest = readConformanceJson<ActionManifest[]>('manifest.json')
 const goBilling = '{"type":"go","page":"/settings/billing"}'
 const input = { query: 'billing', url: 'https://app.com/projects' }
 
+function scriptedClient(...replies: object[]) {
+  const { create, client } = fakeClient('')
+  for (const reply of replies) {
+    create.mockResolvedValueOnce({ choices: [{ message: { content: JSON.stringify(reply) } }], usage: { prompt_tokens: 10 } })
+  }
+  return { create, client }
+}
+
 function systemOf(create: ReturnType<typeof fakeClient>['create']): string {
   return create.mock.calls[0][0].messages[0].content
 }
@@ -142,6 +150,70 @@ describe('answerMessage', () => {
   })
 })
 
+describe('searching the map', () => {
+  const find = { type: 'search', query: 'dark mode' }
+  const typo = { query: 'drak theem', url: 'https://app.com/projects' }
+
+  it('searches the whole map in the words of the model, then answers', async () => {
+    const { create, client } = scriptedClient(find, { type: 'go', page: '/settings/appearance', element: 'theme_toggle' })
+    const answer = await answerMessage(client, graph, typo)
+    expect(answer).toMatchObject({ response: { type: 'navigate' }, element: 'theme_toggle', usage: { promptTokens: 20 } })
+    expect(systemOf(create)).not.toContain('theme_toggle')
+    expect(create.mock.calls[1][0].messages.at(-1)?.content).toContain('"id":"theme_toggle"')
+  })
+  it('runs an API action it found by searching', async () => {
+    const apiGraph = parseGraph({
+      version: '1',
+      pages: [{ path: '/policies', title: 'Policies' }],
+      actions: [{ name: 'create_policy', description: 'Create a new policy', run: 'request', request: { method: 'POST', url: '/api/policies' }, params: { name: { type: 'string' } }, required: ['name'] }],
+    })
+    const create = { type: 'do', action: 'create_policy', args: { name: 'No secrets' } }
+    const answer = await answerMessage(scriptedClient({ type: 'search', query: 'create policy' }, create).client, apiGraph, { query: 'crate polcy No secrets', url: 'https://app.com/policies' })
+    expect(answer.response).toMatchObject({ type: 'call', calls: [{ method: 'POST', url: '/api/policies', body: { name: 'No secrets' } }] })
+  })
+  it('stops an off-topic question after one model call', async () => {
+    const { create, client } = scriptedClient({ type: 'off_topic' })
+    const answer = await answerMessage(client, graph, { ...typo, query: 'what is the weather' })
+    expect(answer.response.type).toBe('unhandled')
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+  it('gives up after two searches', async () => {
+    const { create, client } = scriptedClient(find, find, find)
+    const answer = await answerMessage(client, graph, typo)
+    expect(answer.response).toEqual({ type: 'answer', message: NOT_FOUND })
+    expect(create).toHaveBeenCalledTimes(3)
+    expect(create.mock.calls[2][0].messages.at(-1)?.content).toContain('Search limit reached')
+  })
+  it('never finds a page the filter rejects', async () => {
+    const { create, client } = scriptedClient({ type: 'search', query: 'billing' }, { type: 'say', message: 'No.' })
+    await answerMessage(client, graph, { ...typo, allow: page => page.path !== '/settings/billing' })
+    expect(JSON.stringify(create.mock.calls)).not.toContain('/settings/billing')
+  })
+})
+
+describe('a follow-up in an ongoing chat', () => {
+  it('still sees the control asked for earlier when the latest words match something else', async () => {
+    const chatGraph = parseGraph({
+      version: '1',
+      pages: [
+        { path: '/viewer', title: 'Viewer', elements: [{ id: 'theme_toggle', label: 'Light mode', role: 'button' }] },
+        { path: '/undo', title: 'Redo history', description: 'Review a change and its details' },
+      ],
+    })
+    const { create, client } = fakeClient('{"type":"act","page":"/viewer","goal":"Turn on light mode","mode":"do"}')
+    const answer = await answerMessage(client, chatGraph, {
+      query: 'redo it, its not done',
+      url: 'https://app.com/viewer',
+      history: [
+        { role: 'user', text: 'light mode' },
+        { role: 'assistant', text: 'Here is the light mode toggle.\n[go to /viewer, point at "Light mode"]' },
+      ],
+    })
+    expect(systemOf(create)).toContain('"id":"theme_toggle"')
+    expect(answer.response).toMatchObject({ type: 'act', mode: 'do' })
+  })
+})
+
 describe('parseObservations', () => {
   it('validates, caps count at 5, and truncates huge payloads', () => {
     const huge = { payload: 'x'.repeat(20_000) }
@@ -168,9 +240,11 @@ describe('parseHistory', () => {
     const [turn] = parseHistory([{ role: 'user', text: 'a'.repeat(1999) + '😀😀' }])
     expect(turn.text).toBe('a'.repeat(1999) + '😀')
   })
-  it('keeps the last 6 turns', () => {
-    const turns = Array.from({ length: 8 }, (_, i) => ({ role: 'user' as const, text: String(i) }))
-    expect(parseHistory(turns).map(t => t.text)).toEqual(['2', '3', '4', '5', '6', '7'])
+  it('keeps the last 40 turns', () => {
+    const turns = Array.from({ length: 42 }, (_, i) => ({ role: 'user' as const, text: String(i) }))
+    const kept = parseHistory(turns)
+    expect(kept).toHaveLength(40)
+    expect(kept[0].text).toBe('2')
   })
   it('drops leading assistant turns', () => {
     const turns = [{ role: 'assistant', text: 'x' }, { role: 'user', text: 'y' }]
