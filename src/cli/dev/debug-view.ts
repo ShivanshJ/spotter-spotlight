@@ -5,6 +5,8 @@ const CTRL_C = '\x03'
 const ARROW_UP = '\x1b[A'
 const ARROW_DOWN = '\x1b[B'
 const MAX_ENTRIES = 20
+// Hint line, plus the cursor row below the block; the block must fit on screen to be redrawn in place.
+const RESERVED_ROWS = 3
 const HINT = '    ↑/↓ select query · press 1–4 to open or close a section'
 
 export type DebugView = {
@@ -36,7 +38,8 @@ export function createDebugView(input: NodeJS.ReadStream = process.stdin, output
     if (entries.length === 0) return
     if (renderedLines > 0) output.write(`\x1b[${renderedLines}A\x1b[J`)
     const width = (output.columns ?? 100) - 1
-    const lines = [...renderEntries(entries, selectedIndex, width), HINT]
+    const height = Math.max(1, (output.rows ?? Infinity) - RESERVED_ROWS)
+    const lines = [...renderEntries(entries, selectedIndex, width, height), HINT]
     output.write(lines.join('\n') + '\n')
     renderedLines = lines.length
   }

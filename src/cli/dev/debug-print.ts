@@ -43,11 +43,13 @@ export function dividerLine(width: number): string {
   return `  ${'─'.repeat(len)}`
 }
 
-export function renderEntries(entries: DebugEntry[], selectedIndex: number, width = Infinity): string[] {
+export function renderEntries(entries: DebugEntry[], selectedIndex: number, width = Infinity, height = Infinity): string[] {
   const lines: string[] = []
+  let selectedStart = 0
   entries.forEach((entry, index) => {
     if (index > 0) lines.push(`${DIM}${dividerLine(width)}${RESET}`)
     const selected = index === selectedIndex
+    if (selected) selectedStart = lines.length
     if (entry.header) {
       const marker = selected ? `${CYAN_BOLD}› ${entry.header}${RESET}` : `  ${entry.header}`
       lines.push(marker)
@@ -55,7 +57,8 @@ export function renderEntries(entries: DebugEntry[], selectedIndex: number, widt
     const sectionLines = renderSections(entry.sections, width)
     lines.push(...(selected ? sectionLines : sectionLines.map(line => `${DIM}${line}${RESET}`)))
   })
-  return lines
+  const start = Math.max(0, Math.min(selectedStart, lines.length - height))
+  return lines.slice(start, start + height)
 }
 
 export function formatDebug(debug: SpotterDebug): string {

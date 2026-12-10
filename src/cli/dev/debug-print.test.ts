@@ -31,6 +31,13 @@ describe('renderEntries', () => {
     expect(lines.some(line => line.includes('────────'))).toBe(true)
     expect(lines.some(line => line.includes('  "q2" → navigate /billing'))).toBe(true)
   })
+
+  it('windows output to the given height so the selected entry stays visible', () => {
+    const entries = ['q1', 'q2', 'q3'].map(header => ({ header, sections: [{ title: 'Prompt', body: 'a\nb\nc', open: true }] }))
+    const lines = renderEntries(entries, 0, 40, 5)
+    expect(lines).toHaveLength(5)
+    expect(lines[0]).toContain('› q1')
+  })
 })
 
 describe('renderSections', () => {
