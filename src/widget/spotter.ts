@@ -9,7 +9,7 @@ import type { FlowEvent, FlowLocation, FlowMode, FlowRunner } from './flow-runne
 import { createPageControllerDriver, type DomDriver } from './dom-adapter'
 import { createDomRunner, type DomRunner, type DomRunnerOutcome } from './dom-runner'
 import { createActionRegistry, type ActionRegistry, type BrowserAction } from './actions'
-import { createConversation, matchReply } from './conversation'
+import { createConversation, matchReply, type Conversation } from './conversation'
 import { executeCall, isSafeRelativeUrl, type RequestRunnerOptions } from './request-runner'
 import {
   INVALID_DOM_STEP_REPLY,
@@ -59,6 +59,7 @@ interface Instance {
   domRunner: DomRunner
   location: FlowLocation
   activeFlow: ActiveFlow
+  conversation: Conversation
   userSubmitted: boolean
 }
 
@@ -77,10 +78,11 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       const navigator = new NavigatorController()
       const ui = createUI()
       const activeFlow: ActiveFlow = {}
+      const conversation = createConversation()
       const lastDomStep: LastDomStep = { reply: null }
       const domRunner = buildDomRunner(options, { navigator, ui, lastDomStep }, env)
-      const runner = buildRunner(options, { navigator, ui, activeFlow, domRunner, lastDomStep }, env)
-      instance = { ui, navigator, runner, domRunner, location: env.location, activeFlow, userSubmitted: false }
+      const runner = buildRunner(options, { navigator, ui, activeFlow, conversation, domRunner, lastDomStep }, env)
+      instance = { ui, navigator, runner, domRunner, location: env.location, activeFlow, conversation, userSubmitted: false }
       document.body.appendChild(ui.container)
 
       ui.onSubmit(createChat(instance, options, registry))
@@ -104,7 +106,7 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
 
 type FlowRecoveryTarget = {
   domRunner: DomRunner
-  ui: UIController
+  say: (text: string) => void
   goal: string
   path: string
   mode: FlowMode
@@ -117,17 +119,17 @@ function readLastDomStep(slot: LastDomStep): DomStepReply | null {
 }
 
 async function recoverFlowWithDom(target: FlowRecoveryTarget): Promise<void> {
-  const { domRunner, ui, goal, path, mode, lastDomStep } = target
+  const { domRunner, say, goal, path, mode, lastDomStep } = target
   lastDomStep.reply = null
   const outcome = await domRunner.start({ goal, mode: mode === 'guided' ? 'locate' : 'do', path })
   if (!outcome) return
   if (outcome.ok) {
-    ui.showMessage(outcome.message)
+    say(outcome.message)
     return
   }
   const finalStep = readLastDomStep(lastDomStep)
   const hasSpecificReason = finalStep?.op === 'fail' && finalStep.message !== INVALID_DOM_STEP_REPLY
-  ui.showMessage(hasSpecificReason ? outcome.message : STEP_NOT_FOUND)
+  say(hasSpecificReason ? outcome.message : STEP_NOT_FOUND)
 }
 
 function handleFlowStepFailed(
@@ -137,12 +139,12 @@ function handleFlowStepFailed(
     env: SpotterEnvironment
     activeFlow: ActiveFlow
     domRunner: DomRunner
-    ui: UIController
+    say: (text: string) => void
     mode: FlowMode
     lastDomStep: LastDomStep
   },
 ): void {
-  const { options, env, activeFlow, domRunner, ui, mode, lastDomStep } = ctx
+  const { options, env, activeFlow, domRunner, say, mode, lastDomStep } = ctx
   const failedQuery = activeFlow.query
   sendFlowEvent(
     options.proxyUrl,
@@ -161,12 +163,12 @@ function handleFlowStepFailed(
     options.fetch,
   )
   if (!failedQuery) {
-    ui.showMessage(STEP_NOT_FOUND)
+    say(STEP_NOT_FOUND)
     return
   }
   void recoverFlowWithDom({
     domRunner,
-    ui,
+    say,
     goal: failedQuery,
     path: currentPathname(env.location.href) || '/',
     mode,
@@ -176,12 +178,16 @@ function handleFlowStepFailed(
 
 function buildRunner(
   options: SpotterInitOptions,
-  parts: Pick<Instance, 'navigator' | 'ui' | 'activeFlow' | 'domRunner'> & { lastDomStep: LastDomStep },
+  parts: Pick<Instance, 'navigator' | 'ui' | 'activeFlow' | 'conversation' | 'domRunner'> & { lastDomStep: LastDomStep },
   env: SpotterEnvironment,
 ): FlowRunner {
-  const { navigator, ui, activeFlow, domRunner, lastDomStep } = parts
+  const { navigator, ui, activeFlow, conversation, domRunner, lastDomStep } = parts
   const report = safely(options.onFlowEvent)
   const mode = options.mode ?? 'auto'
+  const say = (text: string) => {
+    ui.showMessage(text)
+    conversation.record({ role: 'assistant', text })
+  }
   return createFlowRunner({
     highlighter: navigator,
     store: createFlowStore(),
@@ -190,7 +196,7 @@ function buildRunner(
     mode,
     onEvent: (event) => {
       if (event.type === 'flow_step_failed') {
-        handleFlowStepFailed(event, { options, env, activeFlow, domRunner, ui, mode, lastDomStep })
+        handleFlowStepFailed(event, { options, env, activeFlow, domRunner, say, mode, lastDomStep })
       }
       if (event.type !== 'flow_started') {
         activeFlow.query = undefined
@@ -235,8 +241,7 @@ async function resumeDomGoal(instance: Instance): Promise<void> {
 }
 
 function createChat(instance: Instance, options: SpotterInitOptions, registry: ActionRegistry) {
-  const { ui, navigator, runner, domRunner, location, activeFlow } = instance
-  const conversation = createConversation()
+  const { ui, navigator, runner, domRunner, location, activeFlow, conversation } = instance
   const runnerOptions: RequestRunnerOptions = {
     ...(options.fetch ? { fetch: options.fetch } : {}),
     ...(options.apiBaseUrl !== undefined ? { apiBaseUrl: options.apiBaseUrl } : {}),
@@ -296,7 +301,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   async function runAct(response: ActReply): Promise<void> {
     runner.cancel()
     navigator.clear()
-    conversation.note(`act on ${response.path} in mode ${response.mode}: ${response.goal}`)
+    conversation.note(`tried to act on ${response.path} in mode ${response.mode}: ${response.goal}`)
     say(response.message)
     ui.showWorking(workingLabel(response.goal))
     const outcome = await domRunner.start({ path: response.path, goal: response.goal, mode: response.mode })
@@ -314,7 +319,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
         void runner.start(response.steps)
         return
       case 'run':
-        conversation.note(`do ${response.action} ${JSON.stringify(response.args)}`)
+        conversation.note(`tried to do ${response.action} ${JSON.stringify(response.args)}`)
         say(await registry.run(response.action, response.args))
         return
       case 'act': return runAct(response)
@@ -470,7 +475,7 @@ function navigateNote(reply: NavigateReply, mode: FlowMode): string {
   const clickVerb = mode === 'guided' ? 'point at' : 'click'
   const verbs = { none: 'point at', click: clickVerb, press: 'click', fill: 'fill in' }
   const steps = reply.steps.map(step => `${verbs[step.interactionType]} "${step.description}"`)
-  return [`go to ${reply.path}`, ...steps].join(', ')
+  return [`tried to go to ${reply.path}`, ...steps].join(', ')
 }
 
 // The model sees what the user saw, so a later "the second one" can be read from history.

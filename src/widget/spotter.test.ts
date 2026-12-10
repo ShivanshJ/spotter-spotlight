@@ -259,7 +259,20 @@ describe('chat', () => {
     await vi.waitFor(() => expect(sendQuery).toHaveBeenCalledTimes(2))
     expect((vi.mocked(sendQuery).mock.calls[1][1] as AgentQuery).history).toEqual([
       { role: 'user', text: 'take me there' },
-      { role: 'assistant', text: 'Here you go\n[go to /there, point at "Light mode"]' },
+      { role: 'assistant', text: 'Here you go\n[tried to go to /there, point at "Light mode"]' },
+    ])
+  })
+
+  it('tells the agent when what it tried failed', async () => {
+    spotter.init({ proxyUrl: '/p', mode: 'guided', fetch: vi.fn().mockResolvedValue({ ok: true }) })
+    await ask([step('#missing', 'Light mode')])
+    await vi.waitFor(() => expect(bubbles().at(-1)).toMatch(/couldn't find that on this page/))
+    type('redo it')
+    await vi.waitFor(() => expect(sendQuery).toHaveBeenCalledTimes(2))
+    expect((vi.mocked(sendQuery).mock.calls[1][1] as AgentQuery).history).toEqual([
+      { role: 'user', text: 'take me there' },
+      { role: 'assistant', text: 'Here you go\n[tried to go to /there, point at "Light mode"]' },
+      { role: 'assistant', text: expect.stringMatching(/couldn't find that on this page/) },
     ])
   })
 
