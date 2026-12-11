@@ -3146,5 +3146,36 @@
         "message": "What name should I use?"
       }
     }
+  },
+  {
+    "name": "go with more to do carries it to the widget",
+    "url": "https://app.com/projects",
+    "query": "add a rule",
+    "decision": {
+      "type": "go",
+      "page": "/reports",
+      "message": "Opening Reports.",
+      "next": "add a rule"
+    },
+    "expected": {
+      "response": {
+        "type": "navigate",
+        "message": "Opening Reports.",
+        "steps": [
+          {
+            "selector": "a[href=\"/reports\"]",
+            "description": "Go to Reports",
+            "interactionType": "click",
+            "path": "/reports"
+          }
+        ],
+        "path": "/reports",
+        "breadcrumb": [
+          "Reports"
+        ],
+        "next": "add a rule"
+      },
+      "routePath": "/reports"
+    }
   }
 ]

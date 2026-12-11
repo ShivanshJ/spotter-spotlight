@@ -23,7 +23,7 @@ export type NavigateStep = {
 
 export type Turn = { role: 'user' | 'assistant'; text: string }
 export type ActionManifest = Pick<GraphAction, 'name' | 'description' | 'params' | 'required' | 'confirm'>
-export type NavigateReply = { type: 'navigate'; message: string; steps: NavigateStep[]; path: string; breadcrumb: string[] }
+export type NavigateReply = { type: 'navigate'; message: string; steps: NavigateStep[]; path: string; breadcrumb: string[]; next?: string }
 export type RunReply = { type: 'run'; action: string; args: Record<string, unknown> }
 export type CallRequest = {
   id: string

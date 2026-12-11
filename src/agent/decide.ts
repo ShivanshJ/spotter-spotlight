@@ -8,8 +8,9 @@ const MAX_MESSAGE = 240
 const MAX_GOAL = 240
 const MAX_SEARCH = 240
 
+// `next` is what is left to do once the page is open; without it, opening the page ends the request.
 // `message` is what the model says to the user as it acts; without one, the fixed text of the reply is used.
-export type GoDecision = { type: 'go'; page: string; element?: string; label?: string; message?: string }
+export type GoDecision = { type: 'go'; page: string; element?: string; next?: string; label?: string; message?: string }
 export type DoDecision = { type: 'do'; action: string; args: Record<string, unknown>; label?: string; message?: string }
 export type ActDecision = { type: 'act'; page: string; goal: string; mode: ActMode; label?: string; message?: string }
 export type ChoiceDecision = GoDecision | DoDecision | ActDecision
@@ -41,7 +42,8 @@ function goOf(raw: Raw): GoDecision | undefined {
   const page = text(raw.page)
   if (!page) return undefined
   const element = text(raw.element)
-  return { type: 'go', page, ...(element ? { element } : {}), ...labelOf(raw), ...messageOf(raw) }
+  const next = text(raw.next)
+  return { type: 'go', page, ...(element ? { element } : {}), ...(next ? { next: cutText(next, MAX_GOAL) } : {}), ...labelOf(raw), ...messageOf(raw) }
 }
 
 function doOf(raw: Raw): DoDecision | undefined {

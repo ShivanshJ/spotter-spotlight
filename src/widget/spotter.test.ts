@@ -123,7 +123,7 @@ describe('guided flow', () => {
 describe('resume after a page load', () => {
   function loadPage(href: string): void {
     document.querySelector('[data-spotter-root]')?.remove()
-    fakeLocation.href = href
+    fakeLocation = { ...fakeLocation, href }
     spotter = newSpotter()
   }
 
@@ -143,6 +143,68 @@ describe('resume after a page load', () => {
       { role: 'user', text: 'take me there' },
       { role: 'assistant', text: 'Here you go\n[tried to go to /there, point at "Light mode"]' },
     ])
+  })
+
+  it('finishes a request that only starts with opening a page', async () => {
+    const toRules: NavigateReply = { ...navigate([]), message: 'Opening Rules.', path: '/rules', next: 'add a rule named CPU', steps: [{ ...step('a[href="/rules"]', 'Go to Rules'), path: '/rules' }] }
+    vi.mocked(sendQuery).mockResolvedValueOnce(toRules)
+    spotter.init({ proxyUrl: '/p' })
+    type('add a rule named CPU')
+    await vi.waitFor(() => expect(fakeLocation.assign).toHaveBeenCalledWith('/rules'))
+    expect(document.querySelector('[data-spotter-working]')).not.toBeNull()
+    expect(sendQuery).toHaveBeenCalledTimes(1)
+
+    loadPage('https://app.test/rules')
+    let answer: (reply: { type: 'answer'; message: string }) => void = () => {}
+    vi.mocked(sendQuery).mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    spotter.init({ proxyUrl: '/p' })
+    await vi.waitFor(() => expect(sendQuery).toHaveBeenCalledTimes(2))
+    expect(document.querySelector('[data-spotter-working]')).not.toBeNull()
+    expect(vi.mocked(sendQuery).mock.calls[1][1]).toMatchObject({ query: 'add a rule named CPU', url: 'https://app.test/rules' })
+    answer({ type: 'answer', message: 'Rule added.' })
+    await vi.waitFor(() => expect(bubbles()).toEqual(['add a rule named CPU', 'Opening Rules.', 'Rule added.']))
+  })
+
+  it('does the request on the live page when a control is missing after the load', async () => {
+    const domDriver: DomDriver = {
+      snapshot: async () => ({ title: '', header: '', content: '[0]<button>Add Rule', footer: '' }),
+      click: vi.fn(async () => 'Clicked'), input: vi.fn(), select: vi.fn(), scroll: vi.fn(),
+      getElement: () => document.getElementById('one'), dispose: vi.fn(),
+    }
+    const steps: DomStepReply[] = [{ op: 'click', index: 0, doneAfter: false }, { op: 'done', message: 'The rule form is open.' }]
+    const sent: DomStepRequest[] = []
+    const customFetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body))
+      if (body.type !== 'dom_step') return new Response('{"ok":true}', { status: 200 })
+      sent.push(body)
+      return new Response(JSON.stringify(steps[sent.length - 1]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const options = { proxyUrl: '/p', fetch: customFetch, domDriver }
+    vi.mocked(sendQuery).mockResolvedValueOnce({ ...navigate([{ ...step('a[href="/rules"]', 'Go to Rules'), path: '/rules' }, step('#create-policy-cta', 'Add Rule')]), path: '/rules' })
+    spotter.init(options)
+    type('add a rule')
+    await vi.waitFor(() => expect(fakeLocation.assign).toHaveBeenCalledWith('/rules'))
+
+    loadPage('https://app.test/rules')
+    spotter.init(options)
+    await vi.waitFor(() => expect(bubbles().at(-1)).toBe('The rule form is open.'))
+    expect(sent[0].goal).toBe('add a rule')
+    expect(domDriver.click).toHaveBeenCalledTimes(1)
+  })
+
+  it('finishes it without a page load, and stops after three pages', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<a href="/rules">Rules</a>')
+    document.querySelector('a')!.addEventListener('click', event => {
+      event.preventDefault()
+      fakeLocation.href = 'https://app.test/rules'
+    })
+    vi.mocked(sendQuery).mockResolvedValue({ ...navigate([{ ...step('a[href="/rules"]', 'Go to Rules'), path: '/rules' }]), path: '/rules', next: 'add a rule' })
+    spotter.init({ proxyUrl: '/p' })
+    type('add a rule')
+    await vi.waitFor(() => expect(sendQuery).toHaveBeenCalledTimes(4))
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('[data-spotter-input]')!.disabled).toBe(false))
+    expect(sendQuery).toHaveBeenCalledTimes(4)
+    expect(document.querySelector('[data-spotter-working]')).toBeNull()
   })
 
   it('carries on with the request after an API call loads another page', async () => {
@@ -342,6 +404,22 @@ describe('chat', () => {
     type('hello')
     await vi.waitFor(() => expect(sendQuery).toHaveBeenCalled())
     expect((vi.mocked(sendQuery).mock.calls[0][1] as AgentQuery).actions).toEqual([{ name: 'early', description: 'Early' }])
+  })
+
+  it('shows it is working as soon as a message is sent or a choice is picked', async () => {
+    const working = () => document.querySelector('[data-spotter-working]')
+    let finish: (message: string) => void = () => {}
+    spotter.action({ name: 'slow', description: 'Slow', execute: () => new Promise<string>(resolve => { finish = resolve }) })
+    spotter.init({ proxyUrl: '/p' })
+    vi.mocked(sendQuery).mockResolvedValueOnce({ type: 'offer', message: 'Which one?', choices: [run('slow')] })
+    type('theme')
+    expect(working()).not.toBeNull()
+    await vi.waitFor(() => expect(document.querySelector('[data-spotter-choice]')).not.toBeNull())
+    await vi.waitFor(() => expect(working()).toBeNull())
+    document.querySelector<HTMLButtonElement>('[data-spotter-choice]')!.click()
+    expect(working()).not.toBeNull()
+    finish('Done.')
+    await vi.waitFor(() => expect(working()).toBeNull())
   })
 
   it('runs a choice once when typed and then clicked', async () => {

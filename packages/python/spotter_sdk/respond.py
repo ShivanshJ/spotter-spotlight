@@ -240,6 +240,12 @@ def _with_message(resolved: _Resolved, decision: Decision) -> _Resolved:
     return replace(resolved, reply={**resolved.reply, "message": message})
 
 
+def _with_next(resolved: _Resolved, next_goal: str | None) -> _Resolved:
+    if not next_goal or resolved.reply.get("type") != "navigate":
+        return resolved
+    return replace(resolved, reply={**resolved.reply, "next": next_goal})
+
+
 def _dynamic_target(view: GraphView, path: str) -> tuple[Page, str] | None:
     """A concrete path like /projects/proj_99 discovered via a read API can match an allowed dynamic route."""
     if not PATH.fullmatch(path) or path in view.static_paths or not view.dynamic_pages:
@@ -257,13 +263,13 @@ def _resolve_go(decision: Decision, context: RespondContext) -> _Outcome:
     page = _find_page(context, decision["page"])
     if page is not None:
         resolved = _go_to(context, page, decision.get("element"))
-        return _with_message(_with_label(resolved, decision.get("label")), decision)
+        return _with_next(_with_message(_with_label(resolved, decision.get("label")), decision), decision.get("next"))
     dynamic = _dynamic_target(context.view, decision["page"])
     if dynamic is None:
         return None
     dynamic_page, pattern = dynamic
     resolved = replace(_go_to(context, dynamic_page, decision.get("element")), route_path=pattern)
-    return _with_message(_with_label(resolved, decision.get("label")), decision)
+    return _with_next(_with_message(_with_label(resolved, decision.get("label")), decision), decision.get("next"))
 
 
 def _resolve_where_it_lives(decision: Decision, context: RespondContext) -> _Outcome:

@@ -158,11 +158,11 @@ function resolveAct(decision: ActDecision, context: RespondContext): Outcome {
 
 function resolveGo(decision: GoDecision, context: RespondContext): Outcome {
   const page = context.view.graph.pages.find(p => p.path === decision.page)
-  if (page) return withMessage(withLabel(goTo(context, page, decision.element), decision.label), decision)
+  if (page) return withNext(withMessage(withLabel(goTo(context, page, decision.element), decision.label), decision), decision.next)
   const dynamic = dynamicTarget(context.view, decision.page)
   if (!dynamic) return null
   const resolved = { ...goTo(context, dynamic.page, decision.element), routePath: dynamic.pattern }
-  return withMessage(withLabel(resolved, decision.label), decision)
+  return withNext(withMessage(withLabel(resolved, decision.label), decision), decision.next)
 }
 
 function resolveDo(decision: DoDecision, context: RespondContext): Outcome {
@@ -300,6 +300,11 @@ function withMessage(resolved: Resolved, decision: ChoiceDecision): Resolved {
   const unknownControl = decision.type === 'go' && decision.element !== undefined && resolved.element === undefined
   if (!decision.message || unknownControl || resolved.reply.type !== 'navigate') return resolved
   return { ...resolved, reply: { ...resolved.reply, message: decision.message } }
+}
+
+function withNext(resolved: Resolved, next: string | undefined): Resolved {
+  if (!next || resolved.reply.type !== 'navigate') return resolved
+  return { ...resolved, reply: { ...resolved.reply, next } }
 }
 
 // The page the press ends on, as written in the graph. None in place on a page outside the view.
