@@ -152,6 +152,15 @@ describe('writeGraph', () => {
     expect(((await readFile()).pages[0].elements as Record<string, unknown>[])[0].reveals).toBe(true)
   })
 
+  it('marks a shared control the model says opens more UI, even when the file already lists it', async () => {
+    const elements = async () => ((await readFile()).surfaces as { elements: Record<string, unknown>[] }[])[0].elements
+    await write([draft('/')], { controls: [menu], pages: ['/'] })
+    const [{ id, reveals }] = await elements()
+    expect(reveals).toBeUndefined()
+    await write([draft('/')], { controls: [menu], pages: ['/'], revealing: [id as string] })
+    expect((await elements())[0].reveals).toBe(true)
+  })
+
   it('keeps reveals set by hand on an app_shell element over the scan', async () => {
     const revealingMenu = { ...menu, reveals: true }
     await write([draft('/')], { controls: [revealingMenu], pages: ['/'] })

@@ -315,7 +315,7 @@ What the endpoint sends the widget:
 
 | `type` | Fields | Widget |
 |---|---|---|
-| `navigate` | `message`, `steps`, `path`, `breadcrumb`, `next?` | Shows the message, runs the steps. With `next`, sends it back as a new query once on `path`, so a request that only starts with opening a page is finished (up to 3 times per message) |
+| `navigate` | `message`, `steps`, `path`, `breadcrumb` | Shows the message, runs the steps |
 | `run` | `action`, `args` | Runs the browser action, shows its result |
 | `call` | `calls: [{ id, action, args, method, url, body?, headers?, readOnly, after?, message? }]`, `message?` | Runs each HTTP API call in the browser with the user's session, then either reloads/navigates (`after`) or sends bounded `observations` back to the endpoint for the next step (up to 5 rounds) |
 | `offer` | `message`, `choices: [{ label, reply }]` (`reply` is a `navigate`, `run` or `call` response) | Shows the message and numbered choices, and remembers the offer |

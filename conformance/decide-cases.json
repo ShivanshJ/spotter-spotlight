@@ -540,18 +540,5 @@
       "type": "say",
       "message": "I couldn't find that in my map of this app, so I can't take you there."
     }
-  },
-  {
-    "name": "go keeps what is left to do",
-    "raw": {
-      "type": "go",
-      "page": "/a",
-      "next": " add a rule "
-    },
-    "expected": {
-      "type": "go",
-      "page": "/a",
-      "next": "add a rule"
-    }
   }
 ]

@@ -48,10 +48,6 @@ export interface SpotterEnvironment {
 const STEP_NOT_FOUND = "I couldn't find that on this page, so I can't point to it. My map of the app may be out of date."
 const UNREACHABLE = "Couldn't reach Spotter. Check your connection."
 const DEFAULT_DONE_MESSAGE = 'Done.'
-// Stops a request that keeps opening pages without getting anywhere.
-const MAX_HOPS = 3
-const PAGE_CHECK_MS = 100
-const MAX_PAGE_CHECKS = 50
 
 // `recovery` is the live UI attempt at a step the flow could not do.
 type ActiveFlow = { query?: string; path?: string; recovery?: Promise<void> }
@@ -206,7 +202,6 @@ function buildRunner(
       if (event.type === 'flow_step_failed') {
         handleFlowStepFailed(event, { options, env, activeFlow, domRunner, ui, say, mode, lastDomStep })
       }
-      if (event.type === 'flow_step_failed' || event.type === 'flow_abandoned') conversation.takeInterrupted()
       if (event.type !== 'flow_started') {
         activeFlow.query = undefined
         activeFlow.path = undefined
@@ -277,8 +272,6 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     ...(options.apiBaseUrl !== undefined ? { apiBaseUrl: options.apiBaseUrl } : {}),
   }
   let activeChoices: ChoicesHandle | null = null
-  let requestNumber = 0
-  let hops = 0
 
   function clearOffer(): void {
     conversation.clearOffer()
@@ -340,35 +333,23 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     finishAct(outcome, response.message)
   }
 
-  async function runNavigate(response: NavigateReply, query: AgentQuery): Promise<void> {
+  async function runNavigate(response: NavigateReply, query: string): Promise<void> {
     const mode = options.mode ?? 'auto'
     domRunner.cancel()
     runner.cancel()
     conversation.note(navigateNote(response, mode))
     say(response.message)
-    activeFlow.query = query.query
+    activeFlow.query = query
     activeFlow.path = response.path
     activeFlow.recovery = undefined
-    if (response.next) pauseRequest({ ...query, query: response.next, history: conversation.history() }, response.path)
-    const arrived = runner.start(response.steps).then(resume)
+    const finished = runner.start(response.steps)
     if (mode === 'guided') return
     ui.showWorking()
-    await arrived
+    await finished
     await activeFlow.recovery
   }
 
-  function pauseRequest(query: AgentQuery, path?: string): void {
-    if (hops >= MAX_HOPS) return
-    conversation.interrupt({
-      query: query.query,
-      history: query.history ?? [],
-      observations: query.observations ?? [],
-      hops: hops + 1,
-      ...(path !== undefined ? { path } : {}),
-    })
-  }
-
-  async function handleNonCall(response: NonCallResponse, query: AgentQuery): Promise<void> {
+  async function handleNonCall(response: NonCallResponse, query: string): Promise<void> {
     switch (response.type) {
       case 'navigate': return runNavigate(response, query)
       case 'run':
@@ -378,7 +359,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       case 'act': return runAct(response)
       case 'offer': return offer(response.message, response.choices)
       case 'answer': return say(response.message)
-      case 'unhandled': return unhandled(response.message, query.query)
+      case 'unhandled': return unhandled(response.message, query)
       case 'error': return sayError(response.message)
     }
   }
@@ -399,7 +380,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       observations.push(...batch)
       const post = afterAction(current, batch)
       if (post) {
-        pauseRequest({ ...baseQuery, observations })
+        conversation.interrupt({ query: baseQuery.query, history: baseQuery.history ?? [], observations })
         say(post.message)
         triggerAfter(location, post.after)
         return
@@ -409,12 +390,12 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       current = await queryProxy({ ...baseQuery, observations: [...observations] })
     }
 
-    await handleNonCall(current, { ...baseQuery, observations })
+    await handleNonCall(current, baseQuery.query)
   }
 
   async function dispatch(response: AgentResponse, query: AgentQuery): Promise<void> {
     if (response.type === 'call') return runCallLoop(response, query)
-    return handleNonCall(response, query)
+    return handleNonCall(response, query.query)
   }
 
   async function perform(reply: Reply, query: AgentQuery): Promise<void> {
@@ -428,9 +409,6 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
 
   function userSaid(text: string): void {
     instance.userSubmitted = true
-    requestNumber += 1
-    hops = 0
-    conversation.takeInterrupted()
     domRunner.cancel()
     conversation.record({ role: 'user', text })
     clearOffer()
@@ -459,23 +437,15 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   }
 
   async function resume(): Promise<void> {
-    const turn = conversation.interrupted()
+    const turn = conversation.takeInterrupted()
     if (!turn) return
-    const request = requestNumber
-    const isCurrent = () => request === requestNumber
+    const query = { ...buildQuery(turn.query, turn.history), observations: turn.observations }
     ui.showWorking()
     try {
-      if (turn.path !== undefined && !(await reachesPage(location, turn.path))) return
-      if (!isCurrent()) return
-      conversation.takeInterrupted()
-      hops = turn.hops
-      const query = { ...buildQuery(turn.query, turn.history), observations: turn.observations }
       const response = await queryProxy(query)
-      if (isCurrent()) await dispatch(response, query)
+      if (!instance.userSubmitted) await dispatch(response, query)
     } catch (err) {
-      if (isCurrent()) sayError(transportError(err))
-    } finally {
-      if (isCurrent()) ui.clearWorking()
+      sayError(transportError(err))
     }
   }
 
@@ -502,15 +472,6 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   }
 
   return { submit, resume }
-}
-
-// A clicked link changes the page a moment later, or unloads this one before it ever does.
-async function reachesPage(location: FlowLocation, path: string): Promise<boolean> {
-  for (let check = 0; check < MAX_PAGE_CHECKS; check++) {
-    if (currentPathname(location.href) === path) return true
-    await new Promise(resolve => setTimeout(resolve, PAGE_CHECK_MS))
-  }
-  return false
 }
 
 function workingLabel(detail: string | undefined): string {

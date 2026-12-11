@@ -154,7 +154,7 @@ function mergePage(draft: PageDraft, context: MergeContext): Page {
 }
 
 function surfaceElements(draft: ShellDraft, prior: Surface | undefined): GraphElement[] {
-  const elements = toElements(draft.controls, { ...draft.controlDescriptions, ...describedById(prior?.elements) })
+  const elements = toElements(draft.controls, { ...draft.controlDescriptions, ...describedById(prior?.elements) }, draft.revealing)
   return mergeElements(elements, prior?.elements, SURFACES_REVIEWED)
 }
 

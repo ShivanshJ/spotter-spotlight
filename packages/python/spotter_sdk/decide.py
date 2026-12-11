@@ -39,12 +39,10 @@ def _go_of(raw: dict[str, Any]) -> Decision | None:
     if not page:
         return None
     element = _text(raw.get("element"))
-    next_goal = _text(raw.get("next"))
     return {
         "type": "go",
         "page": page,
         **({"element": element} if element else {}),
-        **({"next": cut_text(next_goal, _MAX_GOAL)} if next_goal else {}),
         **_label_of(raw),
         **_message_of(raw),
     }

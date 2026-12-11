@@ -26,9 +26,8 @@ export function matchReply(text: string, choices: Choice[]): ReplyMatch {
 }
 
 type NotedTurn = Turn & { notes?: string[] }
-// A request to carry on with once another page is open: on `path`, or on whichever page loads next.
-// `hops` counts the pages it has been through.
-export type InterruptedTurn = Required<Pick<AgentQuery, 'query' | 'history' | 'observations'>> & { path?: string; hops: number }
+// A request that an API call interrupted by loading another page.
+export type InterruptedTurn = Required<Pick<AgentQuery, 'query' | 'history' | 'observations'>>
 
 // The chat outlives page loads. `note` adds what Spotter did to its next reply in the history, so the
 // agent can build on it; `shown` is the chat as the user saw it, without notes.
@@ -51,7 +50,6 @@ export function createConversation() {
       turns = [...turns, noted].slice(-MAX_TURNS)
       saveSession(CHAT_KEY, turns)
     },
-    interrupted: (): InterruptedTurn | null => loadSession(TURN_KEY, isInterruptedTurn),
     interrupt(turn: InterruptedTurn): void { saveSession(TURN_KEY, turn) },
     takeInterrupted(): InterruptedTurn | null {
       const turn = loadSession(TURN_KEY, isInterruptedTurn)
@@ -80,5 +78,5 @@ function isNotedTurns(value: unknown): value is NotedTurn[] {
 
 function isInterruptedTurn(value: unknown): value is InterruptedTurn {
   const turn = value as Partial<InterruptedTurn> | null
-  return typeof turn?.query === 'string' && Array.isArray(turn.history) && Array.isArray(turn.observations) && typeof turn.hops === 'number'
+  return typeof turn?.query === 'string' && Array.isArray(turn.history) && Array.isArray(turn.observations)
 }

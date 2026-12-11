@@ -321,7 +321,13 @@ describe('enrichSurface', () => {
     const { notes, error } = await enrichSurface(shell, { apiKey: 'k' }, { ...options, client: client as never })
     expect(error).toBeUndefined()
     expect(client.prompts[0]).toContain('- log_out: button "Log out"')
-    expect(notes).toEqual({ controlDescriptions: { log_out: 'Sign out' }, doing: { log_out: 'Log out of your account' }, formActions: [] })
+    expect(notes).toEqual({ controlDescriptions: { log_out: 'Sign out' }, revealing: [], doing: { log_out: 'Log out of your account' }, formActions: [] })
+  })
+
+  it('keeps which shared controls open more UI', async () => {
+    const client = fakeClient(() => ({ controls: [{ id: 'log_out', reveals: true }] }))
+    const { notes } = await enrichSurface(shell, { apiKey: 'k' }, { ...options, client: client as never })
+    expect(notes.revealing).toEqual(['log_out'])
   })
 
   it('keeps a non-empty description of the surface', async () => {
@@ -334,7 +340,7 @@ describe('enrichSurface', () => {
     const client = fakeClient(() => ({}))
     const { notes } = await enrichSurface(shell, null, { ...options, client: client as never })
     expect(client.prompts).toHaveLength(0)
-    expect(notes).toEqual({ controlDescriptions: {}, doing: {}, formActions: [] })
+    expect(notes).toEqual({ controlDescriptions: {}, revealing: [], doing: {}, formActions: [] })
   })
 
   it('reports a failed call and notes nothing', async () => {

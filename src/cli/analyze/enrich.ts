@@ -39,9 +39,8 @@ export type PageInsight = ControlNotes & {
   keywords: string[]
 }
 
-// A surface's `reveals` marks aren't written (its prior marks always win), so its notes leave them out.
 // `description` says what the shared area is, when the model gave one.
-export type SurfaceNotes = Pick<ControlNotes, 'controlDescriptions' | 'doing' | 'formActions'> & { description?: string }
+export type SurfaceNotes = ControlNotes & { description?: string }
 
 export type SurfaceEnrichResult = { notes: SurfaceNotes; error?: string }
 
@@ -104,7 +103,7 @@ export async function enrichSurface(
   llmConfig: LLMConfig | null,
   options: EnrichOptions,
 ): Promise<SurfaceEnrichResult> {
-  const none = surfaceNotes(emptyNotes())
+  const none = emptyNotes()
   if (!llmConfig) return { notes: none }
   try {
     const reply = await completeAnalyzeJson(options.client ?? createAnalyzeClient(llmConfig), {
@@ -116,7 +115,7 @@ export async function enrichSurface(
     })
     const parsed = SurfaceInsightSchema.parse(reply)
     const description = typeof parsed.description === 'string' ? inline(parsed.description) : ''
-    return { notes: { ...surfaceNotes(controlNotes(parsed, surface)), ...(description ? { description } : {}) } }
+    return { notes: { ...controlNotes(parsed, surface), ...(description ? { description } : {}) } }
   } catch (err) {
     return { notes: none, error: errorMessage(err) }
   }
@@ -354,11 +353,6 @@ function keywordsOf(entries: unknown[]): string[] {
 
 function emptyNotes(): ControlNotes {
   return { controlDescriptions: {}, revealing: [], doing: {}, formActions: [] }
-}
-
-// A surface keeps no `revealing` (see SurfaceNotes).
-function surfaceNotes({ controlDescriptions, doing, formActions }: ControlNotes): SurfaceNotes {
-  return { controlDescriptions, doing, formActions }
 }
 
 function isAccessError(err: unknown): boolean {
