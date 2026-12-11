@@ -93,8 +93,8 @@ describe('inspectApp shell', () => {
     const all = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10']
     const shellAt = async (importers: number) => {
       for (const [n, name] of all.entries()) {
-        const imports = n < importers ? "import { Shell } from '../components/Shell'\n" : ''
-        await write(`app/routes/${name}.tsx`, `${imports}export default () => <Button>Do ${name}</Button>`)
+        const [imports, shell] = n < importers ? ["import { Shell } from '../components/Shell'\n", '<Shell />'] : ['', '']
+        await write(`app/routes/${name}.tsx`, `${imports}export default () => <>${shell}<Button>Do ${name}</Button></>`)
       }
       return inspectApp(all.map(n => route(`/${n}`, `app/routes/${n}.tsx`)), dir).shell?.pages.length ?? 0
     }
@@ -241,7 +241,7 @@ describe('inspectApp inline popovers', () => {
       main: path.join(dir, 'app/components/Sidebar.tsx'),
       files: [path.join(dir, 'app/components/Sidebar.tsx')],
     })
-    expect(scan.shared[0].controls.map(c => c.key)).toEqual(['billingButton', 'logoutButton', 'lightButton', 'darkButton'])
+    expect(scan.shared[0].controls.map(c => c.key)).toEqual(['billingButton', 'logoutButton', 'lightRadio', 'darkRadio'])
   })
 
   it('prefixes colliding popover ids across files and puts main first in sharedOf files', async () => {

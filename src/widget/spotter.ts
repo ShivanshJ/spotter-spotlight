@@ -145,9 +145,10 @@ function handleFlowStepFailed(
     say: (text: string) => void
     mode: FlowMode
     lastDomStep: LastDomStep
+    latestRequest: () => string
   },
 ): void {
-  const { options, env, activeFlow, domRunner, ui, say, mode, lastDomStep } = ctx
+  const { options, env, activeFlow, domRunner, ui, say, mode, lastDomStep, latestRequest } = ctx
   const failedQuery = activeFlow.query
   sendFlowEvent(
     options.proxyUrl,
@@ -173,7 +174,7 @@ function handleFlowStepFailed(
   activeFlow.recovery = recoverFlowWithDom({
     domRunner,
     say,
-    goal: failedQuery,
+    goal: latestRequest(),
     path: currentPathname(env.location.href) || '/',
     mode,
     lastDomStep,
@@ -200,7 +201,10 @@ function buildRunner(
     mode,
     onEvent: (event) => {
       if (event.type === 'flow_step_failed') {
-        handleFlowStepFailed(event, { options, env, activeFlow, domRunner, ui, say, mode, lastDomStep })
+        handleFlowStepFailed(event, {
+          options, env, activeFlow, domRunner, ui, say, mode, lastDomStep,
+          latestRequest: conversation.latestRequest,
+        })
       }
       if (event.type !== 'flow_started') {
         activeFlow.query = undefined

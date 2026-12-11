@@ -29,6 +29,8 @@ const PAGE_LOADED_RESULT = 'The page loaded again after this step.'
 const STEP_LIMIT_MESSAGE = 'Reached the maximum number of UI steps for this request.'
 const INVALID_PATH_MESSAGE = 'Invalid target path.'
 const FALLBACK_ERROR_MESSAGE = 'Something went wrong while controlling the page.'
+const LISTED_CONTROL_LINE = /^\s*\*?\[\d+\]/
+const MAX_REPORTED_CONTROLS = 5
 const STATE_ATTRS = ['aria-checked', 'aria-selected', 'aria-pressed', 'aria-expanded'] as const
 
 // `history` is there once the task is under way, so a page load in the middle picks up at the same step.
@@ -270,10 +272,31 @@ async function finalizeAction(
   if (reply.op !== 'click' || outcome.disabled) return { done, nextSnapshot: null }
   const afterState = await run.driver.snapshot()
   if (run.cancelled) return { done: null, nextSnapshot: null }
-  const changed = afterState.content !== ctx.beforeState.content || ctx.currentUrl() !== ctx.beforeUrl
-  if (changed) return { done, nextSnapshot: afterState }
+  const changes = controlChanges(ctx.beforeState.content, afterState.content)
+  const movedOn = ctx.currentUrl() !== ctx.beforeUrl
+  if (changes.appeared.length + changes.gone.length > 0 || movedOn) {
+    outcome.record.result = `${outcome.record.result}${describeControlChanges(changes)}`
+    return { done, nextSnapshot: afterState }
+  }
   outcome.record.result = `${outcome.record.result} (no visible DOM change — control may be disabled, already active, or require a prerequisite)`
   return { nextSnapshot: afterState }
+}
+
+// Loading text and polling change a page without the click doing anything, so only controls count as a change.
+// Compared without their index numbers, so a page that is just numbered differently is not a change.
+function controlChanges(before: string, after: string): { appeared: string[]; gone: string[] } {
+  const earlier = listedControls(before)
+  const later = listedControls(after)
+  return { appeared: later.filter(c => !earlier.includes(c)), gone: earlier.filter(c => !later.includes(c)) }
+}
+
+function listedControls(content: string): string[] {
+  return content.split('\n').filter(line => LISTED_CONTROL_LINE.test(line)).map(line => line.replace(LISTED_CONTROL_LINE, '').trim())
+}
+
+function describeControlChanges({ appeared, gone }: { appeared: string[]; gone: string[] }): string {
+  const list = (controls: string[]) => controls.slice(0, MAX_REPORTED_CONTROLS).join('; ')
+  return [appeared.length ? ` New controls: ${list(appeared)}.` : '', gone.length ? ` Controls gone: ${list(gone)}.` : ''].join('')
 }
 
 function stepRecord(reply: ActionStep, result: string): DomStepRecord {

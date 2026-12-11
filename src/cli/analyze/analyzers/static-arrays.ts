@@ -52,6 +52,7 @@ const ARRAY_DECL = /(?:export\s+)?const\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+?)?\s
 const PROP_PAIR = /(?:^|[,{\s])(['"]?)([A-Za-z_$][\w$]*)\1\s*:\s*(?:(['"])([^'"\\]*(?:\\.[^'"\\]*)*)\3|(?:i18n\.|\$|this\.\$)?t\(\s*(['"])([^'"]+)\5(?:\s*,[^)]*)?\))/g
 const OPEN_TAG = /<([A-Za-z][\w.-]*)(?=[\s>/<])/g
 const NAV_CALL = /(?:\bnavigate|\brouter\.push|\bhistory\.push|(?<![\w.])push)\s*\(/
+const EXPLICIT_ROLE = /\brole=['"]([a-z]+)['"]/
 const LABEL_PROPS = ['label', 'title', 'name', 'text']
 const PATH_PROPS = ['to', 'href', 'path', 'url']
 
@@ -100,7 +101,7 @@ function renderTargetOf(body: string, semantics: ComponentSemantics): RenderTarg
   if (tags.some(t => matchesTag(t, semantics.tabs))) return { role: 'tab', needsPath: false, usesNavCall: false }
   if (tags.some(t => matchesTag(t, semantics.menuItems))) return { role: 'menuitem', needsPath: false, usesNavCall: false }
   if (tags.some(t => matchesTag(t, semantics.buttons) || matchesTag(t, semantics.triggers))) {
-    return { role: 'button', needsPath: false, usesNavCall: NAV_CALL.test(body) }
+    return { role: body.match(EXPLICIT_ROLE)?.[1] ?? 'button', needsPath: false, usesNavCall: NAV_CALL.test(body) }
   }
   return null
 }

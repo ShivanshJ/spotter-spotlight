@@ -57,7 +57,7 @@ describe('jsModuleResolver', () => {
       const Lazy = () => import('./Modal')
       import { fmt } from './utils'
       import { Ext } from '../node_modules/pkg/Ext'
-      export default () => <Card />
+      export default () => <><Card /><Footer /></>
     `)
     await write('src/Card.tsx', 'export const Card = () => <div>Card</div>')
     await write('src/Footer.tsx', 'export default () => <footer>Footer</footer>')
@@ -72,6 +72,20 @@ describe('jsModuleResolver', () => {
       'src/Banner.tsx',
       'src/Modal.tsx',
     ])
+  })
+
+  it('ignores imports the file never uses, such as a component in a commented-out tag', async () => {
+    await write('src/Layout.tsx', `
+      import { Navbar } from './Navbar'
+      import { Sidebar } from './Sidebar'
+      // import { Old } from './Old'
+      export default () => <div>{/* <Navbar /> */}<Sidebar /></div>
+    `)
+    await write('src/Navbar.tsx', 'export const Navbar = () => <nav>N</nav>')
+    await write('src/Sidebar.tsx', 'export const Sidebar = () => <aside>S</aside>')
+    await write('src/Old.tsx', 'export const Old = () => <i>O</i>')
+
+    expect(resolve('src/Layout.tsx')).toEqual(['src/Sidebar.tsx'])
   })
 
   it('follows named, aliased, and default-as-named barrel re-exports', async () => {
@@ -216,7 +230,7 @@ describe('jsModuleResolver', () => {
       import data from './data.json'
       import type { Project } from './types'
       import { ext } from '../node_modules/pkg/index'
-      export default () => <div />
+      export default () => <div onClick={() => [listProjects, useProjects, helper, Panel, data, ext]} />
     `)
     await write('src/api/projects.ts', `export const listProjects = () => fetch('/api/projects')`)
     await write('src/hooks/useProjects.js', `export function useProjects() { return [] }`)
@@ -239,7 +253,7 @@ describe('jsModuleResolver', () => {
     await write('src/Page.tsx', `
       import { getProject } from './api'
       import { logout } from './auth'
-      export default () => <div />
+      export default () => <div onClick={() => [getProject, logout]} />
     `)
     await write('src/api/index.ts', `
       export { getProject } from './projects'

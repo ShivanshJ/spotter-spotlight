@@ -1,8 +1,12 @@
 import { PageController, getElementByIndex } from '@page-agent/page-controller'
+import { inline } from '../agent/text'
 import type { DomSnapshot } from '../agent/types'
 
 const SCROLL_PAGES = 0.8
 const PAGE_AGENT_IGNORE_ATTR = 'data-page-agent-ignore'
+const DISABLED_CONTROLS = 'button:disabled, input:disabled, select:disabled, textarea:disabled, [aria-disabled="true"]'
+const LISTED_CONTROL_LINE = /^\s*\*?\[\d+\]/
+const MAX_DISABLED_LABEL_CHARS = 80
 
 export interface DomDriver {
   snapshot(): Promise<DomSnapshot>
@@ -58,7 +62,7 @@ export function createPageControllerDriver(exclude: () => Element | null): DomDr
         return {
           title: state.title,
           header: state.header,
-          content: state.content,
+          content: markDisabledControls(state.content, excluded),
           footer: state.footer,
         }
       } finally {
@@ -97,4 +101,20 @@ export function createPageControllerDriver(exclude: () => Element | null): DomDr
       controller.dispose()
     },
   }
+}
+
+// The snapshot leaves disabled controls out of its [index] list, so a greyed-out "Add Rule" reads as plain text.
+// Saying so lets the agent report a disabled control instead of clicking something else.
+function markDisabledControls(content: string, excluded: Element | null): string {
+  const labels = new Set<string>()
+  for (const control of document.querySelectorAll<HTMLElement>(DISABLED_CONTROLS)) {
+    if (excluded?.contains(control)) continue
+    const label = inline(control.getAttribute('aria-label') || control.textContent || '')
+    if (label && label.length <= MAX_DISABLED_LABEL_CHARS) labels.add(label)
+  }
+  if (labels.size === 0) return content
+  return content
+    .split('\n')
+    .map(line => (labels.has(line.trim()) && !LISTED_CONTROL_LINE.test(line) ? `${line} (disabled: cannot be clicked)` : line))
+    .join('\n')
 }

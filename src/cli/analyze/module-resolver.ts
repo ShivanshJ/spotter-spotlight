@@ -27,7 +27,7 @@ export function parseImports(content: string): ParsedImport[] {
     if (!spec) continue
     const symbols = parseImportClause(m[1])
     if (symbols === 'skip') continue
-    imports.push({ spec, symbols })
+    imports.push({ spec, symbols, locals: importedLocals(m[1]) })
   }
   return imports
 }
@@ -35,6 +35,8 @@ export function parseImports(content: string): ParsedImport[] {
 type ParsedImport = {
   spec: string
   symbols: Set<string> | null
+  // The names the import binds in the importing file; null for side-effect and dynamic imports.
+  locals: string[] | null
 }
 
 type NamedReexport = {
@@ -79,11 +81,27 @@ function collectImports(file: string, options: { rootDir: string; reader: TextRe
     visited: new Set(),
     found: new Set(),
   }
-  for (const { spec, symbols } of parseImports(options.reader.read(file))) {
+  for (const { spec, symbols } of usedImports(options.reader.read(file))) {
     const resolved = resolveLocal(file, spec, options.rootDir)
     if (resolved) followTarget(resolved, symbols, state)
   }
   return [...state.found]
+}
+
+// An import whose names the file never mentions (e.g. a component left behind by a commented-out
+// `<Navbar />`) does not put that module on the page.
+function usedImports(source: string): ParsedImport[] {
+  const code = stripComments(source)
+  const body = code.replace(IMPORT_RE, '')
+  return parseImports(code).filter(({ locals }) => locals === null || locals.some(name => mentions(body, name)))
+}
+
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+}
+
+function mentions(code: string, name: string): boolean {
+  return new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(code)
 }
 
 function followTarget(file: string, wanted: Set<string> | null, state: TraversalState): void {
@@ -191,6 +209,18 @@ function parseImportClause(rawClause: string | undefined): Set<string> | null | 
     for (const { sourceName } of parseNamedList(braceMatch[1])) symbols.add(sourceName)
   }
   return symbols.size > 0 ? symbols : 'skip'
+}
+
+function importedLocals(rawClause: string | undefined): string[] | null {
+  const clause = rawClause?.trim()
+  if (!clause) return null
+  const braceMatch = clause.match(/\{([\s\S]*)\}/)
+  const head = (braceMatch ? clause.slice(0, braceMatch.index) : clause).replace(/,\s*$/, '').trim()
+  const locals = braceMatch ? parseNamedList(braceMatch[1]).map(entry => entry.exportedName) : []
+  const namespace = head.match(/\*\s+as\s+([\w$]+)/)
+  if (namespace) locals.push(namespace[1])
+  else if (/^[\w$]+$/.test(head)) locals.push(head)
+  return locals
 }
 
 function parseNamedList(body: string): Array<{ sourceName: string; exportedName: string }> {

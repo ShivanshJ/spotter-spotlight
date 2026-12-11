@@ -28,6 +28,16 @@ describe('matchReply', () => {
 describe('createConversation', () => {
   beforeEach(() => { sessionStorage.clear() })
 
+  it('adds the earlier user message to the latest request, so a follow-up keeps its meaning', () => {
+    const c = createConversation()
+    expect(c.latestRequest()).toBe('')
+    c.record({ role: 'user', text: 'light mode' })
+    c.record({ role: 'assistant', text: 'Opening settings.' })
+    expect(c.latestRequest()).toBe('light mode')
+    c.record({ role: 'user', text: 'redo it' })
+    expect(c.latestRequest()).toBe('redo it (earlier in this chat the user asked: light mode)')
+  })
+
   it('keeps the last 40 turns and the pending offer', () => {
     const c = createConversation()
     for (let i = 0; i < 42; i++) c.record({ role: 'user', text: `t${i}` })

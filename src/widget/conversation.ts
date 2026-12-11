@@ -45,6 +45,11 @@ export function createConversation() {
   return {
     history: (): Turn[] => turns.map(withNotes),
     shown: (): Turn[] => turns.map(({ role, text }) => ({ role, text })),
+    latestRequest(): string {
+      const said = turns.filter(turn => turn.role === 'user').map(turn => turn.text)
+      const [latest, earlier] = [said.at(-1) ?? '', said.at(-2)]
+      return earlier ? `${latest} (earlier in this chat the user asked: ${earlier})` : latest
+    },
     record(turn: Turn): void {
       const noted: NotedTurn = turn.role === 'assistant' ? { ...turn, notes: takeNotes() } : turn
       turns = [...turns, noted].slice(-MAX_TURNS)

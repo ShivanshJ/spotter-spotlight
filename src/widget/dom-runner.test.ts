@@ -139,7 +139,14 @@ describe('DomRunner core loop', () => {
       mode: 'do',
       url: 'https://app.test/dashboard',
       state: snap1,
-      history: [{ op: 'click', index: 0, reason: 'Open profile menu', result: 'Clicked [0]' }],
+      history: [
+        {
+          op: 'click',
+          index: 0,
+          reason: 'Open profile menu',
+          result: 'Clicked [0] New controls: <button>Sign out</button>.',
+        },
+      ],
     })
     expect(h.sendStep.mock.calls[2][0]).toEqual({
       type: 'dom_step',
@@ -148,8 +155,18 @@ describe('DomRunner core loop', () => {
       url: 'https://app.test/dashboard',
       state: snap2,
       history: [
-        { op: 'click', index: 0, reason: 'Open profile menu', result: 'Clicked [0]' },
-        { op: 'click', index: 1, reason: 'Click sign out', result: 'Clicked [1]' },
+        {
+          op: 'click',
+          index: 0,
+          reason: 'Open profile menu',
+          result: 'Clicked [0] New controls: <button>Sign out</button>.',
+        },
+        {
+          op: 'click',
+          index: 1,
+          reason: 'Click sign out',
+          result: 'Clicked [1] Controls gone: <button>Avatar</button>; <button>Sign out</button>.',
+        },
       ],
     })
     expect(h.onStep).toHaveBeenCalledTimes(3)
@@ -672,5 +689,39 @@ describe('DomRunner state feedback, disabled detection, and doneAfter', () => {
     expect(h.sendStep).toHaveBeenCalledTimes(2)
     expect(outcome).toEqual({ ok: false, message: 'Clicking Add Rule did not open a modal.' })
     expect(h.sendStep.mock.calls[1][0].history?.[0].result).toContain('no visible DOM change')
+  })
+
+  it('does not count a text-only change as success when no control appeared or went', async () => {
+    const h = build()
+    h.driver.snapshot
+      .mockResolvedValueOnce(makeSnapshot('[0]<button>Add Rule</button>\nClock 10:01'))
+      .mockResolvedValueOnce(makeSnapshot('[0]<button>Add Rule</button>\nClock 10:02'))
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Open modal', doneAfter: true, message: 'Opened.' })
+      .mockResolvedValueOnce({ op: 'fail', message: 'Nothing opened.' })
+
+    await h.runner.start({ path: '/dashboard', goal: 'add rule modal', mode: 'do' })
+
+    expect(h.sendStep).toHaveBeenCalledTimes(2)
+    expect(h.sendStep.mock.calls[1][0].history?.[0].result).toContain('no visible DOM change')
+  })
+
+  it('finishes a doneAfter click when a new control appears', async () => {
+    const h = build()
+    h.driver.snapshot
+      .mockResolvedValueOnce(makeSnapshot('[0]<button>Add Rule</button>'))
+      .mockResolvedValueOnce(makeSnapshot('[0]<button>Add Rule</button>\n[1]<input>Rule name</input>'))
+    h.sendStep.mockResolvedValueOnce({
+      op: 'click',
+      index: 0,
+      reason: 'Open modal',
+      doneAfter: true,
+      message: 'Opened the Add Rule modal.',
+    })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'add rule modal', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: true, message: 'Opened the Add Rule modal.' })
+    expect(h.sendStep).toHaveBeenCalledTimes(1)
   })
 })

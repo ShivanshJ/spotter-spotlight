@@ -574,7 +574,7 @@ describe('extractInlinePopovers', () => {
       {
         name: 'user_dropdown',
         opener: 'userProfileButton',
-        controlKeys: ['billingButton', 'logoutButton', 'lightButton', 'darkButton', 'systemButton'],
+        controlKeys: ['billingButton', 'logoutButton', 'lightRadio', 'darkRadio', 'systemRadio'],
       },
     ])
   })
