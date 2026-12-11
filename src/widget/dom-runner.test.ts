@@ -177,20 +177,20 @@ describe('DomRunner core loop', () => {
 
   it('lets the agent look at the page with find, then carry on with the same snapshot', async () => {
     const h = build()
-    const snap = makeSnapshot('[0]<button>Avatar</button>\nAdd Rule (disabled)')
+    const snap = makeSnapshot('[0]<button>Avatar</button>\n*[1]<button disabled>Add Rule />')
     h.driver.snapshot.mockResolvedValue(snap)
-    h.driver.find.mockReturnValue('<button> "Add Rule" disabled (Connect GitHub first)')
+    h.driver.find.mockReturnValue('<button disabled title="Connect GitHub first">Add Rule</button>')
     h.sendStep
       .mockResolvedValueOnce({ op: 'find', text: 'add rule', reason: 'Check the button' })
-      .mockResolvedValueOnce({ op: 'fail', message: 'Add Rule is disabled until GitHub is connected.' })
+      .mockResolvedValueOnce({ op: 'fail', message: 'Add Rule is unavailable until GitHub is connected.' })
 
     const outcome = await h.runner.start({ path: '/dashboard', goal: 'add a rule', mode: 'do' })
 
-    expect(outcome).toEqual({ ok: false, message: 'Add Rule is disabled until GitHub is connected.' })
+    expect(outcome).toEqual({ ok: false, message: 'Add Rule is unavailable until GitHub is connected.' })
     expect(h.driver.find).toHaveBeenCalledWith('add rule')
     expect(h.driver.click).not.toHaveBeenCalled()
     expect(h.sendStep.mock.calls[1][0].history).toEqual([
-      { op: 'find', text: 'add rule', reason: 'Check the button', result: '<button> "Add Rule" disabled (Connect GitHub first)' },
+      { op: 'find', text: 'add rule', reason: 'Check the button', result: '<button disabled title="Connect GitHub first">Add Rule</button>' },
     ])
   })
 
@@ -622,29 +622,7 @@ describe('hard step cap, cancellation, and settle delay', () => {
   })
 })
 
-describe('DomRunner state feedback, disabled detection, and doneAfter', () => {
-  it('detects disabled controls without clicking and reports the disabled hint to the planner', async () => {
-    const h = build()
-    const disabledBtn = h.elements[1] as HTMLButtonElement
-    disabledBtn.textContent = 'Add Rule'
-    disabledBtn.disabled = true
-    disabledBtn.title = 'Connect a repository first'
-    h.sendStep
-      .mockResolvedValueOnce({ op: 'click', index: 1, reason: 'Open Add Rule modal' })
-      .mockResolvedValueOnce({ op: 'fail', message: 'The Add Rule button is disabled until you connect a repository.' })
-
-    const outcome = await h.runner.start({ path: '/dashboard', goal: 'add rule modal', mode: 'do' })
-
-    expect(h.driver.click).not.toHaveBeenCalled()
-    expect(outcome).toEqual({
-      ok: false,
-      message: 'The Add Rule button is disabled until you connect a repository.',
-    })
-    const history = h.sendStep.mock.calls[1][0].history ?? []
-    expect(history[0].result).toContain('disabled')
-    expect(history[0].result).toContain('Connect a repository first')
-  })
-
+describe('DomRunner state feedback and doneAfter', () => {
   it('reports post-click aria-checked transitions instead of stale pre-click text', async () => {
     const h = build()
     const darkRadio = h.elements[0]

@@ -11,7 +11,6 @@ import {
   type DomStepRequest,
 } from '../agent/types'
 import type { DomDriver } from './dom-adapter'
-import { disabledHint, elementLabel, isDisabledElement } from './dom-inspect'
 import type { FlowLocation, FlowMode } from './flow-runner'
 
 export const DOM_GOAL_STORAGE_KEY = 'spotter:dom-goal'
@@ -61,7 +60,6 @@ type ElementState = Record<string, string | null>
 type ActionOutcome = {
   ok: true
   record: DomStepRecord
-  disabled?: boolean
   beforeState?: ElementState
   target?: HTMLElement
 }
@@ -229,12 +227,6 @@ async function performAction(driver: DomDriver, reply: ActionStep): Promise<Step
   }
   const element = driver.getElement(reply.index)
   if (!element) return { ok: false, message: missingElementMessage(reply.index) }
-  if (isDisabledElement(element)) {
-    const label = elementLabel(element)
-    const hint = disabledHint(element)
-    const detail = `${label ? ` ("${label}")` : ''} is disabled and cannot be interacted with${hint ? ` (${hint})` : ''}.`
-    return { ok: true, disabled: true, record: stepRecord(reply, `❌ Element [${reply.index}]${detail}`) }
-  }
   if (reply.op === 'click') {
     const beforeState = readElementState(element)
     const result = await driver.click(reply.index)
@@ -260,7 +252,7 @@ async function finalizeAction(
 ): Promise<{ done?: DomRunnerOutcome | null; nextSnapshot: DomSnapshot | null }> {
   const { reply, outcome } = ctx
   if (reply.op === 'find') return { nextSnapshot: ctx.beforeState }
-  const doneAfter = 'doneAfter' in reply && reply.doneAfter === true && !outcome.disabled
+  const doneAfter = 'doneAfter' in reply && reply.doneAfter === true
   if (!ctx.isLastStep || doneAfter) {
     await waitToSettle(run, ctx.settleMs)
     if (run.cancelled) return { done: null, nextSnapshot: null }
@@ -272,7 +264,7 @@ async function finalizeAction(
     outcome.record.result = `Clicked [${reply.op === 'click' ? reply.index : ''}] — state changed: ${stateDiff}`
     return { done, nextSnapshot: null }
   }
-  if (reply.op !== 'click' || outcome.disabled) return { done, nextSnapshot: null }
+  if (reply.op !== 'click') return { done, nextSnapshot: null }
   const afterState = await run.driver.snapshot()
   if (run.cancelled) return { done: null, nextSnapshot: null }
   const changes = controlChanges(ctx.beforeState.content, afterState.content)

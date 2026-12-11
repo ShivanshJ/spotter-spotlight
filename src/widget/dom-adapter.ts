@@ -1,13 +1,13 @@
 import { PageController, getElementByIndex } from '@page-agent/page-controller'
-import { inline } from '../agent/text'
-import { disabledHint, findControls } from './dom-inspect'
+import { findControls } from './dom-inspect'
 import type { DomSnapshot } from '../agent/types'
 
 const SCROLL_PAGES = 0.8
 const PAGE_AGENT_IGNORE_ATTR = 'data-page-agent-ignore'
-const DISABLED_CONTROLS = 'button:disabled, input:disabled, select:disabled, textarea:disabled, [aria-disabled="true"]'
-const LISTED_CONTROL_LINE = /^\s*\*?\[\d+\]/
-const MAX_DISABLED_LABEL_CHARS = 80
+// Page-controller skips these, so a greyed-out button would read as plain text. Listing them lets it show their own attributes.
+const UNLISTED_CONTROLS = ':disabled, [aria-disabled="true"]'
+const SHOWN_ATTRIBUTES = ['aria-disabled', 'aria-selected', 'aria-pressed', 'href']
+const INDEXED_LINE = /^(\s*\*?\[(\d+)\]<[\w-]+)/gm
 
 export interface DomDriver {
   snapshot(): Promise<DomSnapshot>
@@ -23,8 +23,22 @@ export interface DomDriver {
 type SelectorMap = Parameters<typeof getElementByIndex>[0]
 
 type PageControllerLookup = {
+  config: { interactiveWhitelist: Element[] }
   getElement?: (index: number) => HTMLElement | null
   selectorMap?: SelectorMap
+}
+
+function showUnlistedControls(controller: PageController): void {
+  const { config } = controller as unknown as PageControllerLookup
+  config.interactiveWhitelist = [...document.querySelectorAll(UNLISTED_CONTROLS)]
+}
+
+// The snapshot prints only attributes that have a value, so `disabled` and the like would be lost.
+function showBareAttributes(content: string, elementAt: (index: number) => HTMLElement | null): string {
+  return content.replace(INDEXED_LINE, (line, start: string, index: string) => {
+    const bare = [...(elementAt(Number(index))?.attributes ?? [])].filter(({ name, value }) => value === '' && !/^(class|style)$/.test(name))
+    return bare.length ? `${start} ${bare.map(({ name }) => name).join(' ')}` : line
+  })
 }
 
 function resolveElement(controller: PageController, index: number): HTMLElement | null {
@@ -50,6 +64,7 @@ export function createPageControllerDriver(exclude: () => Element | null): DomDr
     enableMask: false,
     highlightOpacity: 0,
     highlightLabelOpacity: 0,
+    includeAttributes: SHOWN_ATTRIBUTES,
     interactiveBlacklist: [() => exclude() ?? (fallbackExcluded ??= document.createElement('div'))],
   })
 
@@ -59,12 +74,13 @@ export function createPageControllerDriver(exclude: () => Element | null): DomDr
       const previousIgnore = excluded?.getAttribute(PAGE_AGENT_IGNORE_ATTR) ?? null
       if (excluded) excluded.setAttribute(PAGE_AGENT_IGNORE_ATTR, 'true')
       try {
+        showUnlistedControls(controller)
         const state = await controller.getBrowserState()
         await controller.cleanUpHighlights()
         return {
           title: state.title,
           header: state.header,
-          content: markDisabledControls(state.content, excluded),
+          content: showBareAttributes(state.content, index => resolveElement(controller, index)),
           footer: state.footer,
         }
       } finally {
@@ -107,24 +123,4 @@ export function createPageControllerDriver(exclude: () => Element | null): DomDr
       controller.dispose()
     },
   }
-}
-
-// The snapshot leaves disabled controls out of its [index] list, so a greyed-out "Add Rule" reads as plain text.
-// Marking them gives the agent the fact, and the page's own reason when it has one.
-function markDisabledControls(content: string, excluded: Element | null): string {
-  const marks = new Map<string, string>()
-  for (const control of document.querySelectorAll<HTMLElement>(DISABLED_CONTROLS)) {
-    if (excluded?.contains(control)) continue
-    const label = inline(control.getAttribute('aria-label') || control.textContent || '')
-    const hint = disabledHint(control)
-    if (label && label.length <= MAX_DISABLED_LABEL_CHARS) marks.set(label, hint ? `disabled: ${hint}` : 'disabled')
-  }
-  if (marks.size === 0) return content
-  return content
-    .split('\n')
-    .map(line => {
-      const mark = marks.get(line.trim())
-      return mark && !LISTED_CONTROL_LINE.test(line) ? `${line} (${mark})` : line
-    })
-    .join('\n')
 }

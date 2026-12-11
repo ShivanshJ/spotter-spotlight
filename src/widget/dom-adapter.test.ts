@@ -112,7 +112,7 @@ describe('createPageControllerDriver', () => {
     expect(widgetRoot.hasAttribute('data-page-agent-ignore')).toBe(false)
   })
 
-  it('marks disabled controls in the snapshot text, with the reason the page gives', async () => {
+  it('lists controls the snapshot would skip, with their own attributes', async () => {
     const main = document.querySelector('main') as HTMLElement
     const addRule = document.createElement('button')
     addRule.disabled = true
@@ -124,7 +124,7 @@ describe('createPageControllerDriver', () => {
 
     const snap = await driver.snapshot()
 
-    expect(snap.content).toContain('Add Rule (disabled: Connect GitHub first)')
+    expect(snap.content).toMatch(/\[\d+\]<button[^>]*disabled[^>]*>Add Rule/)
     expect(snap.content).toMatch(/\[\d+\][^\n]*Dark mode/)
   })
 
