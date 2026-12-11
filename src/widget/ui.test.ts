@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createUI } from './ui'
 
-beforeEach(() => { document.body.innerHTML = '' })
+beforeEach(() => {
+  document.body.innerHTML = ''
+  sessionStorage.clear()
+})
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('createUI', () => {

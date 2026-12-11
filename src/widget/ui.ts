@@ -1,4 +1,5 @@
 import { inline, trimText } from '../agent/text'
+import { loadSession, saveSession } from './session'
 
 type Speaker = 'user' | 'assistant'
 
@@ -28,6 +29,7 @@ export interface UIController {
 
 const DEFAULT_WORKING_TEXT = 'Working...'
 const STEP_ARROW = '>'
+const OPEN_KEY = 'spotter:open'
 
 export function createUI(): UIController {
   const container = document.createElement('div')
@@ -65,9 +67,14 @@ export function createUI(): UIController {
   container.appendChild(panel)
 
   toggle.addEventListener('click', () => {
-    const isOpen = panel.getAttribute('data-open') === 'true'
-    panel.setAttribute('data-open', isOpen ? 'false' : 'true')
+    setOpen(panel.getAttribute('data-open') !== 'true')
+    saveSession(OPEN_KEY, panel.getAttribute('data-open') === 'true')
   })
+  if (loadSession(OPEN_KEY, isTrue)) setOpen(true)
+
+  function setOpen(open: boolean): void {
+    panel.setAttribute('data-open', String(open))
+  }
 
   let submitHandler: ((query: string) => Promise<void>) | null = null
   let workingEl: HTMLElement | null = null
@@ -182,6 +189,10 @@ export function createUI(): UIController {
       container.remove()
     },
   }
+}
+
+function isTrue(value: unknown): value is true {
+  return value === true
 }
 
 function textNode(text: string): HTMLElement {

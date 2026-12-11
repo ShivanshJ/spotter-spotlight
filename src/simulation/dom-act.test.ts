@@ -392,6 +392,10 @@ describe('live DOM act and API-first end-to-end simulations', () => {
     expect(sessionStorage.getItem(DOM_GOAL_STORAGE_KEY)).toBeNull()
     expect(app.domStepRequests).toHaveLength(1)
     expect(app.domStepRequests[0].mode).toBe('locate')
-    expect(app.messages()).toEqual(['Click Change plan to update your subscription.'])
+    expect(app.messages()).toEqual([
+      'where do I change my plan?',
+      'Opening Billing to show you where to change your plan.',
+      'Click Change plan to update your subscription.',
+    ])
   })
 })

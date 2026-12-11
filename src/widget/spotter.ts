@@ -85,9 +85,12 @@ export function createSpotter(getEnvironment: () => SpotterEnvironment) {
       instance = { ui, navigator, runner, domRunner, location: env.location, activeFlow, conversation, userSubmitted: false }
       document.body.appendChild(ui.container)
 
-      ui.onSubmit(createChat(instance, options, registry))
+      const chat = createChat(instance, options, registry)
+      ui.onSubmit(chat.submit)
+      showEarlierChat(instance)
       void runner.resume()
       void resumeDomGoal(instance)
+      void chat.resume()
     },
 
     action(action: BrowserAction): void {
@@ -238,6 +241,19 @@ async function resumeDomGoal(instance: Instance): Promise<void> {
   if (!outcome || instance.userSubmitted) return
   if (outcome.ok) instance.ui.showMessage(outcome.message)
   else instance.ui.showError(outcome.message)
+  instance.conversation.record({ role: 'assistant', text: outcome.message })
+}
+
+// After a page load: the chat is shown again, and a flow that fails can still be retried for the same request.
+function showEarlierChat({ ui, conversation, activeFlow }: Instance): void {
+  for (const { role, text } of conversation.shown()) {
+    if (role === 'assistant') {
+      ui.showMessage(text)
+      continue
+    }
+    ui.showUser(text)
+    activeFlow.query = text
+  }
 }
 
 function createChat(instance: Instance, options: SpotterInitOptions, registry: ActionRegistry) {
@@ -331,9 +347,9 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   }
 
   async function runCallLoop(initial: CallReply, baseQuery: AgentQuery): Promise<void> {
-    const observations: ToolObservation[] = []
+    const observations = [...(baseQuery.observations ?? [])]
     let current: AgentResponse = initial
-    let rounds = 0
+    let rounds = observations.length
 
     while (current.type === 'call') {
       if (current.calls.length === 0 || rounds >= MAX_TOOL_ROUNDS) {
@@ -343,13 +359,14 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       ui.showWorking(current.message ?? workingLabel(current.calls[0]?.action))
       const batch = await executeBatch(current.calls)
       for (const obs of batch) ui.showStepOutput(formatStepOutput(obs))
+      observations.push(...batch)
       const post = afterAction(current, batch)
       if (post) {
+        conversation.interrupt({ query: baseQuery.query, history: baseQuery.history ?? [], observations })
         say(post.message)
         triggerAfter(location, post.after)
         return
       }
-      observations.push(...batch)
       rounds += 1
       ui.showWorking()
       current = await queryProxy({ ...baseQuery, observations: [...observations] })
@@ -400,7 +417,20 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     options.onUnhandled(query)
   }
 
-  return async (text: string): Promise<void> => {
+  async function resume(): Promise<void> {
+    const turn = conversation.takeInterrupted()
+    if (!turn) return
+    const query = { ...buildQuery(turn.query, turn.history), observations: turn.observations }
+    ui.showWorking()
+    try {
+      const response = await queryProxy(query)
+      if (!instance.userSubmitted) await dispatch(response, query)
+    } catch (err) {
+      sayError(transportError(err))
+    }
+  }
+
+  async function submit(text: string): Promise<void> {
     ui.showUser(text)
     const historyBefore = conversation.history()
     const match = matchReply(text, conversation.offer())
@@ -421,6 +451,8 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       sayError(transportError(err))
     }
   }
+
+  return { submit, resume }
 }
 
 function workingLabel(detail: string | undefined): string {

@@ -24,12 +24,15 @@ const MAX_LABEL_CHARS = 60
 const MAX_HINT_CHARS = 120
 const MAX_GOAL_AGE_MS = 5 * 60 * 1000
 const DEFAULT_SETTLE_MS = 150
+const MAX_LOAD_CHECKS = 20
+const PAGE_LOADED_RESULT = 'The page loaded again after this step.'
 const STEP_LIMIT_MESSAGE = 'Reached the maximum number of UI steps for this request.'
 const INVALID_PATH_MESSAGE = 'Invalid target path.'
 const FALLBACK_ERROR_MESSAGE = 'Something went wrong while controlling the page.'
 const STATE_ATTRS = ['aria-checked', 'aria-selected', 'aria-pressed', 'aria-expanded'] as const
 
-export type DomGoal = { path: string; goal: string; mode: ActMode; startedAt: number }
+// `history` is there once the task is under way, so a page load in the middle picks up at the same step.
+export type DomGoal = { path: string; goal: string; mode: ActMode; startedAt: number; history?: DomStepRecord[] }
 export type DomRunnerOutcome = { ok: boolean; message: string; highlighted?: boolean }
 export type DomStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
@@ -46,7 +49,7 @@ export interface DomRunnerDeps {
 }
 
 export interface DomRunner {
-  start(goal: Omit<DomGoal, 'startedAt'>): Promise<DomRunnerOutcome | null>
+  start(goal: Omit<DomGoal, 'startedAt' | 'history'>): Promise<DomRunnerOutcome | null>
   resume(): Promise<DomRunnerOutcome | null>
   cancel(): void
 }
@@ -85,7 +88,7 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
     disposeRun(run)
   }
 
-  async function execute(goal: DomGoal): Promise<DomRunnerOutcome | null> {
+  async function execute(goal: DomGoal, firstSnapshot: (run: ActiveRun) => Promise<DomSnapshot>): Promise<DomRunnerOutcome | null> {
     abortCurrent()
     clearGoal(deps.storage)
     let driver: DomDriver
@@ -97,11 +100,11 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
     const run: ActiveRun = { cancelled: false, disposed: false, driver, cancelSettle: null }
     current = run
     const mode = effectiveMode(deps.mode, goal.mode)
-    const history: DomStepRecord[] = []
+    const history = [...(goal.history ?? [])]
 
     try {
-      let cachedState: DomSnapshot | null = null
-      for (let step = 0; step < MAX_DOM_STEPS; step++) {
+      let cachedState: DomSnapshot | null = await firstSnapshot(run)
+      for (let step = history.length; step < MAX_DOM_STEPS; step++) {
         const state = cachedState ?? (await run.driver.snapshot())
         cachedState = null
         if (run.cancelled) return null
@@ -122,6 +125,7 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
         if (terminal) return terminal
 
         const actionReply = reply as ActionStep
+        saveGoal(deps.storage, { ...goal, history: [...history, stepRecord(actionReply, PAGE_LOADED_RESULT)] })
         const outcome = await performAction(run.driver, actionReply)
         if (run.cancelled) return null
         if (!outcome.ok) return { ok: false, message: outcome.message }
@@ -162,7 +166,7 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
         go(deps.location, goal.path)
         return Promise.resolve(null)
       }
-      return execute(fullGoal)
+      return execute(fullGoal, run => run.driver.snapshot())
     },
 
     resume() {
@@ -170,12 +174,13 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
       const saved = loadGoal(deps.storage)
       if (!saved) return Promise.resolve(null)
       const stale = now() - saved.startedAt > MAX_GOAL_AGE_MS
-      const wrongPage = normalizePath(saved.path) !== currentPathname(deps.location.href)
+      const underWay = saved.history !== undefined
+      const wrongPage = !underWay && normalizePath(saved.path) !== currentPathname(deps.location.href)
       if (stale || wrongPage) {
         clearGoal(deps.storage)
         return Promise.resolve(null)
       }
-      return execute(saved)
+      return execute(saved, run => renderedSnapshot(run, settleMs))
     },
 
     cancel() {
@@ -199,6 +204,19 @@ function resolveTerminalReply(
     if (guarded) return highlightAt(driver, highlightElement, guarded)
   }
   return null
+}
+
+// Right after a page load the app may still be rendering: wait until the page has content and stops changing.
+async function renderedSnapshot(run: ActiveRun, settleMs: number): Promise<DomSnapshot> {
+  let state = await run.driver.snapshot()
+  for (let check = 0; check < MAX_LOAD_CHECKS && !run.cancelled; check++) {
+    await waitToSettle(run, settleMs)
+    if (run.cancelled) break
+    const next = await run.driver.snapshot()
+    if (next.content !== '' && next.content === state.content) return next
+    state = next
+  }
+  return state
 }
 
 async function performAction(driver: DomDriver, reply: ActionStep): Promise<StepExecution> {
@@ -395,7 +413,8 @@ function isDomGoal(value: unknown): value is DomGoal {
     record.goal.length > 0 &&
     (record.mode === 'do' || record.mode === 'locate') &&
     typeof record.startedAt === 'number' &&
-    Number.isFinite(record.startedAt)
+    Number.isFinite(record.startedAt) &&
+    (record.history === undefined || Array.isArray(record.history))
   )
 }
 

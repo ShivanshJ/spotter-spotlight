@@ -121,6 +121,58 @@ describe('guided flow', () => {
 })
 
 describe('resume after a page load', () => {
+  function loadPage(href: string): void {
+    document.querySelector('[data-spotter-root]')?.remove()
+    fakeLocation.href = href
+    spotter = newSpotter()
+  }
+
+  it('brings back the open chat and what was said', async () => {
+    spotter.init({ proxyUrl: '/p', mode: 'guided' })
+    document.querySelector<HTMLElement>('[data-spotter-toggle]')!.click()
+    await ask([step('#one', 'Light mode')])
+    await vi.waitFor(() => expect(bubbles()).toContain('Here you go'))
+    loadPage('https://app.test/there')
+    spotter.init({ proxyUrl: '/p', mode: 'guided' })
+    expect(bubbles()).toEqual(['take me there', 'Here you go'])
+    expect(document.querySelector('[data-spotter-panel]')!.getAttribute('data-open')).toBe('true')
+    vi.mocked(sendQuery).mockResolvedValue({ type: 'answer', message: 'Done.' })
+    type('redo it')
+    await vi.waitFor(() => expect(bubbles().at(-1)).toBe('Done.'))
+    expect((vi.mocked(sendQuery).mock.calls[1][1] as AgentQuery).history).toEqual([
+      { role: 'user', text: 'take me there' },
+      { role: 'assistant', text: 'Here you go\n[tried to go to /there, point at "Light mode"]' },
+    ])
+  })
+
+  it('carries on with the request after an API call loads another page', async () => {
+    const apiFetch = vi.fn().mockResolvedValue(new Response('{"id":"r1"}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.mocked(sendQuery).mockResolvedValueOnce({
+      type: 'call',
+      message: 'Rule created.',
+      calls: [{ id: 'call_1', action: 'create_rule', args: {}, method: 'POST', url: '/api/rules', readOnly: false, after: '/rules' }],
+    })
+    spotter.init({ proxyUrl: '/p', fetch: apiFetch })
+    type('create a rule, then open it')
+    await vi.waitFor(() => expect(fakeLocation.assign).toHaveBeenCalledWith('/rules'))
+
+    loadPage('https://app.test/rules')
+    vi.mocked(sendQuery).mockResolvedValueOnce({ type: 'answer', message: 'Here is your rule.' })
+    spotter.init({ proxyUrl: '/p', fetch: apiFetch })
+    await vi.waitFor(() => expect(bubbles()).toEqual(['create a rule, then open it', 'Rule created.', 'Here is your rule.']))
+    expect(vi.mocked(sendQuery).mock.calls[1][1]).toMatchObject({
+      query: 'create a rule, then open it',
+      url: 'https://app.test/rules',
+      history: [],
+      observations: [{ action: 'create_rule', ok: true }],
+    })
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+
+    loadPage('https://app.test/rules')
+    spotter.init({ proxyUrl: '/p', fetch: apiFetch })
+    expect(sendQuery).toHaveBeenCalledTimes(2)
+  })
+
   it('continues at the persisted index on init', async () => {
     spotter.init({ proxyUrl: '/p', mode: 'guided' })
     await ask(THREE_STEPS)

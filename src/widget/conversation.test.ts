@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { createConversation, matchReply } from './conversation'
 import type { Choice } from '../agent/types'
 
@@ -26,6 +26,8 @@ describe('matchReply', () => {
 })
 
 describe('createConversation', () => {
+  beforeEach(() => { sessionStorage.clear() })
+
   it('keeps the last 40 turns and the pending offer', () => {
     const c = createConversation()
     for (let i = 0; i < 42; i++) c.record({ role: 'user', text: `t${i}` })

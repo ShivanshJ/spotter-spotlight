@@ -287,6 +287,34 @@ describe('cross-page reload persistence & expiry (Review Focus #4)', () => {
     expect(h.sendStep.mock.calls[0][0].url).toBe('https://app.test/settings')
   })
 
+  it('carries on from the same step when its own click loads another page', async () => {
+    const h = build()
+    h.sendStep.mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Open rules' })
+    h.driver.click.mockReturnValueOnce(new Promise(() => {}))
+    void h.runner.start({ path: '/dashboard', goal: 'Add a rule', mode: 'do' })
+    await vi.waitFor(() => expect(h.driver.click).toHaveBeenCalled())
+
+    const loaded = build()
+    loaded.storage.setItem(DOM_GOAL_STORAGE_KEY, h.storage.getItem(DOM_GOAL_STORAGE_KEY)!)
+    loaded.location.href = 'https://app.test/rules'
+    loaded.sendStep.mockResolvedValueOnce({ op: 'done', message: 'Rule added.' })
+    expect(await loaded.runner.resume()).toEqual({ ok: true, message: 'Rule added.' })
+    expect(loaded.sendStep.mock.calls[0][0].history).toEqual([
+      { op: 'click', index: 0, reason: 'Open rules', result: 'The page loaded again after this step.' },
+    ])
+  })
+
+  it('waits for a page that is still rendering before its first step', async () => {
+    const h = build()
+    const page = (content: string) => ({ title: '', header: '', content, footer: '' })
+    h.driver.snapshot.mockResolvedValue(page('[0]<button>Add rule'))
+    h.driver.snapshot.mockResolvedValueOnce(page('')).mockResolvedValueOnce(page('')).mockResolvedValueOnce(page('Loading'))
+    h.storage.setItem(DOM_GOAL_STORAGE_KEY, JSON.stringify({ path: '/dashboard', goal: 'Add a rule', mode: 'do', startedAt: h.clock.now }))
+    h.sendStep.mockResolvedValueOnce({ op: 'done', message: 'Done.' })
+    await h.runner.resume()
+    expect(h.sendStep.mock.calls[0][0].state.content).toBe('[0]<button>Add rule')
+  })
+
   it('uses hash routing when current location is hash-routed', async () => {
     const h = build()
     h.location.href = 'https://app.test/#/home'
