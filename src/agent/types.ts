@@ -79,7 +79,7 @@ export type DomSnapshot = {
 }
 
 export type DomStepRecord = {
-  op: 'click' | 'input' | 'select' | 'scroll'
+  op: 'click' | 'input' | 'select' | 'scroll' | 'find'
   index?: number
   text?: string
   option?: string
@@ -102,6 +102,7 @@ export type DomStepReply =
   | { op: 'input'; index: number; text: string; reason?: string; doneAfter?: boolean; message?: string }
   | { op: 'select'; index: number; option: string; reason?: string; doneAfter?: boolean; message?: string }
   | { op: 'scroll'; down: boolean; reason?: string }
+  | { op: 'find'; text: string; reason?: string }
   | { op: 'highlight'; index: number; message: string }
   | { op: 'done'; message: string }
   | { op: 'fail'; message: string }

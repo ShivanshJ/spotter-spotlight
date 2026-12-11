@@ -35,6 +35,7 @@ interface FakeDriver extends DomDriver {
   select: ReturnType<typeof vi.fn<(index: number, option: string) => Promise<string>>>
   scroll: ReturnType<typeof vi.fn<(down: boolean) => Promise<string>>>
   getElement: ReturnType<typeof vi.fn<(index: number) => HTMLElement | null>>
+  find: ReturnType<typeof vi.fn<(text: string) => string>>
   dispose: ReturnType<typeof vi.fn<() => void>>
 }
 
@@ -46,6 +47,7 @@ function fakeDriver(elements: Record<number, HTMLElement> = {}): FakeDriver {
     select: vi.fn(async (index: number, option: string) => `Selected "${option}" in [${index}]`),
     scroll: vi.fn(async (down: boolean) => (down ? 'Scrolled down' : 'Scrolled up')),
     getElement: vi.fn((index: number) => elements[index] ?? null),
+    find: vi.fn((text: string) => `Found ${text}`),
     dispose: vi.fn(),
   }
 }
@@ -171,6 +173,25 @@ describe('DomRunner core loop', () => {
     })
     expect(h.onStep).toHaveBeenCalledTimes(3)
     expect(h.driver.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets the agent look at the page with find, then carry on with the same snapshot', async () => {
+    const h = build()
+    const snap = makeSnapshot('[0]<button>Avatar</button>\nAdd Rule (disabled)')
+    h.driver.snapshot.mockResolvedValue(snap)
+    h.driver.find.mockReturnValue('<button> "Add Rule" disabled (Connect GitHub first)')
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'find', text: 'add rule', reason: 'Check the button' })
+      .mockResolvedValueOnce({ op: 'fail', message: 'Add Rule is disabled until GitHub is connected.' })
+
+    const outcome = await h.runner.start({ path: '/dashboard', goal: 'add a rule', mode: 'do' })
+
+    expect(outcome).toEqual({ ok: false, message: 'Add Rule is disabled until GitHub is connected.' })
+    expect(h.driver.find).toHaveBeenCalledWith('add rule')
+    expect(h.driver.click).not.toHaveBeenCalled()
+    expect(h.sendStep.mock.calls[1][0].history).toEqual([
+      { op: 'find', text: 'add rule', reason: 'Check the button', result: '<button> "Add Rule" disabled (Connect GitHub first)' },
+    ])
   })
 
   it('handles input, select, scroll, and highlight', async () => {
@@ -688,7 +709,7 @@ describe('DomRunner state feedback, disabled detection, and doneAfter', () => {
 
     expect(h.sendStep).toHaveBeenCalledTimes(2)
     expect(outcome).toEqual({ ok: false, message: 'Clicking Add Rule did not open a modal.' })
-    expect(h.sendStep.mock.calls[1][0].history?.[0].result).toContain('no visible DOM change')
+    expect(h.sendStep.mock.calls[1][0].history?.[0].result).toContain('No controls appeared or went away')
   })
 
   it('does not count a text-only change as success when no control appeared or went', async () => {
@@ -703,7 +724,7 @@ describe('DomRunner state feedback, disabled detection, and doneAfter', () => {
     await h.runner.start({ path: '/dashboard', goal: 'add rule modal', mode: 'do' })
 
     expect(h.sendStep).toHaveBeenCalledTimes(2)
-    expect(h.sendStep.mock.calls[1][0].history?.[0].result).toContain('no visible DOM change')
+    expect(h.sendStep.mock.calls[1][0].history?.[0].result).toContain('No controls appeared or went away')
   })
 
   it('finishes a doneAfter click when a new control appears', async () => {

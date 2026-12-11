@@ -1,5 +1,6 @@
 import { PageController, getElementByIndex } from '@page-agent/page-controller'
 import { inline } from '../agent/text'
+import { disabledHint, findControls } from './dom-inspect'
 import type { DomSnapshot } from '../agent/types'
 
 const SCROLL_PAGES = 0.8
@@ -15,6 +16,7 @@ export interface DomDriver {
   select(index: number, option: string): Promise<string>
   scroll(down: boolean): Promise<string>
   getElement(index: number): HTMLElement | null
+  find(text: string): string
   dispose(): void
 }
 
@@ -97,6 +99,10 @@ export function createPageControllerDriver(exclude: () => Element | null): DomDr
       return resolveElement(controller, index)
     },
 
+    find(text: string): string {
+      return findControls(document, text, exclude())
+    },
+
     dispose(): void {
       controller.dispose()
     },
@@ -104,17 +110,21 @@ export function createPageControllerDriver(exclude: () => Element | null): DomDr
 }
 
 // The snapshot leaves disabled controls out of its [index] list, so a greyed-out "Add Rule" reads as plain text.
-// Saying so lets the agent report a disabled control instead of clicking something else.
+// Marking them gives the agent the fact, and the page's own reason when it has one.
 function markDisabledControls(content: string, excluded: Element | null): string {
-  const labels = new Set<string>()
+  const marks = new Map<string, string>()
   for (const control of document.querySelectorAll<HTMLElement>(DISABLED_CONTROLS)) {
     if (excluded?.contains(control)) continue
     const label = inline(control.getAttribute('aria-label') || control.textContent || '')
-    if (label && label.length <= MAX_DISABLED_LABEL_CHARS) labels.add(label)
+    const hint = disabledHint(control)
+    if (label && label.length <= MAX_DISABLED_LABEL_CHARS) marks.set(label, hint ? `disabled: ${hint}` : 'disabled')
   }
-  if (labels.size === 0) return content
+  if (marks.size === 0) return content
   return content
     .split('\n')
-    .map(line => (labels.has(line.trim()) && !LISTED_CONTROL_LINE.test(line) ? `${line} (disabled: cannot be clicked)` : line))
+    .map(line => {
+      const mark = marks.get(line.trim())
+      return mark && !LISTED_CONTROL_LINE.test(line) ? `${line} (${mark})` : line
+    })
     .join('\n')
 }

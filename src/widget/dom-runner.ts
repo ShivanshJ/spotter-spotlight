@@ -11,6 +11,7 @@ import {
   type DomStepRequest,
 } from '../agent/types'
 import type { DomDriver } from './dom-adapter'
+import { disabledHint, elementLabel, isDisabledElement } from './dom-inspect'
 import type { FlowLocation, FlowMode } from './flow-runner'
 
 export const DOM_GOAL_STORAGE_KEY = 'spotter:dom-goal'
@@ -20,8 +21,6 @@ const MAX_DOM_SECTION_CHARS = 1000
 const MAX_DOM_TITLE_CHARS = 500
 const MAX_URL_CHARS = 2000
 const MAX_RESULT_CHARS = 300
-const MAX_LABEL_CHARS = 60
-const MAX_HINT_CHARS = 120
 const MAX_GOAL_AGE_MS = 5 * 60 * 1000
 const DEFAULT_SETTLE_MS = 150
 const MAX_LOAD_CHECKS = 20
@@ -56,7 +55,7 @@ export interface DomRunner {
   cancel(): void
 }
 
-type ActionStep = Extract<DomStepReply, { op: 'click' | 'input' | 'select' | 'scroll' }>
+type ActionStep = Extract<DomStepReply, { op: 'click' | 'input' | 'select' | 'scroll' | 'find' }>
 type ElementState = Record<string, string | null>
 
 type ActionOutcome = {
@@ -225,6 +224,9 @@ async function performAction(driver: DomDriver, reply: ActionStep): Promise<Step
   if (reply.op === 'scroll') {
     return { ok: true, record: stepRecord(reply, await driver.scroll(reply.down)) }
   }
+  if (reply.op === 'find') {
+    return { ok: true, record: stepRecord(reply, driver.find(reply.text)) }
+  }
   const element = driver.getElement(reply.index)
   if (!element) return { ok: false, message: missingElementMessage(reply.index) }
   if (isDisabledElement(element)) {
@@ -257,6 +259,7 @@ async function finalizeAction(
   },
 ): Promise<{ done?: DomRunnerOutcome | null; nextSnapshot: DomSnapshot | null }> {
   const { reply, outcome } = ctx
+  if (reply.op === 'find') return { nextSnapshot: ctx.beforeState }
   const doneAfter = 'doneAfter' in reply && reply.doneAfter === true && !outcome.disabled
   if (!ctx.isLastStep || doneAfter) {
     await waitToSettle(run, ctx.settleMs)
@@ -278,7 +281,7 @@ async function finalizeAction(
     outcome.record.result = `${outcome.record.result}${describeControlChanges(changes)}`
     return { done, nextSnapshot: afterState }
   }
-  outcome.record.result = `${outcome.record.result} (no visible DOM change — control may be disabled, already active, or require a prerequisite)`
+  outcome.record.result = `${outcome.record.result} No controls appeared or went away.`
   return { nextSnapshot: afterState }
 }
 
@@ -303,6 +306,7 @@ function stepRecord(reply: ActionStep, result: string): DomStepRecord {
   const reason = reply.reason ? { reason: reply.reason } : {}
   switch (reply.op) {
     case 'scroll': return { op: 'scroll', down: reply.down, ...reason, result }
+    case 'find': return { op: 'find', text: reply.text, ...reason, result }
     case 'click': return { op: 'click', index: reply.index, ...reason, result }
     case 'input': return { op: 'input', index: reply.index, text: reply.text, ...reason, result }
     case 'select': return { op: 'select', index: reply.index, option: reply.option, ...reason, result }
@@ -330,11 +334,6 @@ function capText(text: string, max: number): string {
   return text.length <= max ? text : cutText(text, max)
 }
 
-function cleanText(raw: string, max: number): string {
-  const trimmed = raw.replace(/\s+/g, ' ').trim()
-  return trimmed ? cutText(trimmed, max) : ''
-}
-
 function capSnapshot(state: DomSnapshot): DomSnapshot {
   return {
     title: capText(state.title, MAX_DOM_TITLE_CHARS),
@@ -360,7 +359,7 @@ function locateFallback(
   reply: ActionStep,
   fallbackMessage: string,
 ): { index: number; message: string } | null {
-  if (reply.op === 'scroll') return null
+  if (reply.op === 'scroll' || reply.op === 'find') return null
   if (reply.op === 'click') {
     const element = driver.getElement(reply.index)
     if (element && isLocateOpener(element)) return null
@@ -377,28 +376,6 @@ function highlightAt(
   if (!element) return { ok: false, message: missingElementMessage(target.index) }
   highlightElement(element, target.message)
   return { ok: true, message: target.message, highlighted: true }
-}
-
-function isDisabledElement(el: HTMLElement): boolean {
-  const field = el as HTMLButtonElement | HTMLInputElement | HTMLSelectElement
-  return field.disabled === true || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true'
-}
-
-function elementLabel(el: HTMLElement): string {
-  return cleanText(el.getAttribute('aria-label') || el.textContent || '', MAX_LABEL_CHARS)
-}
-
-function disabledHint(el: HTMLElement): string {
-  const direct = cleanText(el.getAttribute('title') || el.getAttribute('aria-description') || '', MAX_HINT_CHARS)
-  if (direct) return direct
-  const describedBy = el.getAttribute('aria-describedby')
-  if (!describedBy) return ''
-  const text = describedBy
-    .split(/\s+/)
-    .map(id => el.ownerDocument.getElementById(id)?.textContent?.trim() ?? '')
-    .filter(Boolean)
-    .join(' ')
-  return cleanText(text, MAX_HINT_CHARS)
 }
 
 function readElementState(el: HTMLElement): ElementState {

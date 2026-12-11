@@ -67,7 +67,7 @@ class DomSnapshot(TypedDict):
     footer: str
 
 
-DomStepRecordOp = Literal["click", "input", "select", "scroll"]
+DomStepRecordOp = Literal["click", "input", "select", "scroll", "find"]
 
 
 class DomStepRecord(TypedDict):
@@ -121,6 +121,12 @@ class DomStepScrollReply(TypedDict):
     reason: NotRequired[str]
 
 
+class DomStepFindReply(TypedDict):
+    op: Literal["find"]
+    text: str
+    reason: NotRequired[str]
+
+
 class DomStepHighlightReply(TypedDict):
     op: Literal["highlight"]
     index: int
@@ -142,6 +148,7 @@ DomStepReply = (
     | DomStepInputReply
     | DomStepSelectReply
     | DomStepScrollReply
+    | DomStepFindReply
     | DomStepHighlightReply
     | DomStepDoneReply
     | DomStepFailReply

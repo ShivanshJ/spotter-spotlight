@@ -112,18 +112,19 @@ describe('createPageControllerDriver', () => {
     expect(widgetRoot.hasAttribute('data-page-agent-ignore')).toBe(false)
   })
 
-  it('marks disabled controls in the snapshot text so the agent can see they cannot be clicked', async () => {
+  it('marks disabled controls in the snapshot text, with the reason the page gives', async () => {
     const main = document.querySelector('main') as HTMLElement
     const addRule = document.createElement('button')
     addRule.disabled = true
     addRule.textContent = 'Add Rule'
+    addRule.title = 'Connect GitHub first'
     main.appendChild(addRule)
     stubGeometry(addRule, makeRect({ left: 20, top: 140, width: 120, height: 36 }))
     driver = createPageControllerDriver(() => document.getElementById('spotter-widget'))
 
     const snap = await driver.snapshot()
 
-    expect(snap.content).toContain('Add Rule (disabled: cannot be clicked)')
+    expect(snap.content).toContain('Add Rule (disabled: Connect GitHub first)')
     expect(snap.content).toMatch(/\[\d+\][^\n]*Dark mode/)
   })
 

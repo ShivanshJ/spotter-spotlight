@@ -355,7 +355,7 @@ describe('createSpotterProxy', () => {
     expect(jsonFn).toHaveBeenCalledWith({ op: 'done', message: 'Already dark.' })
     expect(onDebug).toHaveBeenCalledTimes(1)
     expect(onDebug.mock.calls[0][0]).toMatchObject({
-      prompt: expect.stringContaining('indexed snapshot of the live DOM'),
+      prompt: expect.stringContaining('one UI step at a time'),
       response: JSON.stringify({ op: 'done', message: 'Already dark.' }),
       reply: { op: 'done', message: 'Already dark.' },
     })

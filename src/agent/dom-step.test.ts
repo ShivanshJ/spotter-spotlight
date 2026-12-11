@@ -310,19 +310,10 @@ describe('decideDomStep', () => {
     expect(answer.error).toMatch(/timed out/i)
   })
 
-  it('stops immediately with done when the model repeats a click that just succeeded', async () => {
-    const { client } = fakeClient('{"op":"click","index":13,"reason":"Click dark mode radio button again"}')
-    const answer = await decideDomStep(client, {
-      request: sampleRequest({
-        goal: 'great, thanks! now switch to dark mode again',
-        history: [
-          { op: 'click', index: 11, reason: 'Open user profile menu', result: '✅ Clicked element (11).' },
-          { op: 'click', index: 13, reason: 'Switch to dark mode', result: '✅ Clicked element (13).' },
-        ],
-      }),
-      model: 'm',
-    })
-    expect(answer.reply).toEqual({ op: 'done', message: 'Switch to dark mode.' })
+  it('lets the model look the page over with find, and leaves its clicks alone', async () => {
+    const { client } = fakeClient('{"op":"find","text":"add rule","reason":"See if it is usable"}')
+    const answer = await decideDomStep(client, { request: sampleRequest(), model: 'm' })
+    expect(answer.reply).toEqual({ op: 'find', text: 'add rule', reason: 'See if it is usable' })
   })
 
   it('allows retrying a click when the prior click on that element failed', async () => {
@@ -334,21 +325,5 @@ describe('decideDomStep', () => {
       model: 'm',
     })
     expect(answer.reply).toEqual({ op: 'click', index: 13, reason: 'Retry clicking dark mode' })
-  })
-
-  it('stops with done when the model oscillates back and forth between two sibling controls', async () => {
-    const { client } = fakeClient('{"op":"click","index":12,"reason":"Toggle dark mode off by selecting Light"}')
-    const answer = await decideDomStep(client, {
-      request: sampleRequest({
-        goal: 'toggle dark mode',
-        history: [
-          { op: 'click', index: 13, reason: 'Select Dark', result: '✅ Clicked element (13).' },
-          { op: 'click', index: 12, reason: 'Select Light', result: '✅ Clicked element (12).' },
-          { op: 'click', index: 13, reason: 'Select Dark', result: '✅ Clicked element (13).' },
-        ],
-      }),
-      model: 'm',
-    })
-    expect(answer.reply).toEqual({ op: 'done', message: 'Select Dark.' })
   })
 })
