@@ -123,7 +123,9 @@ export function formatQueryLog(event: SpotterEvent): string {
   if (event.type === 'dom_step') return formatDomStepLog(event)
   const pathname = currentPathname(event.url)
   const where = pathname ? `[${pathname}] ` : ''
-  return `${where}"${event.query}" → ${event.responseType}${outcome(event)}${event.error ? ` (LLM error: ${event.error})` : ''}`
+  const results = event.toolResults?.map(r => `${r.action} ${r.status}`).join(', ')
+  const round = event.round ? `[round ${event.round}${results ? ` ← ${results}` : ''}] ` : ''
+  return `${where}${round}"${event.query}" → ${event.responseType}${outcome(event)}${event.error ? ` (LLM error: ${event.error})` : ''}`
 }
 
 type QueryHandler = { handle: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>; stop: () => void }

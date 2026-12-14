@@ -105,6 +105,15 @@ describe('formatQueryLog', () => {
     })).toBe('[/rules] "switch to dark mode" → act /rules')
 
     expect(formatQueryLog({
+      type: 'query',
+      query: 'my orders',
+      responseType: 'answer',
+      url: 'http://localhost:4400/',
+      round: 2,
+      toolResults: [{ action: 'getOrders', ok: true, status: 200 }],
+    })).toBe('[/] [round 2 ← getOrders 200] "my orders" → answer')
+
+    expect(formatQueryLog({
       type: 'flow',
       event: 'flow_step_failed',
       url: 'http://localhost:4400/integrations',
