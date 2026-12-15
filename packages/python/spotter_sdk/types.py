@@ -53,6 +53,7 @@ class AgentQuery(StrictModel):
 
     query: str
     url: str
+    turn_id: str | None = None
     session_token: str | None = None
     role: str | None = None
     history: list[Any] = Field(default_factory=list)
@@ -85,6 +86,7 @@ class DomStepRequest(TypedDict):
     goal: str
     mode: ActMode
     url: str
+    turnId: NotRequired[str]
     state: DomSnapshot
     history: NotRequired[list[DomStepRecord]]
 

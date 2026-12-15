@@ -25,7 +25,7 @@ export type ReportData = {
 }
 
 const FLOW_EVENT_NAMES = new Set(['flow_started', 'flow_completed', 'flow_step_failed', 'flow_abandoned'])
-const DOM_STEP_OPS = new Set(['click', 'input', 'select', 'scroll', 'highlight', 'done', 'fail'])
+const DOM_STEP_OPS = new Set(['click', 'input', 'select', 'scroll', 'find', 'highlight', 'done', 'fail'])
 
 function isQueryEvent(e: Partial<SpotterEvent>): e is QueryEvent {
   return e.type === 'query' && typeof e.query === 'string' && typeof e.responseType === 'string'

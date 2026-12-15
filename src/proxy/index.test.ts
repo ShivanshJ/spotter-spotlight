@@ -360,4 +360,86 @@ describe('createSpotterProxy', () => {
       reply: { op: 'done', message: 'Already dark.' },
     })
   })
+
+  it('logs tool result args, byte size, capped dataPreview, and turnId on multi-round queries', async () => {
+    mockDecision({ type: 'say', message: 'You have 2 orders.' })
+    const bigPayload = { orders: [{ id: 1, note: 'x'.repeat(800) }] }
+    const { event } = await ask({
+      ...question,
+      turnId: '  turn-abc-123  ',
+      observations: [
+        {
+          callId: 'c1',
+          action: 'getOrders',
+          args: { status: 'open', note: 'a'.repeat(600) },
+          ok: true,
+          status: 200,
+          data: bigPayload,
+        },
+        {
+          callId: 'c2',
+          action: 'ping',
+          args: {},
+          ok: false,
+          status: 500,
+          error: 'boom',
+        },
+      ],
+    })
+    expect(event.turnId).toBe('turn-abc-123')
+    expect(event.round).toBe(3)
+    expect(event.toolResults).toHaveLength(2)
+    expect(event.toolResults[0]).toMatchObject({
+      action: 'getOrders',
+      args: { status: 'open', note: expect.any(String) },
+      ok: true,
+      status: 200,
+      bytes: Buffer.byteLength(JSON.stringify(bigPayload), 'utf8'),
+    })
+    expect((event.toolResults[0].args as { note: string }).note.length).toBeLessThanOrEqual(200)
+    expect(event.toolResults[0].dataPreview.length).toBeLessThanOrEqual(500)
+    expect(event.toolResults[1]).toEqual({ action: 'ping', ok: false, status: 500, error: 'boom' })
+  })
+
+  it('logs traceId, turnId, and full reply on dom_step events and turnId on flow events', async () => {
+    const create = vi.fn().mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({ op: 'input', index: 2, text: 'hello', doneAfter: true, message: 'Typed.' }) } }],
+    })
+    vi.mocked(createLLMClient).mockReturnValueOnce({ chat: { completions: { create } } })
+    const onAnalytics = vi.fn()
+    const handler = createSpotterProxy({ config: graph, llm, onAnalytics })
+
+    const stepReq = makeReqRes({
+      type: 'dom_step',
+      goal: 'Type hello',
+      mode: 'do',
+      url: 'https://app.com/form',
+      turnId: 'turn-dom-1',
+      state: { content: '[2]<input name="q">' },
+    })
+    await handler(stepReq.req, stepReq.res)
+    expect(onAnalytics.mock.calls[0][0]).toMatchObject({
+      type: 'dom_step',
+      traceId: expect.any(String),
+      turnId: 'turn-dom-1',
+      op: 'input',
+      index: 2,
+      reply: { op: 'input', index: 2, text: 'hello', doneAfter: true, message: 'Typed.' },
+    })
+
+    const flowReq = makeReqRes({
+      type: 'flow',
+      event: 'flow_step_failed',
+      url: 'https://app.com/form',
+      stepIndex: 0,
+      totalSteps: 1,
+      turnId: 'turn-dom-1',
+    })
+    await handler(flowReq.req, flowReq.res)
+    expect(onAnalytics.mock.calls[1][0]).toMatchObject({
+      type: 'flow',
+      event: 'flow_step_failed',
+      turnId: 'turn-dom-1',
+    })
+  })
 })

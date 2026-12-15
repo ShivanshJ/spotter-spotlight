@@ -27,7 +27,7 @@ export function matchReply(text: string, choices: Choice[]): ReplyMatch {
 
 type NotedTurn = Turn & { notes?: string[] }
 // A request that an API call interrupted by loading another page.
-export type InterruptedTurn = Required<Pick<AgentQuery, 'query' | 'history' | 'observations'>>
+export type InterruptedTurn = Required<Pick<AgentQuery, 'query' | 'history' | 'observations'>> & Pick<AgentQuery, 'turnId'>
 
 // The chat outlives page loads. `note` adds what Spotter did to its next reply in the history, so the
 // agent can build on it; `shown` is the chat as the user saw it, without notes.
@@ -83,5 +83,8 @@ function isNotedTurns(value: unknown): value is NotedTurn[] {
 
 function isInterruptedTurn(value: unknown): value is InterruptedTurn {
   const turn = value as Partial<InterruptedTurn> | null
-  return typeof turn?.query === 'string' && Array.isArray(turn.history) && Array.isArray(turn.observations)
+  return typeof turn?.query === 'string'
+    && Array.isArray(turn.history)
+    && Array.isArray(turn.observations)
+    && (turn.turnId === undefined || typeof turn.turnId === 'string')
 }

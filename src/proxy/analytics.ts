@@ -4,7 +4,15 @@ import type { ActMode, AgentResponse, DomStepReply, Offered } from '../agent/typ
 import type { TokenUsage } from '../llm/client'
 
 export type { TokenUsage }
-export type ToolResultSummary = { action: string; ok: boolean; status: number; error?: string }
+export type ToolResultSummary = {
+  action: string
+  args?: Record<string, unknown>
+  ok: boolean
+  status: number
+  bytes?: number
+  dataPreview?: string
+  error?: string
+}
 
 export type QueryEvent = {
   type: 'query'
@@ -24,6 +32,7 @@ export type QueryEvent = {
   offered?: Offered[]
   error?: string
   traceId?: string
+  turnId?: string
   model?: string
   usage?: TokenUsage
   decision?: unknown
@@ -44,6 +53,7 @@ export type FlowLogEvent = {
   message?: string
   query?: string
   path?: string
+  turnId?: string
   ts?: string
 }
 
@@ -58,6 +68,9 @@ export type DomStepLogEvent = {
   reason?: string
   lastResult?: string
   message?: string
+  reply?: DomStepReply
+  traceId?: string
+  turnId?: string
   latencyMs: number
   model?: string
   usage?: TokenUsage

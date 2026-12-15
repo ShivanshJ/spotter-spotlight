@@ -1,4 +1,5 @@
 import OpenAI from 'openai'
+import { traceContent, withSpan } from '../telemetry'
 
 export const DEFAULT_MODEL = 'gpt-4.1-mini'
 export const DEFAULT_LLM_TIMEOUT_MS = 20_000
@@ -81,7 +82,27 @@ export function createLLMClient(config: LLMClientConfig): ChatClient {
   return Object.assign(client, { timeoutMs })
 }
 
-export async function completeJsonWithUsage(
+export function completeJsonWithUsage(
+  client: ChatClient,
+  request: { model: string; messages: ChatMessage[]; timeoutMs?: number },
+): Promise<JsonCompletionResult> {
+  const attributes = {
+    'gen_ai.operation.name': 'chat',
+    'gen_ai.request.model': request.model,
+    ...(traceContent() ? { 'gen_ai.input.messages': JSON.stringify(request.messages) } : {}),
+  }
+  return withSpan(`chat ${request.model}`, attributes, async span => {
+    const result = await requestJson(client, request)
+    span.setAttributes({
+      ...(result.usage?.promptTokens !== undefined ? { 'gen_ai.usage.input_tokens': result.usage.promptTokens } : {}),
+      ...(result.usage?.completionTokens !== undefined ? { 'gen_ai.usage.output_tokens': result.usage.completionTokens } : {}),
+      ...(traceContent() ? { 'gen_ai.output.messages': JSON.stringify(result.data) } : {}),
+    })
+    return result
+  })
+}
+
+async function requestJson(
   client: ChatClient,
   request: { model: string; messages: ChatMessage[]; timeoutMs?: number },
 ): Promise<JsonCompletionResult> {

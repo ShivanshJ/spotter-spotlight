@@ -35,6 +35,9 @@
   "license": "ISC",
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@opentelemetry/context-async-hooks": "^3.1.2",
+    "@opentelemetry/sdk-trace-base": "^2.12.1",
+    "@sentry/node": "^11.26.0",
     "eslint": "^9.39.5",
     "globals": "^17.14.0",
     "happy-dom": "^21.0.4",
@@ -44,11 +47,20 @@
     "vitest": "^5.1.0"
   },
   "dependencies": {
+    "@opentelemetry/api": "^1.9.1",
     "@page-agent/page-controller": "^1.12.4",
     "openai": "^4.82.0",
     "zod": "^3.24.1"
   },
   "type": "module",
   "sourcemap": true,
-  "types": "dist/index.d.ts"
+  "types": "dist/index.d.ts",
+  "peerDependencies": {
+    "@sentry/node": ">=11"
+  },
+  "peerDependenciesMeta": {
+    "@sentry/node": {
+      "optional": true
+    }
+  }
 }

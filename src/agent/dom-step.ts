@@ -1,4 +1,5 @@
 // Bounded server-side live DOM step planner and validator.
+import { trace } from '@opentelemetry/api'
 import {
   completeJsonWithUsage,
   DEFAULT_MODEL,
@@ -81,13 +82,21 @@ export async function decideDomStep(client: ChatClient, input: DomStepInput): Pr
   if (history.length >= MAX_DOM_STEPS) {
     return { reply: { op: 'fail', message: DOM_STEP_LIMIT_MESSAGE }, latencyMs: Date.now() - started, model }
   }
+  const userMessage = buildUserMessage(input.request)
+  const content = input.request.state.content
+  trace.getActiveSpan()?.setAttributes({
+    'spotter.dom.step': history.length + 1,
+    'spotter.dom.content_chars': content.length,
+    'spotter.dom.truncated': content.length >= MAX_DOM_CONTENT_CHARS,
+    'spotter.prompt.chars': DOM_STEP_PROMPT.length + userMessage.length,
+  })
   try {
     const { data, usage } = await completeJsonWithUsage(client, {
       model,
       timeoutMs: input.timeoutMs,
       messages: [
         { role: 'system', content: DOM_STEP_PROMPT },
-        { role: 'user', content: buildUserMessage(input.request) },
+        { role: 'user', content: userMessage },
       ],
     })
     return {
@@ -107,6 +116,8 @@ export async function decideDomStep(client: ChatClient, input: DomStepInput): Pr
   }
 }
 
+const MAX_TURN_ID_CHARS = 64
+
 export function parseDomStepRequest(raw: unknown): DomStepRequest | null {
   const record = asRecord(raw)
   if (!record || record.type !== 'dom_step') return null
@@ -114,12 +125,14 @@ export function parseDomStepRequest(raw: unknown): DomStepRequest | null {
   const mode = parseMode(record.mode)
   const state = parseSnapshot(record.state)
   if (!goal || !mode || typeof record.url !== 'string' || !state) return null
+  const turnId = cappedText(record.turnId, MAX_TURN_ID_CHARS)
   const history = parseStepHistory(record.history)
   return {
     type: 'dom_step',
     goal,
     mode,
     url: cutText(record.url, CAPS.url),
+    ...(turnId ? { turnId } : {}),
     state,
     ...(history.length > 0 ? { history } : {}),
   }

@@ -11,7 +11,7 @@ from typing import Any, Literal
 from typing_extensions import NotRequired, TypedDict
 
 from .llm_client import TokenUsage
-from .types import ActMode
+from .types import ActMode, DomStepReply
 
 _logger = logging.getLogger("spotter_sdk")
 
@@ -23,8 +23,11 @@ class Offered(TypedDict, total=False):
 
 class ToolResultSummary(TypedDict):
     action: str
+    args: NotRequired[dict[str, Any]]
     ok: bool
     status: int
+    bytes: NotRequired[int]
+    dataPreview: NotRequired[str]
     error: NotRequired[str]
 
 
@@ -48,6 +51,7 @@ class QueryEvent(TypedDict):
     offered: NotRequired[list[Offered]]
     error: NotRequired[str]
     traceId: NotRequired[str]
+    turnId: NotRequired[str]
     model: NotRequired[str]
     usage: NotRequired[TokenUsage]
     decision: NotRequired[Any]
@@ -71,10 +75,11 @@ class FlowLogEvent(TypedDict):
     message: NotRequired[str]
     query: NotRequired[str]
     path: NotRequired[str]
+    turnId: NotRequired[str]
     ts: NotRequired[str]
 
 
-DomStepOp = Literal["click", "input", "select", "scroll", "highlight", "done", "fail"]
+DomStepOp = Literal["click", "input", "select", "scroll", "find", "highlight", "done", "fail"]
 
 
 class DomStepLogEvent(TypedDict):
@@ -90,6 +95,9 @@ class DomStepLogEvent(TypedDict):
     reason: NotRequired[str]
     lastResult: NotRequired[str]
     message: NotRequired[str]
+    reply: NotRequired[DomStepReply]
+    traceId: NotRequired[str]
+    turnId: NotRequired[str]
     latencyMs: int
     model: NotRequired[str]
     usage: NotRequired[TokenUsage]

@@ -1,6 +1,7 @@
 """The one LLM client the agent uses. Mirrors ``src/llm/client.ts``."""
 
 import asyncio
+import json
 import math
 from dataclasses import dataclass
 from typing import Any
@@ -9,6 +10,7 @@ from openai import AsyncOpenAI
 from typing_extensions import TypedDict
 
 from .js_json import parse_js_json
+from .telemetry import trace_content, tracer
 
 DEFAULT_MODEL = "gpt-4.1-mini"
 DEFAULT_LLM_TIMEOUT_MS = 20_000
@@ -146,6 +148,21 @@ def _parse_model_json(content: str) -> Any:
 
 
 async def complete_json_with_usage(client: Any, request: CompletionRequest) -> CompletionResult:
+    attributes: dict[str, Any] = {"gen_ai.operation.name": "chat", "gen_ai.request.model": request.model}
+    if trace_content():
+        attributes["gen_ai.input.messages"] = json.dumps(request.messages)
+    with tracer.start_as_current_span(f"chat {request.model}", attributes=attributes) as span:
+        result = await _request_json(client, request)
+        usage = result.usage or {}
+        for key, value in (("input", "promptTokens"), ("output", "completionTokens")):
+            if value in usage:
+                span.set_attribute(f"gen_ai.usage.{key}_tokens", usage[value])
+        if trace_content():
+            span.set_attribute("gen_ai.output.messages", json.dumps(result.data))
+        return result
+
+
+async def _request_json(client: Any, request: CompletionRequest) -> CompletionResult:
     timeout_ms = _resolve_timeout_ms(client, request.timeout_ms)
     call = client.chat.completions.create(
         model=request.model,

@@ -81,6 +81,8 @@ describe('a step that cannot be found', () => {
       keepalive: true,
     }))
     const sent = JSON.parse(customFetch.mock.calls[0][1].body as string)
+    const queryTurnId = (vi.mocked(sendQuery).mock.calls[0][1] as AgentQuery).turnId
+    expect(typeof queryTurnId).toBe('string')
     expect(sent).toEqual({
       type: 'flow',
       event: 'flow_step_failed',
@@ -92,6 +94,7 @@ describe('a step that cannot be found', () => {
       message: "I couldn't find that on this page, so I can't point to it. My map of the app may be out of date.",
       query: 'take me there',
       path: '/there',
+      turnId: queryTurnId,
     })
   })
 })
@@ -490,7 +493,10 @@ describe('tool call loop', () => {
     expect(customFetch).toHaveBeenNthCalledWith(2, '/api/projects/details/proj_hindenburg', expect.objectContaining({ method: 'GET', credentials: 'include' }))
 
     expect(sendQuery).toHaveBeenCalledTimes(3)
+    const round1 = vi.mocked(sendQuery).mock.calls[0][1] as AgentQuery
     const round2 = vi.mocked(sendQuery).mock.calls[1][1] as AgentQuery
+    expect(typeof round1.turnId).toBe('string')
+    expect(round2.turnId).toBe(round1.turnId)
     expect(round2.query).toBe('details on project Hindenburg')
     expect(round2.history).toEqual([])
     expect(round2.observations).toEqual([
@@ -505,6 +511,7 @@ describe('tool call loop', () => {
     ])
 
     const round3 = vi.mocked(sendQuery).mock.calls[2][1] as AgentQuery
+    expect(round3.turnId).toBe(round1.turnId)
     expect(round3.observations).toHaveLength(2)
     expect(round3.observations?.[1].action).toBe('get_project_details')
     expect(bubbles().join('\n')).not.toContain('proj_hindenburg')
@@ -812,7 +819,8 @@ describe('live DOM act runner', () => {
     expect(bubbles()).toEqual(['switch to dark mode', 'Switching to dark mode...'])
 
     const sent = JSON.parse(customFetch.mock.calls[0][1].body as string) as DomStepRequest
-    expect(sent).toMatchObject({ type: 'dom_step', goal: 'Switch to dark mode', mode: 'do', url: 'https://app.test/' })
+    const queryTurnId = (vi.mocked(sendQuery).mock.calls[0][1] as AgentQuery).turnId
+    expect(sent).toMatchObject({ type: 'dom_step', goal: 'Switch to dark mode', mode: 'do', url: 'https://app.test/', turnId: queryTurnId })
 
     const doneReply: DomStepReply = { op: 'done', message: 'Switched to dark mode.' }
     step1.resolve(jsonResponse(doneReply))

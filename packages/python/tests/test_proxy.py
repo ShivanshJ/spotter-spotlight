@@ -429,3 +429,75 @@ async def test_rejects_invalid_dom_step_payload_without_calling_model(model):
     assert invalid == {"op": "fail", "message": "Invalid dom_step request"}
     client.chat.completions.create.assert_not_called()
     assert events == []
+
+
+async def test_logs_tool_result_args_bytes_preview_and_turn_id(model):
+    model({"type": "say", "message": "You have 2 orders."})
+    big_payload = {"orders": [{"id": 1, "note": "x" * 800}]}
+    _, event = await ask(
+        {
+            **QUESTION,
+            "turnId": "  turn-abc-123  ",
+            "observations": [
+                {
+                    "callId": "c1",
+                    "action": "getOrders",
+                    "args": {"status": "open", "note": "a" * 600},
+                    "ok": True,
+                    "status": 200,
+                    "data": big_payload,
+                },
+                {
+                    "callId": "c2",
+                    "action": "ping",
+                    "args": {},
+                    "ok": False,
+                    "status": 500,
+                    "error": "boom",
+                },
+            ],
+        }
+    )
+    assert event["turnId"] == "turn-abc-123"
+    assert event["round"] == 3
+    assert len(event["toolResults"]) == 2
+    first = event["toolResults"][0]
+    assert first["action"] == "getOrders"
+    assert first["ok"] is True
+    assert first["status"] == 200
+    assert first["args"]["status"] == "open"
+    assert len(first["args"]["note"]) <= 200
+    assert first["bytes"] == len(json.dumps(big_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    assert len(first["dataPreview"]) <= 500
+    assert event["toolResults"][1] == {"action": "ping", "ok": False, "status": 500, "error": "boom"}
+
+
+async def test_logs_trace_id_turn_id_and_reply_on_dom_step_and_turn_id_on_flow(model):
+    model({"op": "input", "index": 2, "text": "hello", "doneAfter": True, "message": "Typed."})
+    events = []
+    handle = create_spotter_proxy(SpotterProxyOptions(config=GRAPH, llm=LLM, on_analytics=events.append))
+    await handle(
+        {
+            "type": "dom_step",
+            "goal": "Type hello",
+            "mode": "do",
+            "url": "https://app.com/form",
+            "turnId": "turn-dom-1",
+            "state": {"content": '[2]<input name="q">'},
+        }
+    )
+    assert isinstance(events[0]["traceId"], str) and events[0]["traceId"]
+    assert events[0]["turnId"] == "turn-dom-1"
+    assert events[0]["reply"] == {"op": "input", "index": 2, "text": "hello", "doneAfter": True, "message": "Typed."}
+
+    await handle(
+        {
+            "type": "flow",
+            "event": "flow_step_failed",
+            "url": "https://app.com/form",
+            "stepIndex": 0,
+            "totalSteps": 1,
+            "turnId": "turn-dom-1",
+        }
+    )
+    assert events[1]["turnId"] == "turn-dom-1"

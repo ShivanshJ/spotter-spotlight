@@ -14,6 +14,7 @@ export type FlowEventPayload = {
   message?: string
   query?: string
   path?: string
+  turnId?: string
 }
 
 export class SpotterRequestError extends Error {

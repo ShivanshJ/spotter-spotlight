@@ -131,6 +131,9 @@ export function formatQueryLog(event: SpotterEvent): string {
 type QueryHandler = { handle: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>; stop: () => void }
 const CONFIG_POLL_MS = 500
 
+// The view shows the error on the question's own line; printing it too would push the view out of place.
+const alreadyInQueryLog = () => {}
+
 // The proxy caches the graph, so a changed config file gets a fresh proxy.
 function createQueryHandler(options: DevOptions): QueryHandler {
   const view = options.quiet ? null : createDebugView()
@@ -139,6 +142,7 @@ function createQueryHandler(options: DevOptions): QueryHandler {
     config: options.configPath,
     llm: options.llm.config,
     onDebug: view ? debug => view.show(debug) : undefined,
+    onError: view ? alreadyInQueryLog : undefined,
     onAnalytics: async event => {
       if (!options.quiet) view?.log(formatQueryLog(event))
       await writeLog?.(event)

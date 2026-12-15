@@ -38,7 +38,16 @@ export type CallRequest = {
   message?: string
 }
 export type CallReply = { type: 'call'; calls: CallRequest[]; message?: string }
-export type ActReply = { type: 'act'; path: string; goal: string; mode: ActMode; message: string; breadcrumb: string[] }
+export type ActReply = {
+  type: 'act'
+  path: string
+  pattern?: string
+  graphVersion?: string
+  goal: string
+  mode: ActMode
+  message: string
+  breadcrumb: string[]
+}
 export type ToolObservation = {
   callId: string
   action: string
@@ -64,6 +73,7 @@ export type AgentResponse =
 export type AgentQuery = {
   query: string
   url: string
+  turnId?: string
   sessionToken?: string
   role?: string
   history?: Turn[]
@@ -93,6 +103,7 @@ export type DomStepRequest = {
   goal: string
   mode: ActMode
   url: string
+  turnId?: string
   state: DomSnapshot
   history?: DomStepRecord[]
 }

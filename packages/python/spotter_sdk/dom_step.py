@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from opentelemetry import trace
 from typing_extensions import NotRequired, TypedDict
 
 from .llm_client import DEFAULT_MODEL, CompletionRequest, TokenUsage, complete_json_with_usage
@@ -176,6 +177,9 @@ def _parse_step_history(raw: Any) -> list[DomStepRecord]:
     return valid[:MAX_DOM_STEPS]
 
 
+_MAX_TURN_ID_CHARS = 64
+
+
 def parse_dom_step_request(raw: Any) -> DomStepRequest | None:
     if not isinstance(raw, dict) or raw.get("type") != "dom_step":
         return None
@@ -192,6 +196,9 @@ def parse_dom_step_request(raw: Any) -> DomStepRequest | None:
         "url": cut_text(url, _MAX_URL_CHARS),
         "state": state,
     }
+    turn_id = _capped_text(raw.get("turnId"), _MAX_TURN_ID_CHARS)
+    if turn_id:
+        parsed["turnId"] = turn_id
     history = _parse_step_history(raw.get("history"))
     if history:
         parsed["history"] = history
@@ -368,14 +375,20 @@ async def decide_dom_step(client: Any, input_data: DomStepInput) -> DomStepAnswe
             "latencyMs": round((time.monotonic() - started) * 1000),
             "model": model,
         }
+    messages = _build_messages(input_data.request)
+    content = input_data.request["state"]["content"]
+    trace.get_current_span().set_attributes(
+        {
+            "spotter.dom.step": len(history) + 1,
+            "spotter.dom.content_chars": len(content),
+            "spotter.dom.truncated": len(content) >= MAX_DOM_CONTENT_CHARS,
+            "spotter.prompt.chars": sum(len(message["content"]) for message in messages),
+        }
+    )
     try:
         result = await complete_json_with_usage(
             client,
-            CompletionRequest(
-                model=model,
-                messages=_build_messages(input_data.request),
-                timeout_ms=input_data.timeout_ms,
-            ),
+            CompletionRequest(model=model, messages=messages, timeout_ms=input_data.timeout_ms),
         )
         answer: DomStepAnswer = {
             "reply": parse_dom_step_reply(result.data),

@@ -27,9 +27,16 @@ function toolResultMatch(message: Message): RegExpExecArray | null {
   return message.role === 'user' && typeof message.content === 'string' ? TOOL_RESULT.exec(message.content) : null
 }
 
+function parsePrettyJson(payload: string): string {
+  try {
+    return JSON.stringify(JSON.parse(payload), null, 2)
+  } catch {
+    return payload
+  }
+}
+
 function prettyPayload(payload: string): string {
-  let text = payload
-  try { text = JSON.stringify(JSON.parse(payload), null, 2) } catch { /* shown as sent */ }
+  const text = parsePrettyJson(payload)
   const lines = text.split('\n')
   return lines.length <= MAX_TOOL_RESULT_LINES
     ? text
