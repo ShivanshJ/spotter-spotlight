@@ -16,6 +16,7 @@ from .model import AgentCallResult, AgentRequest, MapSearch, ask_agent_detailed
 from .prompt import build_agent_prompt
 from .respond import RespondContext, respond
 from .retrieve import MapSliceOptions, build_map_slice, build_site_map, retrieve_graph_slice, serialize_map_slice
+from .telemetry import tracer
 from .text import cut_text
 from .types import MAX_MAP_SEARCHES, MAX_TOOL_ROUNDS, MAX_TURNS, ActionManifest, ToolObservation, Turn
 from .view import build_view
@@ -167,12 +168,27 @@ async def answer_message(client: Any, graph: Graph, request: AgentInput) -> dict
     model = request.model or DEFAULT_MODEL
     view = build_view(graph, request.url, request.allow)
     actions = runnable_actions(view, request.actions)
-    graph_slice = build_map_slice(
-        view,
-        actions,
-        MapSliceOptions(query=request.query, history=request.history, observations=request.observations),
-    )
-    system = build_agent_prompt(build_site_map(view, actions), serialize_map_slice(graph_slice))
+    with tracer.start_as_current_span("spotter.retrieve") as span:
+        graph_slice = build_map_slice(
+            view,
+            actions,
+            MapSliceOptions(query=request.query, history=request.history, observations=request.observations),
+        )
+        system = build_agent_prompt(
+            build_site_map(view, actions),
+            serialize_map_slice(graph_slice),
+            graph_slice.get("current"),
+        )
+        span.set_attributes(
+            {
+                "spotter.map.pages": len(graph_slice["pages"]),
+                "spotter.map.pages_total": len(view.graph.pages),
+                "spotter.map.surfaces": len(graph_slice["surfaces"]),
+                "spotter.map.actions": len(graph_slice["actions"]),
+                "spotter.map.actions_total": len(actions),
+                "spotter.prompt.chars": len(system),
+            }
+        )
     agent_request = AgentRequest(
         model=model,
         system=system,

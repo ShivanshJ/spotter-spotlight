@@ -61,3 +61,18 @@ def test_act_defaults_mode_caps_goal_and_validates_fields():
     assert choose["choices"] == [
         {"type": "act", "page": "/rules", "goal": "Toggle theme", "mode": "do", "label": "Toggle theme"}
     ]
+
+
+def test_choices_without_type_are_inferred_from_their_fields():
+    choose = parse_decision(
+        {
+            "type": "choose",
+            "message": "Which page?",
+            "choices": [
+                {"label": "Metrics", "page": "/metrics"},
+                {"label": "Run", "action": "run_it"},
+                {"label": "Toggle", "page": "/rules", "goal": "Toggle theme"},
+            ],
+        }
+    )
+    assert [c["type"] for c in choose["choices"]] == ["go", "do", "act"]

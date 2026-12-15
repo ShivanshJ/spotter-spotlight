@@ -64,6 +64,12 @@ function sayOf(raw: Raw): Decision | undefined {
   return message ? { type: 'say', message } : undefined
 }
 
+function choiceKindOf(raw: Raw): unknown {
+  if (raw.type) return raw.type
+  if (raw.action) return 'do'
+  return raw.goal ? 'act' : 'go'
+}
+
 function searchOf(raw: Raw): Decision | undefined {
   const query = text(raw.query)
   return query ? { type: 'search', query: cutText(query, MAX_SEARCH) } : undefined
@@ -72,9 +78,10 @@ function searchOf(raw: Raw): Decision | undefined {
 function choiceOf(raw: unknown): ChoiceDecision | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const r = raw as Raw
-  if (r.type === 'go') return goOf(r)
-  if (r.type === 'do') return doOf(r)
-  return r.type === 'act' ? actOf(r) : undefined
+  const kind = choiceKindOf(r)
+  if (kind === 'go') return goOf(r)
+  if (kind === 'do') return doOf(r)
+  return kind === 'act' ? actOf(r) : undefined
 }
 
 function chooseOf(raw: Raw): Decision {

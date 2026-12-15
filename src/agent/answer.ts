@@ -9,6 +9,7 @@ import { respond, type Responded } from './respond'
 import { buildMapSlice, buildSiteMap, retrieveGraphSlice, serializeMapSlice } from './retrieve'
 import { cutText } from './text'
 import { MAX_MAP_SEARCHES, MAX_TOOL_ROUNDS, MAX_TURNS, type ActionManifest, type ToolObservation, type Turn } from './types'
+import { withSpan } from '../telemetry'
 import { buildView } from './view'
 
 const MAX_TURN_CHARS = 2000
@@ -49,8 +50,19 @@ export async function answerMessage(client: ChatClient, graph: Graph, input: Age
   const actions = runnableActions(view, input.actions)
   const history = input.history ?? []
   const observations = input.observations ?? []
-  const slice = buildMapSlice(view, actions, { query: input.query, history, observations })
-  const system = buildAgentPrompt(buildSiteMap(view, actions), serializeMapSlice(slice))
+  const system = await withSpan('spotter.retrieve', {}, async span => {
+    const slice = buildMapSlice(view, actions, { query: input.query, history, observations })
+    const prompt = buildAgentPrompt(buildSiteMap(view, actions), serializeMapSlice(slice), slice.current)
+    span.setAttributes({
+      'spotter.map.pages': slice.pages.length,
+      'spotter.map.pages_total': view.graph.pages.length,
+      'spotter.map.surfaces': slice.surfaces.length,
+      'spotter.map.actions': slice.actions.length,
+      'spotter.map.actions_total': actions.length,
+      'spotter.prompt.chars': prompt.length,
+    })
+    return prompt
+  })
   const searchMap = (query: string) => {
     const found = retrieveGraphSlice(view, actions, [query])
     return found && serializeMapSlice(found)

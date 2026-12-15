@@ -88,10 +88,18 @@ def _search_of(raw: dict[str, Any]) -> Decision | None:
     return {"type": "search", "query": cut_text(query, _MAX_SEARCH)} if query else None
 
 
+def _choice_kind_of(raw: dict[str, Any]) -> Any:
+    if raw.get("type"):
+        return raw["type"]
+    if raw.get("action"):
+        return "do"
+    return "act" if raw.get("goal") else "go"
+
+
 def _choice_of(raw: Any) -> Decision | None:
     if not isinstance(raw, dict):
         return None
-    kind = raw.get("type")
+    kind = _choice_kind_of(raw)
     if kind == "go":
         return _go_of(raw)
     if kind == "do":

@@ -67,6 +67,11 @@ describe('prompt conformance', () => {
   it('matches agent-prompt.txt', () => {
     expect(buildAgentPrompt('- /a: A', '{}')).toBe(readConformanceText('agent-prompt.txt'))
   })
+
+  it('states the current page plainly between the site map and app map', () => {
+    const prompt = buildAgentPrompt('- /rules: Rules', '{}', { path: '/rules', title: 'Rules' })
+    expect(prompt).toContain('Site map:\n- /rules: Rules\n\nUser is on: /rules ("Rules")\n\nApp map:\n{}')
+  })
 })
 
 describe('decision conformance', () => {

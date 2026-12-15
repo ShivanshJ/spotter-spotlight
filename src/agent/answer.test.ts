@@ -132,7 +132,7 @@ describe('answerMessage', () => {
     const sys2 = systemOf(second.create)
     expect(sys1).not.toContain('s0_btn')
     expect(sys1).toContain('"/section-0"')
-    expect(sys1.split(',"current":')[0]).toBe(sys2.split(',"current":')[0])
+    expect(sys1.split('\nUser is on:')[0]).toBe(sys2.split('\nUser is on:')[0])
   })
   it('falls back to the last user turn in history when a follow-up query has no lexical hits', async () => {
     const { create, client } = fakeClient(goBilling)

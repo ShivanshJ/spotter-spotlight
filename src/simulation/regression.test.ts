@@ -842,18 +842,16 @@ describe('Tanagram real-world map & routing regressions (docs/map_cases.md)', ()
     app.ask('hello there')
     await vi.waitFor(() => expect(events).toHaveLength(2))
 
-    const marker = ',"current":'
+    const marker = '\nUser is on:'
     const rulesParts = prompts[0].split(marker)
     const metricsParts = prompts[1].split(marker)
 
     expect(rulesParts).toHaveLength(2)
     expect(metricsParts).toHaveLength(2)
-    expect(rulesParts[1].includes('\n')).toBe(false)
-    expect(metricsParts[1].includes('\n')).toBe(false)
 
     expect(rulesParts[0]).toBe(metricsParts[0])
-    expect(rulesParts[1]).toContain('"/rules"')
-    expect(metricsParts[1]).toContain('"/metrics"')
+    expect(rulesParts[1]).toContain('/rules')
+    expect(metricsParts[1]).toContain('/metrics')
     expect(rulesParts[1]).not.toBe(metricsParts[1])
   })
 })
