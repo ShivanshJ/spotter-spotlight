@@ -50,7 +50,7 @@ const UNREACHABLE = "Couldn't reach Spotter. Check your connection."
 const DEFAULT_DONE_MESSAGE = 'Done.'
 
 // `recovery` is the live UI attempt at a step the flow could not do.
-type ActiveFlow = { query?: string; path?: string; recovery?: Promise<void> }
+type ActiveFlow = { query?: string; path?: string; turnId?: string; recovery?: Promise<void> }
 type LastDomStep = { reply: DomStepReply | null }
 
 interface Instance {
@@ -112,6 +112,7 @@ type FlowRecoveryTarget = {
   goal: string
   path: string
   mode: FlowMode
+  turnId?: string
   lastDomStep: LastDomStep
 }
 
@@ -121,9 +122,9 @@ function readLastDomStep(slot: LastDomStep): DomStepReply | null {
 }
 
 async function recoverFlowWithDom(target: FlowRecoveryTarget): Promise<void> {
-  const { domRunner, say, goal, path, mode, lastDomStep } = target
+  const { domRunner, say, goal, path, mode, turnId, lastDomStep } = target
   lastDomStep.reply = null
-  const outcome = await domRunner.start({ goal, mode: mode === 'guided' ? 'locate' : 'do', path })
+  const outcome = await domRunner.start({ goal, mode: mode === 'guided' ? 'locate' : 'do', path, ...(turnId ? { turnId } : {}) })
   if (!outcome) return
   if (outcome.ok) {
     say(outcome.message)
@@ -163,6 +164,7 @@ function handleFlowStepFailed(
       message: STEP_NOT_FOUND,
       ...(failedQuery ? { query: failedQuery } : {}),
       ...(activeFlow.path ? { path: activeFlow.path } : {}),
+      ...(activeFlow.turnId ? { turnId: activeFlow.turnId } : {}),
     },
     options.fetch,
   )
@@ -177,6 +179,7 @@ function handleFlowStepFailed(
     goal: latestRequest(),
     path: currentPathname(env.location.href) || '/',
     mode,
+    turnId: activeFlow.turnId,
     lastDomStep,
   })
 }
@@ -209,6 +212,7 @@ function buildRunner(
       if (event.type !== 'flow_started') {
         activeFlow.query = undefined
         activeFlow.path = undefined
+        activeFlow.turnId = undefined
       }
       report(event)
     },
@@ -299,10 +303,11 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       : sendQuery(options.proxyUrl, body)
   }
 
-  function buildQuery(text: string, history: Turn[]): AgentQuery {
+  function buildQuery(text: string, history: Turn[], turnId = newTurnId()): AgentQuery {
     return {
       query: text,
       url: location.href,
+      turnId,
       sessionToken: options.sessionToken?.(),
       role: options.role,
       history,
@@ -327,17 +332,24 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     say(outcome.message)
   }
 
-  async function runAct(response: ActReply): Promise<void> {
+  async function runAct(response: ActReply, turnId?: string): Promise<void> {
     runner.cancel()
     navigator.clear()
     conversation.note(`tried to act on ${response.path} in mode ${response.mode}: ${response.goal}`)
     say(response.message)
     ui.showWorking(workingLabel(response.goal))
-    const outcome = await domRunner.start({ path: response.path, goal: response.goal, mode: response.mode })
+    const outcome = await domRunner.start({
+      path: response.path,
+      ...(response.pattern ? { pattern: response.pattern } : {}),
+      ...(response.graphVersion ? { graphVersion: response.graphVersion } : {}),
+      goal: response.goal,
+      mode: response.mode,
+      ...(turnId ? { turnId } : {}),
+    })
     finishAct(outcome, response.message)
   }
 
-  async function runNavigate(response: NavigateReply, query: string): Promise<void> {
+  async function runNavigate(response: NavigateReply, query: string, turnId?: string): Promise<void> {
     const mode = options.mode ?? 'auto'
     domRunner.cancel()
     runner.cancel()
@@ -345,6 +357,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     say(response.message)
     activeFlow.query = query
     activeFlow.path = response.path
+    activeFlow.turnId = turnId
     activeFlow.recovery = undefined
     const finished = runner.start(response.steps)
     if (mode === 'guided') return
@@ -353,14 +366,14 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
     await activeFlow.recovery
   }
 
-  async function handleNonCall(response: NonCallResponse, query: string): Promise<void> {
+  async function handleNonCall(response: NonCallResponse, query: string, turnId?: string): Promise<void> {
     switch (response.type) {
-      case 'navigate': return runNavigate(response, query)
+      case 'navigate': return runNavigate(response, query, turnId)
       case 'run':
         conversation.note(`tried to do ${response.action} ${JSON.stringify(response.args)}`)
         say(await registry.run(response.action, response.args))
         return
-      case 'act': return runAct(response)
+      case 'act': return runAct(response, turnId)
       case 'offer': return offer(response.message, response.choices)
       case 'answer': return say(response.message)
       case 'unhandled': return unhandled(response.message, query)
@@ -384,7 +397,12 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       observations.push(...batch)
       const post = afterAction(current, batch)
       if (post) {
-        conversation.interrupt({ query: baseQuery.query, history: baseQuery.history ?? [], observations })
+        conversation.interrupt({
+          query: baseQuery.query,
+          history: baseQuery.history ?? [],
+          observations,
+          ...(baseQuery.turnId ? { turnId: baseQuery.turnId } : {}),
+        })
         say(post.message)
         triggerAfter(location, post.after)
         return
@@ -394,12 +412,12 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
       current = await queryProxy({ ...baseQuery, observations: [...observations] })
     }
 
-    await handleNonCall(current, baseQuery.query)
+    await handleNonCall(current, baseQuery.query, baseQuery.turnId)
   }
 
   async function dispatch(response: AgentResponse, query: AgentQuery): Promise<void> {
     if (response.type === 'call') return runCallLoop(response, query)
-    return handleNonCall(response, query.query)
+    return handleNonCall(response, query.query, query.turnId)
   }
 
   async function perform(reply: Reply, query: AgentQuery): Promise<void> {
@@ -443,7 +461,7 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   async function resume(): Promise<void> {
     const turn = conversation.takeInterrupted()
     if (!turn) return
-    const query = { ...buildQuery(turn.query, turn.history), observations: turn.observations }
+    const query = { ...buildQuery(turn.query, turn.history, turn.turnId), observations: turn.observations }
     ui.showWorking()
     try {
       const response = await queryProxy(query)
@@ -476,6 +494,12 @@ function createChat(instance: Instance, options: SpotterInitOptions, registry: A
   }
 
   return { submit, resume }
+}
+
+function newTurnId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
 }
 
 function workingLabel(detail: string | undefined): string {

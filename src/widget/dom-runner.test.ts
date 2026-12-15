@@ -6,6 +6,7 @@ import {
   type DomGoal,
   type DomRunnerDeps,
 } from './dom-runner'
+import { createDomCache } from './dom-cache'
 import type { DomDriver } from './dom-adapter'
 import {
   MAX_DOM_STEPS,
@@ -722,5 +723,191 @@ describe('DomRunner state feedback and doneAfter', () => {
 
     expect(outcome).toEqual({ ok: true, message: 'Opened the Add Rule modal.' })
     expect(h.sendStep).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('replay cache and control diffs', () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  function setupThemeDom() {
+    document.body.innerHTML = `<button id="profile-btn">Account</button><div id="menu"></div>`
+    const profileBtn = document.getElementById('profile-btn')!
+    const menu = document.getElementById('menu')!
+    let darkClicks = 0
+    const openMenu = () => {
+      menu.innerHTML = '<button id="dark-btn" role="radio" aria-checked="false">Dark</button>'
+      const darkBtn = document.getElementById('dark-btn')!
+      darkBtn.addEventListener('click', () => {
+        darkClicks += 1
+        darkBtn.setAttribute('aria-checked', 'true')
+      })
+    }
+    profileBtn.addEventListener('click', openMenu)
+    const snapshotContent = () => {
+      const darkBtn = document.getElementById('dark-btn')
+      if (!darkBtn) return '[0]<button>Account</button>'
+      return `[0]<button>Account</button>\n[1]<button role=radio aria-checked=${darkBtn.getAttribute('aria-checked')}>${darkBtn.textContent}</button>`
+    }
+    const driver = fakeDriver()
+    driver.snapshot.mockImplementation(async () => makeSnapshot(snapshotContent()))
+    driver.getElement.mockImplementation((index: number) => {
+      if (index === 0) return document.getElementById('profile-btn')
+      if (index === 1) return document.getElementById('dark-btn')
+      return null
+    })
+    driver.click.mockImplementation(async (index: number) => {
+      const el = driver.getElement(index)
+      el?.click()
+      return `Clicked [${index}]`
+    })
+    return { driver, menu, getDarkClicks: () => darkClicks }
+  }
+
+  it('replays a repeated act run with zero model calls after succeeding twice', async () => {
+    const cacheStorage = memoryStorage()
+    const cache = createDomCache({ storage: cacheStorage })
+    const { driver, menu, getDarkClicks } = setupThemeDom()
+    const sendStep = vi.fn<DomRunnerDeps['sendStep']>()
+    const loc = { href: 'https://app.test/policies/42', assign: vi.fn() }
+    const runner = createDomRunner({
+      createDriver: () => driver,
+      sendStep,
+      highlightElement: vi.fn(),
+      location: loc,
+      mode: 'auto',
+      storage: memoryStorage(),
+      cache,
+      settleMs: 0,
+    })
+
+    for (let run = 0; run < 2; run++) {
+      menu.innerHTML = ''
+      sendStep
+        .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Open account menu' })
+        .mockResolvedValueOnce({ op: 'click', index: 1, reason: 'Select dark mode', doneAfter: true, message: 'Switched to dark mode.' })
+      const outcome = await runner.start({ path: '/policies/42', pattern: '/policies/:id', graphVersion: 'v1', goal: 'switch to dark mode', mode: 'do' })
+      expect(outcome).toEqual({ ok: true, message: 'Switched to dark mode.' })
+    }
+    expect(sendStep).toHaveBeenCalledTimes(4)
+    expect(getDarkClicks()).toBe(2)
+
+    menu.innerHTML = ''
+    loc.href = 'https://app.test/policies/99'
+    sendStep.mockClear()
+    const replayed = await runner.start({ path: '/policies/99', pattern: '/policies/:id', graphVersion: 'v1', goal: 'Switch to dark mode', mode: 'do' })
+    expect(replayed).toEqual({ ok: true, message: 'Switched to dark mode.' })
+    expect(sendStep).not.toHaveBeenCalled()
+    expect(getDarkClicks()).toBe(3)
+
+    menu.innerHTML = ''
+    sendStep
+      .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Open account menu' })
+      .mockResolvedValueOnce({ op: 'click', index: 1, reason: 'Select dark mode', doneAfter: true, message: 'Switched to dark mode.' })
+    await runner.start({ path: '/policies/99', pattern: '/policies/:id', graphVersion: 'v2', goal: 'switch to dark mode', mode: 'do' })
+    expect(sendStep).toHaveBeenCalledTimes(2)
+  })
+
+  it('self-heals mid-replay by handing completed steps to the live agent without restarting', async () => {
+    const cacheStorage = memoryStorage()
+    const cache = createDomCache({ storage: cacheStorage })
+    const { driver, menu } = setupThemeDom()
+    const sendStep = vi.fn<DomRunnerDeps['sendStep']>()
+    const runner = createDomRunner({
+      createDriver: () => driver,
+      sendStep,
+      highlightElement: vi.fn(),
+      location: { href: 'https://app.test/rules', assign: vi.fn() },
+      mode: 'auto',
+      storage: memoryStorage(),
+      cache,
+      settleMs: 0,
+    })
+
+    for (let run = 0; run < 2; run++) {
+      menu.innerHTML = ''
+      sendStep
+        .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Open account menu' })
+        .mockResolvedValueOnce({ op: 'click', index: 1, reason: 'Select dark mode', doneAfter: true, message: 'Switched to dark mode.' })
+      await runner.start({ path: '/rules', goal: 'switch to dark mode', mode: 'do' })
+    }
+
+    menu.innerHTML = ''
+    const profileBtn = document.getElementById('profile-btn')!
+    const clone = profileBtn.cloneNode(true) as HTMLElement
+    profileBtn.replaceWith(clone)
+    clone.addEventListener('click', () => {
+      menu.innerHTML = '<button id="dark-btn" role="radio" aria-checked="false">Night</button>'
+      document.getElementById('dark-btn')!.addEventListener('click', e => {
+        ;(e.currentTarget as HTMLElement).setAttribute('aria-checked', 'true')
+      })
+    })
+
+    sendStep.mockClear()
+    sendStep.mockResolvedValueOnce({
+      op: 'click',
+      index: 1,
+      reason: 'Select night mode',
+      doneAfter: true,
+      message: 'Switched to night mode.',
+    })
+    const outcome = await runner.start({ path: '/rules', goal: 'switch to dark mode', mode: 'do' })
+    expect(outcome).toEqual({ ok: true, message: 'Switched to night mode.' })
+    expect(sendStep).toHaveBeenCalledTimes(1)
+    expect(sendStep.mock.calls[0][0].history).toHaveLength(1)
+    expect(sendStep.mock.calls[0][0].history?.[0].result).toContain('Replayed click')
+  })
+
+  it('skips caching runs that include input steps', async () => {
+    document.body.innerHTML = `<input id="rule-name" aria-label="Rule name" /><button id="save-btn">Save</button>`
+    const inputEl = document.getElementById('rule-name') as HTMLInputElement
+    const saveBtn = document.getElementById('save-btn')!
+    const driver = fakeDriver({ 0: inputEl, 1: saveBtn })
+    driver.snapshot.mockResolvedValue(makeSnapshot('[0]<input>Rule name</input>\n[1]<button>Save</button>'))
+    const cache = createDomCache({ storage: memoryStorage() })
+    const sendStep = vi.fn<DomRunnerDeps['sendStep']>()
+    const runner = createDomRunner({
+      createDriver: () => driver,
+      sendStep,
+      highlightElement: vi.fn(),
+      location: { href: 'https://app.test/rules', assign: vi.fn() },
+      mode: 'auto',
+      storage: memoryStorage(),
+      cache,
+      settleMs: 0,
+    })
+
+    for (let run = 0; run < 3; run++) {
+      sendStep
+        .mockResolvedValueOnce({ op: 'input', index: 0, text: `Rule ${run}`, reason: 'Type name' })
+        .mockResolvedValueOnce({ op: 'click', index: 1, reason: 'Save' })
+        .mockResolvedValueOnce({ op: 'done', message: 'Saved.' })
+      await runner.start({ path: '/rules', goal: 'create a rule', mode: 'do' })
+    }
+    expect(sendStep).toHaveBeenCalledTimes(9)
+  })
+
+  it('sends only changed controls on step 2+ for large snapshots', async () => {
+    const h = build()
+    const filler = Array.from({ length: 60 }, (_, i) => `[${i}]<button>Row action item number ${i}</button>`).join('\n')
+    const afterOpen = `${filler}\n[60]<button role=radio>Light</button>\n[61]<button role=radio>Dark</button>`
+    h.driver.snapshot
+      .mockResolvedValueOnce(makeSnapshot(filler))
+      .mockResolvedValueOnce(makeSnapshot(afterOpen))
+    h.sendStep
+      .mockResolvedValueOnce({ op: 'click', index: 0, reason: 'Open menu' })
+      .mockResolvedValueOnce({ op: 'done', message: 'Done.' })
+
+    await h.runner.start({ path: '/dashboard', goal: 'switch to dark mode', mode: 'do' })
+
+    expect(h.sendStep).toHaveBeenCalledTimes(2)
+    expect(h.sendStep.mock.calls[0][0].state.content).toBe(filler)
+    const step2Content = h.sendStep.mock.calls[1][0].state.content
+    expect(step2Content).toContain('Changed controls since last step')
+    expect(step2Content).toContain('[60]<button role=radio>Light</button>')
+    expect(step2Content).toContain('[61]<button role=radio>Dark</button>')
+    expect(step2Content).not.toContain('Row action item number 10')
+    expect(step2Content.length).toBeLessThan(afterOpen.length / 4)
   })
 })

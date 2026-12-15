@@ -11,7 +11,9 @@ import {
   type DomStepRequest,
 } from '../agent/types'
 import type { DomDriver } from './dom-adapter'
+import { createDomCache, domCacheKey, type CachedDomRun, type CachedDomStep, type DomCache } from './dom-cache'
 import type { FlowLocation, FlowMode } from './flow-runner'
+import { locateAll, selectorForElement } from './locate'
 
 export const DOM_GOAL_STORAGE_KEY = 'spotter:dom-goal'
 export { MAX_DOM_CONTENT_CHARS }
@@ -23,6 +25,8 @@ const MAX_RESULT_CHARS = 300
 const MAX_GOAL_AGE_MS = 5 * 60 * 1000
 const DEFAULT_SETTLE_MS = 150
 const MAX_LOAD_CHECKS = 20
+const MIN_DIFF_SNAPSHOT_CHARS = 1500
+const MAX_DIFF_RATIO = 0.6
 const PAGE_LOADED_RESULT = 'The page loaded again after this step.'
 const STEP_LIMIT_MESSAGE = 'Reached the maximum number of UI steps for this request.'
 const INVALID_PATH_MESSAGE = 'Invalid target path.'
@@ -32,7 +36,16 @@ const MAX_REPORTED_CONTROLS = 5
 const STATE_ATTRS = ['aria-checked', 'aria-selected', 'aria-pressed', 'aria-expanded'] as const
 
 // `history` is there once the task is under way, so a page load in the middle picks up at the same step.
-export type DomGoal = { path: string; goal: string; mode: ActMode; startedAt: number; history?: DomStepRecord[] }
+export type DomGoal = {
+  path: string
+  pattern?: string
+  graphVersion?: string
+  goal: string
+  mode: ActMode
+  startedAt: number
+  turnId?: string
+  history?: DomStepRecord[]
+}
 export type DomRunnerOutcome = { ok: boolean; message: string; highlighted?: boolean }
 export type DomStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
@@ -44,6 +57,7 @@ export interface DomRunnerDeps {
   mode: FlowMode
   now?: () => number
   storage?: DomStorage
+  cache?: DomCache
   settleMs?: number
   onStep?: (step: DomStepReply) => void
 }
@@ -62,9 +76,11 @@ type ActionOutcome = {
   record: DomStepRecord
   beforeState?: ElementState
   target?: HTMLElement
+  selector?: string | null
 }
 
 type StepExecution = ActionOutcome | { ok: false; message: string }
+type PriorStepSnapshot = { content: string; url: string; op?: ActionStep['op'] }
 
 interface ActiveRun {
   cancelled: boolean
@@ -76,6 +92,7 @@ interface ActiveRun {
 export function createDomRunner(deps: DomRunnerDeps): DomRunner {
   const now = deps.now ?? (() => Date.now())
   const settleMs = deps.settleMs ?? DEFAULT_SETTLE_MS
+  const cache = deps.cache ?? createDomCache({ now })
   let current: ActiveRun | null = null
 
   function abortCurrent(): void {
@@ -100,28 +117,64 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
     current = run
     const mode = effectiveMode(deps.mode, goal.mode)
     const history = [...(goal.history ?? [])]
+    const canCache = mode === 'do' && !goal.history?.length
+    const cacheKey = canCache
+      ? domCacheKey({ pattern: goal.pattern ?? goal.path, goal: goal.goal, graphVersion: goal.graphVersion })
+      : null
+    const recordedSteps: CachedDomStep[] = []
+    let cacheable = canCache
 
     try {
       let cachedState: DomSnapshot | null = await firstSnapshot(run)
+      if (run.cancelled) return null
+
+      if (cacheKey) {
+        const entry = cache.lookup(cacheKey)
+        if (entry) {
+          const replayed = await replayCachedRun(run, entry, {
+            location: deps.location,
+            settleMs,
+            initialSnapshot: cachedState,
+          })
+          if (replayed.cancelled) return null
+          if (replayed.completed) {
+            cache.record(cacheKey, { steps: entry.steps, message: entry.message })
+            return { ok: true, message: entry.message }
+          }
+          cache.invalidate(cacheKey)
+          history.push(...replayed.history)
+          cachedState = replayed.nextSnapshot
+          cacheable = false
+        }
+      }
+
+      let lastSent: PriorStepSnapshot | null = null
       for (let step = history.length; step < MAX_DOM_STEPS; step++) {
         const state = cachedState ?? (await run.driver.snapshot())
         cachedState = null
         if (run.cancelled) return null
         const beforeUrl = deps.location.href
+        const outgoingState = snapshotForStep(state, beforeUrl, lastSent)
 
         const reply = await deps.sendStep({
           type: 'dom_step',
           goal: goal.goal,
           mode,
           url: capText(beforeUrl, MAX_URL_CHARS),
-          state: capSnapshot(state),
+          ...(goal.turnId ? { turnId: goal.turnId } : {}),
+          state: capSnapshot(outgoingState),
           ...(history.length > 0 ? { history: history.map(capRecord) } : {}),
         })
         if (run.cancelled) return null
         attempt(() => deps.onStep?.(reply), undefined)
 
         const terminal = resolveTerminalReply(run.driver, deps.highlightElement, { reply, mode, goal: goal.goal })
-        if (terminal) return terminal
+        if (terminal) {
+          if (cacheKey && cacheable && terminal.ok && reply.op === 'done' && recordedSteps.length > 0) {
+            cache.record(cacheKey, { steps: recordedSteps, message: terminal.message })
+          }
+          return terminal
+        }
 
         const actionReply = reply as ActionStep
         saveGoal(deps.storage, { ...goal, history: [...history, stepRecord(actionReply, PAGE_LOADED_RESULT)] })
@@ -138,7 +191,14 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
           settleMs,
           isLastStep: step === MAX_DOM_STEPS - 1,
         })
-        if (settled.done !== undefined) return settled.done
+        cacheable = recordStepForCache({ cacheable, reply: actionReply, outcome, appeared: settled.appeared, steps: recordedSteps })
+        if (settled.done !== undefined) {
+          if (cacheKey && cacheable && settled.done?.ok && recordedSteps.length > 0) {
+            cache.record(cacheKey, { steps: recordedSteps, message: settled.done.message })
+          }
+          return settled.done
+        }
+        lastSent = { content: state.content, url: beforeUrl, op: actionReply.op }
         cachedState = settled.nextSnapshot
         history.push(outcome.record)
       }
@@ -189,6 +249,115 @@ export function createDomRunner(deps: DomRunnerDeps): DomRunner {
   }
 }
 
+type ReplayResult =
+  | { cancelled: true }
+  | { cancelled?: false; completed: true }
+  | { cancelled?: false; completed: false; history: DomStepRecord[]; nextSnapshot: DomSnapshot }
+
+async function replayCachedRun(
+  run: ActiveRun,
+  entry: CachedDomRun,
+  ctx: { location: FlowLocation; settleMs: number; initialSnapshot: DomSnapshot },
+): Promise<ReplayResult> {
+  const history: DomStepRecord[] = []
+  let prevState = ctx.initialSnapshot
+  for (const step of entry.steps) {
+    const matches = locateAll(step.selector)
+    if (matches.length !== 1) return { completed: false, history, nextSnapshot: prevState }
+    const el = matches[0]
+    if (isDisabledElement(el)) return { completed: false, history, nextSnapshot: prevState }
+    const beforeElState = readElementState(el)
+    const beforeUrl = ctx.location.href
+    if (!applyCachedAction(el, step)) return { completed: false, history, nextSnapshot: prevState }
+    await waitToSettle(run, ctx.settleMs)
+    if (run.cancelled) return { cancelled: true }
+    const afterState = await run.driver.snapshot()
+    if (run.cancelled) return { cancelled: true }
+    const changes = controlChanges(prevState.content, afterState.content)
+    const stateDiff = describeStateChange(beforeElState, readElementState(el))
+    const movedOn = ctx.location.href !== beforeUrl
+    const result = stateDiff
+      ? `Replayed ${step.op} (${step.selector}) — state changed: ${stateDiff}`
+      : `Replayed ${step.op} (${step.selector})${describeControlChanges(changes)}`
+    history.push({
+      op: step.op,
+      ...(step.option !== undefined ? { option: step.option } : {}),
+      ...(step.reason ? { reason: step.reason } : {}),
+      result,
+    })
+    const afterControls = listedControls(afterState.content)
+    if (step.appeared.length > 0 && !movedOn && !step.appeared.some(c => afterControls.includes(c))) {
+      return { completed: false, history, nextSnapshot: afterState }
+    }
+    prevState = afterState
+  }
+  return { completed: true }
+}
+
+function applyCachedAction(el: HTMLElement, step: CachedDomStep): boolean {
+  if (step.op === 'click') {
+    el.click()
+    return true
+  }
+  if (step.op === 'select' && step.option !== undefined && el instanceof HTMLSelectElement) {
+    const wanted = step.option.trim().toLowerCase()
+    const match = [...el.options].find(
+      opt => opt.text.trim().toLowerCase() === wanted || opt.value.trim().toLowerCase() === wanted,
+    )
+    if (!match) return false
+    el.value = match.value
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  }
+  return false
+}
+
+function recordStepForCache(entry: {
+  cacheable: boolean
+  reply: ActionStep
+  outcome: ActionOutcome
+  appeared: string[]
+  steps: CachedDomStep[]
+}): boolean {
+  if (!entry.cacheable) return false
+  if (entry.reply.op === 'input') return false
+  if (entry.reply.op !== 'click' && entry.reply.op !== 'select') return true
+  if (!entry.outcome.selector) return false
+  entry.steps.push({
+    op: entry.reply.op,
+    selector: entry.outcome.selector,
+    ...(entry.reply.op === 'select' ? { option: entry.reply.option } : {}),
+    ...(entry.reply.reason ? { reason: entry.reply.reason } : {}),
+    appeared: entry.appeared,
+  })
+  return true
+}
+
+function snapshotForStep(state: DomSnapshot, currentUrl: string, prev: PriorStepSnapshot | null): DomSnapshot {
+  if (!prev || prev.url !== currentUrl || prev.op === 'scroll' || prev.op === 'find') return state
+  if (state.content.length < MIN_DIFF_SNAPSHOT_CHARS) return state
+  const diff = buildControlDiff(prev.content, state.content)
+  if (!diff || diff.length >= state.content.length * MAX_DIFF_RATIO) return state
+  return { ...state, content: diff }
+}
+
+function buildControlDiff(before: string, after: string): string | null {
+  const earlierSet = new Set(listedControls(before))
+  const newLines = after
+    .split('\n')
+    .filter(line => LISTED_CONTROL_LINE.test(line) && !earlierSet.has(line.replace(LISTED_CONTROL_LINE, '').trim()))
+  if (newLines.length === 0) return null
+  const laterSet = new Set(listedControls(after))
+  const gone = listedControls(before).filter(c => !laterSet.has(c))
+  const lines = [
+    'Changed controls since last step (use find if the control you need is elsewhere on the page):',
+    ...newLines,
+  ]
+  if (gone.length > 0) lines.push(`Removed: ${gone.slice(0, MAX_REPORTED_CONTROLS).join('; ')}`)
+  return lines.join('\n')
+}
+
 function resolveTerminalReply(
   driver: DomDriver,
   highlightElement: DomRunnerDeps['highlightElement'],
@@ -227,15 +396,16 @@ async function performAction(driver: DomDriver, reply: ActionStep): Promise<Step
   }
   const element = driver.getElement(reply.index)
   if (!element) return { ok: false, message: missingElementMessage(reply.index) }
+  const selector = reply.op === 'click' || reply.op === 'select' ? selectorForElement(element) : null
   if (reply.op === 'click') {
     const beforeState = readElementState(element)
     const result = await driver.click(reply.index)
-    return { ok: true, beforeState, target: element, record: stepRecord(reply, result) }
+    return { ok: true, beforeState, target: element, selector, record: stepRecord(reply, result) }
   }
   const result = reply.op === 'input'
     ? await driver.input(reply.index, reply.text)
     : await driver.select(reply.index, reply.option)
-  return { ok: true, record: stepRecord(reply, result) }
+  return { ok: true, selector, record: stepRecord(reply, result) }
 }
 
 async function finalizeAction(
@@ -249,32 +419,32 @@ async function finalizeAction(
     settleMs: number
     isLastStep: boolean
   },
-): Promise<{ done?: DomRunnerOutcome | null; nextSnapshot: DomSnapshot | null }> {
+): Promise<{ done?: DomRunnerOutcome | null; nextSnapshot: DomSnapshot | null; appeared: string[] }> {
   const { reply, outcome } = ctx
-  if (reply.op === 'find') return { nextSnapshot: ctx.beforeState }
+  if (reply.op === 'find') return { nextSnapshot: ctx.beforeState, appeared: [] }
   const doneAfter = 'doneAfter' in reply && reply.doneAfter === true
   if (!ctx.isLastStep || doneAfter) {
     await waitToSettle(run, ctx.settleMs)
-    if (run.cancelled) return { done: null, nextSnapshot: null }
+    if (run.cancelled) return { done: null, nextSnapshot: null, appeared: [] }
   }
   const done = doneAfter ? { ok: true, message: finishMessage(reply) } : undefined
   const stateDiff =
     outcome.beforeState && outcome.target ? describeStateChange(outcome.beforeState, readElementState(outcome.target)) : ''
   if (stateDiff) {
     outcome.record.result = `Clicked [${reply.op === 'click' ? reply.index : ''}] — state changed: ${stateDiff}`
-    return { done, nextSnapshot: null }
+    return { done, nextSnapshot: null, appeared: [] }
   }
-  if (reply.op !== 'click') return { done, nextSnapshot: null }
+  if (reply.op !== 'click') return { done, nextSnapshot: null, appeared: [] }
   const afterState = await run.driver.snapshot()
-  if (run.cancelled) return { done: null, nextSnapshot: null }
+  if (run.cancelled) return { done: null, nextSnapshot: null, appeared: [] }
   const changes = controlChanges(ctx.beforeState.content, afterState.content)
   const movedOn = ctx.currentUrl() !== ctx.beforeUrl
   if (changes.appeared.length + changes.gone.length > 0 || movedOn) {
     outcome.record.result = `${outcome.record.result}${describeControlChanges(changes)}`
-    return { done, nextSnapshot: afterState }
+    return { done, nextSnapshot: afterState, appeared: changes.appeared }
   }
   outcome.record.result = `${outcome.record.result} No controls appeared or went away.`
-  return { nextSnapshot: afterState }
+  return { nextSnapshot: afterState, appeared: [] }
 }
 
 // Loading text and polling change a page without the click doing anything, so only controls count as a change.
@@ -303,6 +473,11 @@ function stepRecord(reply: ActionStep, result: string): DomStepRecord {
     case 'input': return { op: 'input', index: reply.index, text: reply.text, ...reason, result }
     case 'select': return { op: 'select', index: reply.index, option: reply.option, ...reason, result }
   }
+}
+
+function isDisabledElement(el: HTMLElement): boolean {
+  const field = el as HTMLButtonElement | HTMLInputElement | HTMLSelectElement
+  return field.disabled === true || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true'
 }
 
 // Same rule as flow-runner.ts and currentPathname: a `#/` URL routes by its hash.
@@ -401,11 +576,14 @@ function isDomGoal(value: unknown): value is DomGoal {
   return (
     typeof record.path === 'string' &&
     PATH.test(record.path) &&
+    (record.pattern === undefined || typeof record.pattern === 'string') &&
+    (record.graphVersion === undefined || typeof record.graphVersion === 'string') &&
     typeof record.goal === 'string' &&
     record.goal.length > 0 &&
     (record.mode === 'do' || record.mode === 'locate') &&
     typeof record.startedAt === 'number' &&
     Number.isFinite(record.startedAt) &&
+    (record.turnId === undefined || typeof record.turnId === 'string') &&
     (record.history === undefined || Array.isArray(record.history))
   )
 }

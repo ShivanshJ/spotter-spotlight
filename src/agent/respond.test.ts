@@ -104,6 +104,19 @@ describe('respond', () => {
   })
 
   describe('choose shorthand and missing required args', () => {
+    it('infers go, do and act types for choices that omit type', () => {
+      const decision = parseDecision({
+        type: 'choose',
+        message: 'Which page?',
+        choices: [
+          { label: 'Metrics', page: '/metrics' },
+          { label: 'Run', action: 'run_it' },
+          { label: 'Toggle', page: '/rules', goal: 'Toggle theme' },
+        ],
+      })
+      expect(decision).toMatchObject({ type: 'choose', choices: [{ type: 'go' }, { type: 'do' }, { type: 'act' }] })
+    })
+
     it('parses choose shorthand without type and preserves the clarifying question when choices lack required args', () => {
       const graph = parseGraph({
         version: '1',
@@ -433,6 +446,7 @@ describe('respond', () => {
         response: {
           type: 'act',
           path: '/projects/p1',
+          pattern: '/projects/:projectId',
           goal: 'Open settings drawer',
           mode: 'do',
           message: 'Opening settings drawer on the project page.',

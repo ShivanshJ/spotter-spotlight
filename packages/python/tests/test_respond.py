@@ -610,6 +610,7 @@ def test_act_resolves_dynamic_record_path():
         "response": {
             "type": "act",
             "path": "/projects/p1",
+            "pattern": "/projects/:projectId",
             "goal": "Open settings drawer",
             "mode": "do",
             "message": "Opening settings drawer on the project page.",

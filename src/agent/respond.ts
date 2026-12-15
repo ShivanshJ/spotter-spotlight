@@ -148,6 +148,7 @@ function resolveAct(decision: ActDecision, context: RespondContext): Outcome {
   const reply: ActReply = {
     type: 'act',
     path: target.path,
+    ...(routePath !== target.path ? { pattern: routePath } : {}),
     goal: decision.goal,
     mode: decision.mode,
     message: decision.message ?? sentence(decision.goal),

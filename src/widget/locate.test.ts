@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { locate, isValidSelector } from './locate'
+import { locate, locateAll, isValidSelector, selectorForElement } from './locate'
 
 beforeEach(() => {
   document.body.innerHTML = `
@@ -96,5 +96,29 @@ describe('locate fields', () => {
     expect(locate('role=combobox[name="Plan"]')?.id).toBe('plan')
     expect(locate('role=combobox[name="Region"]')?.id).toBe('region')
     expect(locate('role=combobox[name="Team role"]')?.id).toBe('team-role')
+  })
+})
+
+describe('locateAll and selectorForElement', () => {
+  it('returns all matching elements for duplicate labels and rejects ambiguous role selectors', () => {
+    document.body.innerHTML = `
+      <button id="first">Save</button>
+      <button id="second">Save</button>
+      <button>Save</button>`
+    expect(locateAll('role=button[name="Save"]')).toHaveLength(3)
+    expect(selectorForElement(document.getElementById('first')!)).toBe('#first')
+    const anonymous = document.querySelectorAll('button')[2]!
+    expect(selectorForElement(anonymous)).toBeNull()
+  })
+
+  it('builds a role selector when unique and falls back to #id for unnamed controls', () => {
+    document.body.innerHTML = `
+      <button id="add-rule">Add Rule</button>
+      <button id="avatar-btn"><svg></svg></button>
+      <div role="radio" aria-checked="false">Dark</div>`
+    expect(selectorForElement(document.getElementById('add-rule')!)).toBe('role=button[name="Add Rule"]')
+    expect(selectorForElement(document.getElementById('avatar-btn')!)).toBe('#avatar-btn')
+    const radio = document.querySelector<HTMLElement>('[role="radio"]')!
+    expect(selectorForElement(radio)).toBe('role=radio[name="Dark"]')
   })
 })

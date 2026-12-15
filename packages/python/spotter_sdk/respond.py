@@ -455,6 +455,8 @@ def _resolve_act(decision: Decision, context: RespondContext) -> _Outcome:
         "message": decision.get("message") or _sentence(decision["goal"]),
         "breadcrumb": breadcrumb(context.view, target),
     }
+    if route_path != target.path:
+        reply["pattern"] = route_path
     return _Resolved(reply=reply, label=decision.get("label") or decision["goal"], route_path=route_path)
 
 

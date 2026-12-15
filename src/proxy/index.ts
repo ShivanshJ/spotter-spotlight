@@ -1,3 +1,4 @@
+import { trace } from '@opentelemetry/api'
 import crypto from 'crypto'
 import { createLLMClient, type ChatClient, type LLMClientConfig } from '../llm/client'
 import {
@@ -16,6 +17,7 @@ import { decideDomStep, parseDomStepRequest, type DomStepAnswer } from '../agent
 import type { AgentResponse, DomStepRequest, ToolObservation } from '../agent/types'
 import { loadGraph, parseGraph } from '../graph/load'
 import { errorMessage } from '../errors'
+import { recordExchange, withSpan } from '../telemetry'
 import { cutText, trimText } from '../agent/text'
 import type { Graph, Page } from '../graph/schema'
 
@@ -34,7 +36,10 @@ export interface SpotterProxyOptions<Req extends RequestLike = RequestLike> {
 // For `spotter-sdk dev` only: not exported from the package, and the public entry drops it.
 export type DevProxyOptions<Req extends RequestLike = RequestLike> = SpotterProxyOptions<Req> & {
   onDebug?: (debug: SpotterDebug) => void
+  onError?: (detail: string) => void
 }
+
+const printError = (detail: string) => console.error(`Spotter: ${detail}`)
 
 type Body = {
   type?: unknown
@@ -48,6 +53,7 @@ type Body = {
   query?: unknown
   url?: unknown
   role?: unknown
+  turnId?: unknown
   history?: unknown
   actions?: unknown
   observations?: unknown
@@ -62,12 +68,31 @@ const MAX_LOG_MESSAGE_CHARS = 500
 const MAX_SELECTOR_CHARS = 500
 const MAX_REASON_CHARS = 100
 const MAX_PATH_CHARS = 500
+const MAX_TURN_ID_CHARS = 64
+const MAX_TOOL_DATA_PREVIEW_CHARS = 500
+const MAX_TOOL_ARGS_CHARS = 500
+const MAX_TOOL_ARG_VALUE_CHARS = 200
 const FLOW_EVENTS = new Set<FlowLogEventName>([
   'flow_started',
   'flow_completed',
   'flow_step_failed',
   'flow_abandoned',
 ])
+
+function graphFingerprint(graph: Graph): string {
+  return crypto.createHash('sha256').update(JSON.stringify(graph)).digest('hex').slice(0, 12)
+}
+
+function withGraphVersion(response: AgentResponse, graphVersion: string): AgentResponse {
+  if (response.type === 'act') return { ...response, graphVersion }
+  if (response.type === 'offer') {
+    return {
+      ...response,
+      choices: response.choices.map(c => (c.reply.type === 'act' ? { ...c, reply: { ...c.reply, graphVersion } } : c)),
+    }
+  }
+  return response
+}
 
 function responseMessage(response: AgentResponse): string | undefined {
   if ('message' in response && typeof response.message === 'string' && response.message) {
@@ -88,13 +113,62 @@ function requestUrlOf(response: AgentResponse): string | undefined {
   return first ? `${first.method} ${first.url}` : undefined
 }
 
+function safeJson(value: unknown): string | undefined {
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return undefined
+  }
+}
+
+function capToolArgs(args: Record<string, unknown>): Record<string, unknown> | undefined {
+  const keys = Object.keys(args)
+  if (keys.length === 0) return undefined
+  const encoded = safeJson(args)
+  if (encoded === undefined) return undefined
+  if (encoded.length <= MAX_TOOL_ARGS_CHARS) return args
+  const out: Record<string, unknown> = {}
+  let used = 2
+  for (const key of keys) {
+    const raw = args[key]
+    const value = typeof raw === 'string' ? cutText(raw, MAX_TOOL_ARG_VALUE_CHARS) : raw
+    const piece = safeJson({ [key]: value })
+    if (!piece || used + piece.length > MAX_TOOL_ARGS_CHARS) break
+    out[key] = value
+    used += piece.length
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function summarizeToolData(data: unknown): { bytes: number; dataPreview: string } | undefined {
+  if (data === undefined) return undefined
+  const encoded = typeof data === 'string' ? data : safeJson(data)
+  if (encoded === undefined) return undefined
+  return {
+    bytes: Buffer.byteLength(encoded, 'utf8'),
+    dataPreview: cutText(encoded, MAX_TOOL_DATA_PREVIEW_CHARS),
+  }
+}
+
 function summarizeToolResults(observations: ToolObservation[]): ToolResultSummary[] {
-  return observations.map(({ action, ok, status, error }) => ({
-    action,
-    ok,
-    status,
-    ...(error ? { error: cutText(error, MAX_LOG_MESSAGE_CHARS) } : {}),
-  }))
+  return observations.map(({ action, args, ok, status, data, error }) => {
+    const cappedArgs = capToolArgs(args)
+    const dataSummary = summarizeToolData(data)
+    return {
+      action,
+      ...(cappedArgs ? { args: cappedArgs } : {}),
+      ok,
+      status,
+      ...(dataSummary ?? {}),
+      ...(error ? { error: cutText(error, MAX_LOG_MESSAGE_CHARS) } : {}),
+    }
+  })
+}
+
+function parseTurnId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = trimText(value)
+  return trimmed ? cutText(trimmed, MAX_TURN_ID_CHARS) : undefined
 }
 
 function text(value: unknown, max: number): string {
@@ -116,6 +190,7 @@ function parseFlowEvent(body: Body): FlowLogEvent | null {
   const message = optionalText(body.message, MAX_LOG_MESSAGE_CHARS)
   const query = optionalText(body.query, MAX_FIELD_CHARS)
   const flowPath = optionalText(body.path, MAX_PATH_CHARS)
+  const turnId = parseTurnId(body.turnId)
   return {
     type: 'flow',
     event: body.event as FlowLogEventName,
@@ -127,6 +202,7 @@ function parseFlowEvent(body: Body): FlowLogEvent | null {
     ...(message ? { message } : {}),
     ...(query ? { query } : {}),
     ...(flowPath ? { path: flowPath } : {}),
+    ...(turnId ? { turnId } : {}),
     ts: now(),
   }
 }
@@ -158,7 +234,7 @@ type DomStepRuntime = {
   onDebug?: (debug: SpotterDebug) => void
 }
 
-function buildDomStepLogEvent(request: DomStepRequest, answer: DomStepAnswer): DomStepLogEvent {
+function buildDomStepLogEvent(request: DomStepRequest, answer: DomStepAnswer, traceId: string): DomStepLogEvent {
   const { reply, latencyMs, model, usage, error } = answer
   const index = 'index' in reply ? reply.index : undefined
   const reason = 'reason' in reply && reply.reason ? cutText(reply.reason, MAX_LOG_MESSAGE_CHARS) : undefined
@@ -176,6 +252,9 @@ function buildDomStepLogEvent(request: DomStepRequest, answer: DomStepAnswer): D
     ...(reason ? { reason } : {}),
     ...(lastResult ? { lastResult } : {}),
     ...(message ? { message } : {}),
+    reply,
+    traceId,
+    ...(request.turnId ? { turnId: request.turnId } : {}),
     latencyMs,
     model,
     ...(usage ? { usage } : {}),
@@ -190,13 +269,16 @@ async function handleDomStep(body: unknown, res: ResponseLike, runtime: DomStepR
     res.status(400).json({ op: 'fail', message: 'Invalid dom_step request' })
     return
   }
+  const traceId = crypto.randomUUID()
   const recorder = runtime.onDebug ? recordLLM(runtime.llmClient) : undefined
   const answer = await decideDomStep(recorder?.client ?? runtime.llmClient, {
     request,
     model: runtime.llm.model,
     timeoutMs: runtime.llm.timeoutMs,
   })
-  await emitEvent(runtime.analytics, buildDomStepLogEvent(request, answer))
+  trace.getActiveSpan()?.setAttributes({ 'spotter.trace_id': traceId })
+  await emitEvent(runtime.analytics, buildDomStepLogEvent(request, answer, traceId))
+  recordExchange(request.goal, answer.reply)
   if (recorder) runtime.onDebug?.({ ...recorder.snapshot(), reply: answer.reply })
   res.json(answer.reply)
 }
@@ -224,9 +306,10 @@ export function createDevProxy<Req extends RequestLike = RequestLike>(
 ): (req: Req, res: ResponseLike) => Promise<void> {
   const llmClient = createLLMClient(options.llm)
   const analytics = options.onAnalytics ?? noopAnalytics
+  const reportError = options.onError ?? printError
   const resolveGraph = graphResolver(options.config)
 
-  return async (req: Req, res: ResponseLike) => {
+  const handle = async (req: Req, res: ResponseLike) => {
     const body = (req.body ?? {}) as Body
     if (body.type === 'flow') {
       const flowEvent = parseFlowEvent(body)
@@ -245,11 +328,13 @@ export function createDevProxy<Req extends RequestLike = RequestLike>(
     const query = text(body.query, MAX_FIELD_CHARS)
     const url = text(body.url, MAX_FIELD_CHARS)
     const traceId = crypto.randomUUID()
+    const turnId = parseTurnId(body.turnId)
     const base = {
       type: 'query' as const,
       query,
       url,
       traceId,
+      ...(turnId ? { turnId } : {}),
       ...(typeof body.role === 'string' ? { role: cutText(body.role, MAX_ROLE_CHARS) } : {}),
     }
     if (trimText(query) === '') {
@@ -271,7 +356,9 @@ export function createDevProxy<Req extends RequestLike = RequestLike>(
         model: options.llm.model,
         timeoutMs: options.llm.timeoutMs,
       })
-      const { response, latencyMs, routePath, actionName, element, offered, error, model, usage, decision } = answer
+      trace.getActiveSpan()?.setAttributes({ 'spotter.trace_id': traceId, 'spotter.response_type': answer.response.type })
+      const { response: rawResponse, latencyMs, routePath, actionName, element, offered, error, model, usage, decision } = answer
+      const response = withGraphVersion(rawResponse, graphFingerprint(graph))
       const message = responseMessage(response)
       const notFound = response.type === 'answer' && response.message === NOT_FOUND ? true : undefined
       const round = observations.length > 0 ? observations.length + 1 : undefined
@@ -298,13 +385,19 @@ export function createDevProxy<Req extends RequestLike = RequestLike>(
         offered,
         error,
       })
+      recordExchange(query, response)
       if (recorder) options.onDebug?.({ ...recorder.snapshot(), reply: response })
       res.json(response)
     } catch (err) {
       const detail = errorMessage(err)
-      console.error(`Spotter: ${detail}`)
+      reportError(detail)
       await emitEvent(analytics, { ...base, responseType: 'error', ts: now(), error: detail })
       res.json({ type: 'error', message: PROCESSING_FAILED })
     }
+  }
+
+  return (req: Req, res: ResponseLike) => {
+    const kind = (req.body as Body | undefined)?.type
+    return withSpan(`spotter.${typeof kind === 'string' ? kind : 'query'}`, {}, () => handle(req, res))
   }
 }

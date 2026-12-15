@@ -1,5 +1,6 @@
 import { inline } from '../agent/text'
-import { parseRoleSelector } from '../graph/selector'
+import { ROLE } from '../graph/ids'
+import { parseRoleSelector, roleSelector } from '../graph/selector'
 
 const ROLE_ELEMENTS: Record<string, string> = {
   button: 'button, [role="button"], input[type="button"], input[type="submit"]',
@@ -14,6 +15,8 @@ const ROLE_ELEMENTS: Record<string, string> = {
   spinbutton: 'input[type="number"], [role="spinbutton"]',
 }
 
+const IMPLICIT_ROLES = ['button', 'link', 'checkbox', 'radio', 'combobox', 'spinbutton', 'textbox'] as const
+const SAFE_ID = /^[A-Za-z][\w-]*$/
 const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select'
 const LABELED_CONTROL = '[role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [role="textbox"], [role="spinbutton"]'
 
@@ -40,26 +43,39 @@ function labelText(el: HTMLElement): string {
 
 // A field is named by its label, then its placeholder, in the order the analyzer writes field labels;
 // never by its value or options, which change as the user types.
-function accessibleName(el: HTMLElement): string {
+function rawAccessibleName(el: HTMLElement): string {
   const labelledBy = el.getAttribute('aria-labelledby')
   const labelledText = labelledBy
     ? labelledBy.split(/[ \t\r\n]+/).map((id) => el.ownerDocument.getElementById(id)?.textContent ?? '').join(' ')
     : ''
   const named = el.getAttribute('aria-label') || labelledText
-  if (named) return normalize(named)
+  if (named) return inline(named)
   if (el.matches(FIELD)) {
-    return normalize(labelText(el) || el.getAttribute('placeholder') || el.title)
+    return inline(labelText(el) || el.getAttribute('placeholder') || el.title || '')
   }
   const controlLabel = el.matches(LABELED_CONTROL) ? labelText(el) : ''
   const shown = controlLabel || el.textContent || (el as HTMLInputElement).value
-  return normalize(shown || el.title)
+  return inline(shown || el.title || '')
+}
+
+function accessibleName(el: HTMLElement): string {
+  return normalize(rawAccessibleName(el))
+}
+
+function roleOfElement(el: HTMLElement): string | null {
+  const explicit = inline(el.getAttribute('role') ?? '').toLowerCase()
+  if (explicit && ROLE.test(explicit)) return explicit
+  for (const role of IMPLICIT_ROLES) {
+    if (el.matches(ROLE_ELEMENTS[role])) return role
+  }
+  return null
 }
 
 // Exact names only: auto mode clicks what this returns, so "Plan" must never press "Delete plan".
-function byRole(root: Document | Element, role: string, accessible: string): HTMLElement | null {
+function allByRole(root: Document | Element, role: string, accessible: string): HTMLElement[] {
   const name = normalize(accessible)
   const candidates = [...root.querySelectorAll<HTMLElement>(ROLE_ELEMENTS[role] ?? `[role="${role}"]`)]
-  return candidates.find((el) => accessibleName(el) === name) ?? null
+  return candidates.filter((el) => accessibleName(el) === name)
 }
 
 export function isValidSelector(selector: string, root: Document | Element = document): boolean {
@@ -72,12 +88,36 @@ export function isValidSelector(selector: string, root: Document | Element = doc
   }
 }
 
-export function locate(selector: string, root: Document | Element = document): HTMLElement | null {
+export function locateAll(selector: string, root: Document | Element = document): HTMLElement[] {
   const role = parseRoleSelector(selector)
-  if (role) return byRole(root, role.role, role.name)
+  if (role) return allByRole(root, role.role, role.name)
   try {
-    return root.querySelector<HTMLElement>(selector)
+    return [...root.querySelectorAll<HTMLElement>(selector)]
   } catch {
-    return null
+    return []
   }
+}
+
+export function locate(selector: string, root: Document | Element = document): HTMLElement | null {
+  return locateAll(selector, root)[0] ?? null
+}
+
+function resolvesUniquely(selector: string, el: HTMLElement, root: Document | Element): boolean {
+  const matches = locateAll(selector, root)
+  return matches.length === 1 && matches[0] === el
+}
+
+// Prefers a role+name selector matching the map grammar; falls back to a stable #id when unique.
+export function selectorForElement(el: HTMLElement, root: Document | Element = el.ownerDocument): string | null {
+  const role = roleOfElement(el)
+  const name = rawAccessibleName(el)
+  if (role && name) {
+    const candidate = roleSelector(role, name)
+    if (resolvesUniquely(candidate, el, root)) return candidate
+  }
+  if (el.id && SAFE_ID.test(el.id)) {
+    const candidate = `#${el.id}`
+    if (resolvesUniquely(candidate, el, root)) return candidate
+  }
+  return null
 }
